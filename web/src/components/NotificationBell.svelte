@@ -131,7 +131,7 @@
     <Bell class="h-[18px] w-[18px]" />
     {#if unread > 0}
       <span
-        class="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white shadow-sm animate-pulse"
+        class="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white shadow-sm"
       >
         {unread > 99 ? '99+' : unread}
       </span>

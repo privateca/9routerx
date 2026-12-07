@@ -110,7 +110,8 @@
   }
 
   // Routing background: auto (animated) or static (one painted frame).
-  let backgroundAnimation = $state<'auto' | 'static'>('auto')
+  // Default mirrors the server's DefaultBackgroundAnimation ('static').
+  let backgroundAnimation = $state<'auto' | 'static'>('static')
   let backgroundAnimationKnown = $state(false)
   let backgroundAnimationEdited = false
 

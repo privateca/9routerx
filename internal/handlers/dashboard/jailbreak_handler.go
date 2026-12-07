@@ -457,8 +457,21 @@ func (h *DashboardHandler) HandleReorderJailbreakPresets(w http.ResponseWriter, 
 // route builds, minus the per-key access filter — an operator holding a
 // dashboard session already sees every connection.
 func (h *DashboardHandler) HandleJailbreakModelCatalog(w http.ResponseWriter, r *http.Request) {
-	chatH := chat.NewChatHandler(h.Repo, nil)
-	result := chatH.BuildModelsListResult(r.Context(), chat.ListModeCatalog)
+	if h.Chat == nil {
+		// Handler built outside a boot (tests, tooling): a throwaway local one
+		// so the route still answers rather than panicking on the nil field.
+		// Not cached back into h.Chat — concurrent requests would race.
+		chatH := chat.NewChatHandler(h.Repo, nil)
+		result := chatH.BuildModelsListResult(r.Context(), chat.ListModeCatalog)
+		h.writeModelCatalog(w, result)
+		return
+	}
+	result := h.Chat.BuildModelsListResult(r.Context(), chat.ListModeCatalog)
+	h.writeModelCatalog(w, result)
+}
+
+// writeModelCatalog serializes the catalog result for the SPA.
+func (h *DashboardHandler) writeModelCatalog(w http.ResponseWriter, result chat.ModelsListResult) {
 	ids := make([]string, 0, len(result.Models))
 	for _, m := range result.Models {
 		if m.ID == "" {

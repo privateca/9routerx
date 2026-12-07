@@ -570,8 +570,33 @@ func sanitizeSettings(raw map[string]any) map[string]any {
 	}
 	sanitizeNavVisibility(out)
 	sanitizeDisplayCurrency(out)
+	sanitizeBackgroundAnimation(out)
 	out["hasPassword"] = hasPassword
 	return out
+}
+
+// backgroundAnimationSettingKey is the settings row holding the routing
+// background's motion mode ('auto' | 'static'). Anything else a row written by
+// an older build (or by hand) carries is read as the default.
+const backgroundAnimationSettingKey = "backgroundAnimation"
+
+// DefaultBackgroundAnimation freezes the routing map into one painted frame.
+// The live canvas loop burned ~45% of a core and any looping animation forced
+// the compositor to re-rasterize the four backdrop-filter surfaces every frame
+// (~50% more), so 'static' is the shipped default; 'auto' stays an explicit
+// operator choice in Profile → Display.
+const DefaultBackgroundAnimation = "static"
+
+// sanitizeBackgroundAnimation re-reads the stored value through the same
+// normalizer the SPA reads at call time, and plants the default when no usable
+// row exists, so GET /api/settings always carries a decisive value.
+func sanitizeBackgroundAnimation(settings map[string]any) {
+	switch settings[backgroundAnimationSettingKey] {
+	case "auto", "static":
+		return
+	default:
+		settings[backgroundAnimationSettingKey] = DefaultBackgroundAnimation
+	}
 }
 
 // stripSecretSettings copies settings and drops every secret key, reusing

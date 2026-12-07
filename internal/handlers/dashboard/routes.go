@@ -6,6 +6,7 @@ import (
 
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/freeresilience"
+	"9routerx/proxy/internal/handlers/chat"
 	"9routerx/proxy/internal/handlers/shared"
 	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/modelhealth"
@@ -66,6 +67,11 @@ type DashboardHandler struct {
 	// Held here so the health panel reports what the chain would act on.
 	// Nil when the handler was built outside a boot.
 	FreeResilience *freeresilience.Tracker
+	// Chat is the engine chat handler reused by dashboard routes that need the
+	// model catalog. The constructor spawns process-lifetime goroutines
+	// (semantic-cache janitor, autoprune sweeper), so it must be built once at
+	// boot, never per request.
+	Chat *chat.ChatHandler
 }
 
 // NewDashboardHandler initializes a DashboardHandler with the provided Repo.

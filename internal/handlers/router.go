@@ -60,6 +60,7 @@ func SetupRoutes(r interface {
 	dashH := dashboard.NewDashboardHandler(repo, ts)
 	if chatH != nil {
 		dashH.SemanticCache = chatH.SemanticCache
+		dashH.Chat = chatH
 		// The resilience layer is owned by the data plane, because that is the
 		// side that consults it on every request. The dashboard holds the same
 		// instance so its panel reports the layer a request was judged
@@ -161,6 +162,10 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 		// Same instance the free-tier fallback chain consults, so the free
 		// provider health panel shows what the chain would act on.
 		dashH.FreeResilience = chatH.FreeResilience
+		// The jailbreak model catalog reuses the engine's handler instead of
+		// building a fresh one per request (its constructor spawns
+		// process-lifetime janitor/sweeper goroutines).
+		dashH.Chat = chatH
 	}
 	ssoH := sso.NewHandler(repo)
 

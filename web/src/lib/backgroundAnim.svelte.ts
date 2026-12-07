@@ -11,7 +11,7 @@
  */
 export type BackgroundAnimation = 'auto' | 'static'
 
-let current = $state<BackgroundAnimation>('auto')
+let current = $state<BackgroundAnimation>('static')
 
 /** The motion mode, read at call time (reactive). */
 export function backgroundAnimation(): BackgroundAnimation {
