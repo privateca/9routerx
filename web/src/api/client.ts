@@ -450,6 +450,10 @@ export interface Settings {
   /** Serve requests from the account that frees up first when all are cooling down. */
   forceFallback?: boolean
   enableObservability?: boolean
+  /** Proxy harvester daemon (default off: it dials public proxy feeds). */
+  proxyHarvestEnabled?: boolean
+  proxyHarvestTarget?: number
+  proxyHarvestLoopMinutes?: number
   /** Global system prompt: prefix leads the system prompt, suffix ends it. */
   systemPromptEnabled?: boolean
   systemPromptPrefix?: string
@@ -849,6 +853,8 @@ export interface CustomModelBatchEntry {
   reasoning?: boolean
   contextWindow?: number
   maxOutput?: number
+  /** '' auto · 'openai' reasoning_effort · 'none' no thinking levels. */
+  thinkingFormat?: '' | 'openai' | 'none'
 }
 
 export interface SystemVersionInfo {
@@ -1815,7 +1821,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   updateCombo: (id: string, payload: Partial<Combo> | any) =>
-    request<{ success: boolean }>(`/api/combos/${encodeURIComponent(id)}`, {
+    request<{ success: boolean; updatedAt?: string }>(`/api/combos/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
@@ -2197,7 +2203,7 @@ export const api = {
    * model the provider still publishes. Omitting the provider syncs them all.
    */
   syncProviderModels: (provider?: string) =>
-    request<{ success: boolean; provider: string; synced: number; failed: number; revived: number; added?: number; lastError?: string }>(
+    request<{ success: boolean; provider: string; synced: number; failed: number; skipped?: number; skippedProviders?: string[]; revived: number; added?: number; lastError?: string; message?: string }>(
       `/api/models/sync${provider ? `?provider=${encodeURIComponent(provider)}` : ''}`,
       { method: 'POST' },
     ),
@@ -2208,7 +2214,7 @@ export const api = {
    * for a plain LLM model.
    */
   testModel: (model: string, kind?: string) =>
-    request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string; connectionId?: string }>('/api/models/test', {
+    request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string; connectionId?: string; locked?: boolean; lockedUntil?: string }>('/api/models/test', {
       method: 'POST',
       body: JSON.stringify({ model, kind }),
     }),

@@ -19,7 +19,7 @@ export interface ProviderRegion {
 export interface ProviderCatalogItem {
   id: string
   name: string
-  category: 'oauth' | 'free' | 'freeTier' | 'apikey' | 'webCookie' | 'custom'
+  category: 'oauth' | 'free' | 'freeTier' | 'apikey' | 'webCookie' | 'custom' | 'sponsorship'
   alias?: string
   color?: string
   icon?: string
@@ -51,6 +51,14 @@ export interface ProviderCatalogItem {
   credentialForm?: string
   optInDisabled?: boolean
   /**
+   * Backend capability: writeConnectionModels can enumerate this provider's
+   * models (live catalogue URL, a bespoke branch, or a compatible endpoint).
+   * Computed in Go, never hand-copied here.
+   */
+  modelsList?: boolean
+  /** Backend capability: a browser sign-in recipe exists (browserlogin.ConfigFor). */
+  webLogin?: boolean
+  /**
    * Upstream registry apiKeyOptionalWith: the providerSpecificData field that stands in
    * for an API key, so the create and validate routes accept an empty key rather than
    * rejecting a documented setup.
@@ -58,6 +66,8 @@ export interface ProviderCatalogItem {
   apiKeyOptionalWith?: string
   /** Upstream registry features.usage: the quota tracker can read this provider. */
   usage?: boolean
+  /** Sponsor placeholder contact handle (Sponsorship category only). */
+  contact?: string
   searchConfig?: Record<string, unknown>
   fetchConfig?: Record<string, unknown>
   searchViaChat?: {
@@ -84,6 +94,7 @@ export interface ProviderCatalog {
 
 export const PROVIDER_CATEGORIES = [
   { id: 'custom', label: 'Compatible Endpoints' },
+  { id: 'sponsorship', label: 'Sponsorship' },
   { id: 'oauth', label: 'OAuth Providers' },
   { id: 'free', label: 'Free Providers (No Key)' },
   { id: 'freeTier', label: 'Free Tier Providers' },

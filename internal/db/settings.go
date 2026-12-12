@@ -179,7 +179,12 @@ type SettingsData struct {
 	// from AutoUpdate above, which keeps governing the pre-existing
 	// auto-APPLY flow (download + self-replace via PerformSelfUpdate).
 	// Documented in docs/updater-contract.md.
-	UpdateCheckEnabled         bool                            `json:"updateCheckEnabled"`
+	UpdateCheckEnabled bool `json:"updateCheckEnabled"`
+	// ProxyHarvestDaemon, when enabled, runs the background proxy harvester.
+	// Default OFF: it dials external feed hosts and probes proxies.
+	ProxyHarvestEnabled        bool                            `json:"proxyHarvestEnabled,omitempty"`
+	ProxyHarvestTarget         int                             `json:"proxyHarvestTarget,omitempty"`
+	ProxyHarvestLoopMinutes    int                             `json:"proxyHarvestLoopMinutes,omitempty"`
 	FallbackStrategy           string                          `json:"fallbackStrategy,omitempty"`
 	StickyRoundRobinLimit      int                             `json:"stickyRoundRobinLimit,omitempty"`
 	ForceFallback              bool                            `json:"forceFallback,omitempty"`
@@ -230,6 +235,7 @@ type SettingsData struct {
 	WebExecChatGPTEnabled  bool `json:"webExecChatGPTEnabled,omitempty"`
 	WebExecMuseEnabled     bool `json:"webExecMuseEnabled,omitempty"`
 	WebExecMetaEnabled     bool `json:"webExecMetaEnabled,omitempty"`
+	WebExecMusatEnabled    bool `json:"webExecMusatEnabled,omitempty"`
 	WebExecMaxReqPerMin    int  `json:"webExecMaxReqPerMin,omitempty"`
 	// FASE 10.3 model visibility: the GLOBAL hide list, a JSON array of model
 	// patterns (exact, `prefix*`, `*suffix`) no API key is offered. "" hides

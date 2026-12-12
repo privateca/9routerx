@@ -21,6 +21,9 @@ func RegisterAll() {
 	Register("atria", func() Executor { return ForwardOpenAI })
 	Register("agnes", func() Executor { return ForwardOpenAI })
 	Register("uncloseai", func() Executor { return ForwardOpenAI })
+	Register("gptme", func() Executor { return ForwardGptme })
+	Register("nous", func() Executor { return ForwardOpenAI })
+	Register("venice-free", func() Executor { return ForwardVeniceFree })
 	Register("friendliai", func() Executor { return ForwardOpenAI })
 	Register("databricks", func() Executor { return ForwardDatabricks })
 	Register("snowflake", func() Executor { return ForwardSnowflake })
@@ -242,6 +245,9 @@ func RegisterAll() {
 	// meta-web gates chat behind ENABLE_WEB_EXECUTORS (default off) like
 	// the other web-cookie executors; ForwardMetaWeb enforces the gate.
 	Register("meta-web", func() Executor { return ForwardMetaWeb })
+	// musat-web (muse.ai) is double-gated: ENABLE_WEB_EXECUTORS + MUSE_WEB_ENABLED,
+	// both default off. ForwardMusatWeb enforces both.
+	Register("musat-web", func() Executor { return ForwardMusatWeb })
 	Register("kimi-coding", func() Executor { return ForwardKimi })
 	Register("claude", func() Executor { return ForwardOpenAI })
 	Register("perplexity-agent", func() Executor { return ForwardCodex })

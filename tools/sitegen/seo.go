@@ -210,6 +210,62 @@ func breadcrumbSchema(p *page) json.RawMessage {
 	return data
 }
 
+// techArticleSchema describes one wiki page as a TechArticle. Practical.md
+// asks for TechArticle on docs pages: it is the schema that says "this is
+// technical documentation", which SoftwareApplication (the landing) does not.
+// author is the same Person the landing's SoftwareApplication declares.
+func techArticleSchema(p *page) json.RawMessage {
+	builtAt := time.Now().UTC().Format(time.RFC3339)
+	data, _ := json.Marshal(map[string]any{
+		"@context":      "https://schema.org",
+		"@type":         "TechArticle",
+		"headline":      html.UnescapeString(p.Title),
+		"description":   p.Description,
+		"url":           siteBaseURL + p.Slug + ".html",
+		"datePublished": builtAt,
+		"dateModified":  builtAt,
+		"inLanguage":    "en",
+		"author":        map[string]any{"@type": "Person", "name": "Muhammad Dian", "url": "https://yanstd888.github.io/"},
+		"publisher":     map[string]any{"@type": "Organization", "name": "9RouterX", "url": siteBaseURL},
+	})
+	return data
+}
+
+// faqHeadingRe matches a wiki FAQ entry heading: "## 3. How is it different…".
+var faqEntryHeadingRe = regexp.MustCompile(`(?m)^##\s+\d+\.\s+(.+)$`)
+
+// faqPageFromMarkdown builds a FAQPage from a wiki FAQ page's markdown: each
+// "## N. Question" heading plus the paragraph text under it becomes one
+// Question/Answer. Returns nil when the page has no such entries.
+func faqPageFromMarkdown(md string) json.RawMessage {
+	matches := faqEntryHeadingRe.FindAllStringSubmatchIndex(md, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	var questions []map[string]any
+	for i, m := range matches {
+		question := strings.TrimSpace(md[m[2]:m[3]])
+		bodyStart := m[1]
+		bodyEnd := len(md)
+		if i+1 < len(matches) {
+			bodyEnd = matches[i+1][0]
+		}
+		answer := strings.Join(strings.Fields(md[bodyStart:bodyEnd]), " ")
+		if question == "" || answer == "" {
+			continue
+		}
+		questions = append(questions, map[string]any{
+			"@type": "Question", "name": question,
+			"acceptedAnswer": map[string]any{"@type": "Answer", "text": answer},
+		})
+	}
+	if len(questions) == 0 {
+		return nil
+	}
+	data, _ := json.Marshal(map[string]any{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": questions})
+	return data
+}
+
 var corpusTag = regexp.MustCompile(`<[^>]+>`)
 
 // Keep code examples verbatim while removing prose-only HTML wrappers.
@@ -285,7 +341,15 @@ func writeCrawlFiles(outDir string, builtAt time.Time) error {
 			if err != nil {
 				return err
 			}
-			paths = append(paths, filepath.ToSlash(rel))
+			slash := filepath.ToSlash(rel)
+			// tg.html and tg/index.html are the Telegram-invite redirects: both
+			// carry meta robots noindex, and a sitemap is a list of indexable
+			// URLs. Listing a noindex page asks crawlers to fetch a page they
+			// are told not to index.
+			if slash == "tg.html" || slash == "tg/index.html" {
+				return nil
+			}
+			paths = append(paths, slash)
 		}
 		return nil
 	}); err != nil {
@@ -314,5 +378,42 @@ func writeCrawlFiles(outDir string, builtAt time.Time) error {
 	if err := writeFile(filepath.Join(outDir, "sitemap.xml"), append([]byte(xml.Header), data...)); err != nil {
 		return err
 	}
-	return writeFile(filepath.Join(outDir, "robots.txt"), []byte("User-agent: *\nAllow: /\nSitemap: "+siteBaseURL+"sitemap.xml\n"))
+	return writeFile(filepath.Join(outDir, "robots.txt"), []byte(robotsTxt()))
+}
+
+// aiCrawlers are the AI/LLM crawlers the site intentionally allows. AEO is the
+// point of this site, so every one is an explicit Allow, not a wildcard: a
+// blanket "AI bot" rule hides that each crawler has a different consequence (a
+// search crawler feeds citations, a training crawler does not), and the
+// practical.md guidance is to decide per documented agent.
+//
+// Names verified against the vendors' published crawler docs; keep this list in
+// step with them rather than adding guessed user-agents.
+var aiCrawlers = []string{
+	"GPTBot",            // OpenAI training/general
+	"OAI-SearchBot",     // OpenAI search index
+	"ChatGPT-User",      // OpenAI user-initiated fetch
+	"ClaudeBot",         // Anthropic general
+	"Claude-SearchBot",  // Anthropic search
+	"Claude-User",       // Anthropic user-initiated
+	"PerplexityBot",     // Perplexity index
+	"Perplexity-User",   // Perplexity user-initiated
+	"Google-Extended",   // Google Gemini/Vertex training controls
+	"CCBot",             // Common Crawl
+	"Applebot-Extended", // Apple AI
+	"Bytespider",        // ByteDance
+}
+
+// robotsTxt renders robots.txt: every AI crawler explicitly allowed, then the
+// wildcard, then the sitemap. The comment records that the allow is a decision,
+// so a future reader does not "tighten" it by reflex.
+func robotsTxt() string {
+	var b strings.Builder
+	b.WriteString("# AI crawlers: intentional allow (AEO decision, see docs/GEO-PROMPTS.md)\n")
+	for _, ua := range aiCrawlers {
+		b.WriteString("User-agent: " + ua + "\nAllow: /\n")
+	}
+	b.WriteString("User-agent: *\nAllow: /\n")
+	b.WriteString("Sitemap: " + siteBaseURL + "sitemap.xml\n")
+	return b.String()
 }

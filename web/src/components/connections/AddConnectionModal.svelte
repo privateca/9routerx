@@ -62,6 +62,12 @@
   let providerAuthHint = $derived(catalogItem?.authHint || '')
   let providerWebsite = $derived(catalogItem?.website || '')
   let isCookie = $derived(providerAuthType === 'cookie' || catalogItem?.category === 'webCookie')
+  // A sponsorship placeholder has no service kinds (it is an advertising slot,
+  // not a lane) and cannot be connected. supertoken, the real sponsor, does
+  // carry llm and stays connectable.
+  let isSponsorPlaceholder = $derived(
+    catalogItem?.category === 'sponsorship' && !(catalogItem?.serviceKinds ?? ['llm']).includes('llm')
+  )
   // A browser-login provider stores a pasted session credential, not an API key.
   // The dashboard probe dispatcher already branches on authType 'cookie'
   // (connection_probe.go), so persisting 'apikey' here made every cookie
@@ -182,10 +188,13 @@
   /** The throwaway-browser sign-in is running, or its outcome. */
   let browserLogin = $state<'running' | 'done' | 'failed' | null>(null)
   let browserLoginNote = $state('')
-  // Generic web-login (B): providers with a WebLoginConfig get the
-  // throwaway-browser and import-chrome buttons; providers without one
-  // render exactly as before.
-  const genericWebLoginProviders = ['grok-web', 'perplexity-web', 'chatgpt-web', 'muse-web']
+  // Generic web-login (B): the backend says which providers have a
+  // WebLoginConfig (browserlogin.ConfigFor), served as webLogin on the
+  // catalog. gemini-web and deepseek-web have dedicated flows below, so they
+  // are excluded here rather than rendering two sign-in blocks.
+  let canGenericWebLogin = $derived(
+    !!catalogItem?.webLogin && providerId !== 'gemini-web' && providerId !== 'deepseek-web'
+  )
   let genericLogin = $state<'running' | 'done' | 'failed' | null>(null)
   let genericLoginNote = $state('')
 
@@ -482,7 +491,8 @@
    * lives in the local AWS config and there is nothing to paste.
    */
   let saveDisabled = $derived(
-    saving ||
+    isSponsorPlaceholder ||
+      saving ||
       (!isOllamaLocal && !formName.trim()) ||
       (!credentialIsOptional && !(isDualCookie ? cookiePrimary : formApiKey).trim()) ||
       (isCompatible && !formDefaultModel.trim()) ||
@@ -530,20 +540,29 @@
     let success = 0
     let failed = 0
     for (const entry of plan) {
+      // Validation is advisory: it only decides the saved testStatus. A
+      // network error, or a provider whose validation is unsupported (400),
+      // must not stop the key from being saved — the single-add path saves
+      // with testStatus 'unknown' in exactly that case.
+      let testStatus: 'active' | 'unknown' = 'unknown'
       try {
-        // Validate each key so bulk-added connections get a real status too.
         const res = await api.validateProvider({
           provider: providerId,
           apiKey: entry.apiKey,
           ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
         })
+        if (res.supported && res.valid) testStatus = 'active'
+      } catch {
+        // Keep 'unknown'.
+      }
+      try {
         await api.createConnection({
           provider: providerId,
           authType: connectionAuthType,
           name: entry.name,
           apiKey: entry.apiKey,
           priority: 1,
-          testStatus: res.supported && res.valid ? 'active' : 'unknown',
+          testStatus,
           ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
         })
         success += 1
@@ -646,6 +665,11 @@
           </div>
         {:else}
           <form onsubmit={handleSubmit} class="flex flex-col gap-4">
+            {#if isSponsorPlaceholder}
+              <div class="rounded-[10px] border border-border bg-surface-2 px-3 py-2.5 text-sm text-text-main">
+                {t('Sponsor slot available. Contact telegram @yanstd888 to claim this slot.')}
+              </div>
+            {/if}
             <div>
               <label for="connName" class={labelCls}>{t('Name')}<span class="text-red-500">*</span>
               </label>
@@ -815,7 +839,7 @@
               </p>
             {/if}
 
-            {#if genericWebLoginProviders.includes(providerId)}
+            {#if canGenericWebLogin}
               <div class="flex flex-wrap gap-2">
                 <button
                   type="button"

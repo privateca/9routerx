@@ -1,7 +1,7 @@
 <!-- 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
-  import { onMount, untrack } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import { notifications } from '../../lib/notifications'
   import {
     api,
@@ -202,6 +202,16 @@
         freebuffPollTimer = null
       }
     }
+  })
+
+  // Device / codex OAuth polls survive a user navigating away mid-flow
+  // otherwise: closeOAuthModal stops them, but the back button and sidebar
+  // navigation destroy the component without going through that path. The
+  // component-scope teardown is the safety net the endpoint handlers can't
+  // reach.
+  onDestroy(() => {
+    stopDevicePoll()
+    stopCodexPoll()
   })
 
   // Storage alias
@@ -1145,7 +1155,16 @@
           stickyRoundRobinLimit: Number(sticky) || 3
         }
       } else {
-        delete updated[providerId]
+        // Keep the entry: it also carries the proxy pool / rotation keys saved
+        // by the free-provider card. Only remove what this toggle owns.
+        const entry = { ...(updated[providerId] || {}) }
+        delete entry.fallbackStrategy
+        delete entry.stickyRoundRobinLimit
+        if (Object.keys(entry).length === 0) {
+          delete updated[providerId]
+        } else {
+          updated[providerId] = entry
+        }
       }
       if (settings) settings.providerStrategies = updated
       await api.updateSettings({ providerStrategies: updated })
@@ -2508,6 +2527,7 @@
     modelId: string,
     caps?: { vision?: boolean; reasoning?: boolean; jailbreak?: boolean },
     limits?: { contextWindow?: number; maxOutput?: number },
+    thinkingFormat?: '' | 'openai' | 'none',
   ) {
     try {
       await api.saveCustomModel(`${storageAlias}|${modelId}|llm`, {
@@ -2517,6 +2537,7 @@
         ...(caps ? { caps } : {}),
         ...(limits?.contextWindow ? { contextWindow: limits.contextWindow } : {}),
         ...(limits?.maxOutput ? { maxOutput: limits.maxOutput } : {}),
+        ...(thinkingFormat ? { thinkingFormat } : {}),
       })
       showAddCustomModelModal = false
       const modelsData = await fetchProviderModelsData(providerId, storageAlias)
@@ -2983,46 +3004,16 @@
     selectedModelIds = new Set()
   })
 
-  // Providers whose /models the backend can enumerate
-  // (internal/providers.modelsListURL + compatible nodes + live-catalog
-  // providers). Kept in sync so the button only renders where it can work.
-  const ModelsListURLs = new Set([
-    'tokenharbor',
-    'sumopod',
-    'martllm',
-    'dahl',
-    'atria',
-    'agnes',
-    'bai',
-    'muse',
-    // Command Code's Provider API publishes its whole catalogue — free tiers
-    // included — on the standard OpenAI /v1/models shape. Its registry
-    // catalog is a 22-model snapshot, so this is the only path that surfaces
-    // models added after it (reflection/beam:free, minimax/minimax-m3.1-flash).
-    'command-code',
-    'commandcode-goat',
-    'commandcode',
-    // Five more keyless catalogues, each probed live at 200 with no
-    // Authorization header. vercel-ai-gateway and chutes ship no static
-    // catalog at all, so this is the only surface that can list a model for
-    // either; nvidia and ollama carry 11 and 8 static rows against 84 and 23
-    // live ones; openrouter already had a free-tier fetcher but no backend
-    // entry, so its button never rendered.
-    'vercel-ai-gateway',
-    'chutes',
-    'nvidia',
-    'ollama',
-    'openrouter',
-  ])
-
-  // canListLiveModels mirrors the backend's list of providers with a live
-  // catalogue (HandleGetConnectionModels): a button that cannot work should
-  // not render.
+  // canListLiveModels comes from the backend's own capability flag
+  // (modelsList on the provider catalog, computed from
+  // writeConnectionModels in Go) plus compatible nodes, which are not registry
+  // entries. A hand-copied list here had already drifted from the backend, so
+  // the button was missing where a catalogue exists and shown where none does.
   let canListLiveModels = $derived(
-    providerId.startsWith('openai-compatible-') ||
-      isCompatibleNode ||
-      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'zed'].includes(providerId) ||
-      ModelsListURLs.has(providerId)
+    isCompatibleNode ||
+      providerId.startsWith('openai-compatible-') ||
+      providerId.startsWith('anthropic-compatible-') ||
+      !!selectedCatalogItem?.modelsList
   )
 
   async function handleCheckLatestModels() {
@@ -3389,12 +3380,24 @@
         notifyCustomModelsChanged()
       }
       const added = res.added ?? 0
+      const synced = res.synced ?? 0
+      const skipped = res.skipped ?? 0
       if (added > 0) {
         await reloadDeprecations()
         notifications.success(`Sync complete — ${added} model(s) added to Available Models.`)
       } else if (res.revived > 0) {
         await reloadDeprecations()
         notifications.success(`Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`)
+      } else if (synced === 0) {
+        // Nothing was read from upstream: say why instead of a success toast
+        // over a no-op (a web-cookie provider has no listable catalogue).
+        await reloadDeprecations()
+        notifications.info(
+          res.message ||
+            (skipped > 0
+              ? 'Nothing synced: this provider has no listable model catalog.'
+              : 'The catalogue returned no models to sync.')
+        )
       } else {
         await reloadDeprecations()
         notifications.success('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
@@ -3494,6 +3497,9 @@
     <div class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
       <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
       <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{providerNoticeText}</p>
+      {#if selectedCatalogItem?.contact}
+        <span class="text-xs font-medium text-blue-600 dark:text-blue-400">{t('Contact:')} {selectedCatalogItem.contact}</span>
+      {/if}
       {#if providerNoticeApiKeyUrl}
         <a
           href={providerNoticeApiKeyUrl}
@@ -4847,7 +4853,7 @@
         </button>
       {/if}
 
-      {#if providerConnections.some((c) => c.isActive !== 0)}
+      {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
         <button
           type="button"
           onclick={handleSyncModelDeprecations}

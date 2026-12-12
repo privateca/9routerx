@@ -11,6 +11,39 @@ import (
 	"9routerx/proxy/internal/handlerutil"
 )
 
+// TestHandleTestModelRefusesOversizedBody pins the cap on the Test button's
+// body: past 1 MB it is not a probe and must not be read into memory.
+func TestHandleTestModelRefusesOversizedBody(t *testing.T) {
+	h := &MediaHandler{}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/models/test", strings.NewReader(strings.Repeat(" ", probeRequestLimit+1)))
+	h.HandleTestModel(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413 (body was %d bytes)", rec.Code, probeRequestLimit+1)
+	}
+}
+
+// TestHasVideoJobRejectsFailedStatus pins that a job reporting its own failure
+// is not a live job: any status string used to count as alive.
+func TestHasVideoJobRejectsFailedStatus(t *testing.T) {
+	cases := []struct {
+		body string
+		want bool
+	}{
+		{`{"id":"job-1","status":"failed"}`, false},
+		{`{"status":"error"}`, false},
+		{`{"status":"cancelled"}`, false},
+		{`{"id":"job-2","status":"queued"}`, true},
+		{`{"id":"job-3"}`, true},
+		{`{"video_url":"https://x/v.mp4"}`, true},
+	}
+	for _, c := range cases {
+		if got := parseProbeBody([]byte(c.body)).hasVideoJob(); got != c.want {
+			t.Errorf("hasVideoJob(%s) = %v, want %v", c.body, got, c.want)
+		}
+	}
+}
+
 func TestProbeContextFlag(t *testing.T) {
 	bg := context.Background()
 	if handlerutil.IsProbeContext(bg) {
@@ -20,6 +53,23 @@ func TestProbeContextFlag(t *testing.T) {
 	probeCtx := handlerutil.WithProbeContext(bg)
 	if !handlerutil.IsProbeContext(probeCtx) {
 		t.Error("expected probe context to report true")
+	}
+}
+
+// TestIsProbeKindAcceptsCatalogKinds pins the vocabulary the dashboard sends.
+// ModelItem.kind comes from getModelKind, whose fallback is "llm" (and some
+// rows say "chat"), so those two must map onto the chat probe instead of being
+// refused with 400 "unsupported model kind".
+func TestIsProbeKindAcceptsCatalogKinds(t *testing.T) {
+	for _, kind := range []string{"", "llm", "chat", "embedding", "image", "tts", "stt", "video", "systemone"} {
+		if !isProbeKind(kind) {
+			t.Errorf("isProbeKind(%q) = false, want true", kind)
+		}
+	}
+	for _, kind := range []string{"webSearch", "webFetch", "nope"} {
+		if isProbeKind(kind) {
+			t.Errorf("isProbeKind(%q) = true, want false", kind)
+		}
 	}
 }
 

@@ -502,6 +502,13 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Cookie",
 		AuthScheme: "raw",
 	},
+	// musat-web: muse.ai web session. The executor builds the URL and drives the
+	// browser; the credential is the hatch_* cookie pair.
+	"musat-web": {
+		BaseURL:    "https://muse.ai/api",
+		AuthHeader: "Cookie",
+		AuthScheme: "raw",
+	},
 	// v1m System One — a calibrated decision engine, not a chat model. Its
 	// two registry models carry kind "systemone", so the only endpoint it
 	// answers is /v1/systemone. BaseURL is empty because the port has no
@@ -714,7 +721,7 @@ var KnownProviders = map[string]ProviderConfig{
 		DefaultAPIKey: "public",
 		NoAuth:        true,
 		SystemoneURL:  "https://opencode.ai/zen/v1/systemone",
-		StaticHeaders: map[string]string{"x-opencode-client": "cli", "User-Agent": "opencode/latest/2.1.4/cli"},
+		StaticHeaders: map[string]string{"x-opencode-client": "cli", "User-Agent": "opencode/latest/2.5.1/cli"},
 	},
 	// OpenCode CLI Server: the local `opencode serve` v1 API. Keyless by
 	// contract, so no Authorization header is ever built for this lane.
@@ -2043,6 +2050,27 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader:   "Authorization",
 		AuthScheme:   "bearer",
 		AuthOptional: true,
+	},
+	// GPT.me keyless free lane (xrouter A1). No auth: the public endpoint
+	// answers anonymously. NoAuth is what the validate endpoint and the chat
+	// dispatcher read, so the metadata's "keyless" claim has to be repeated
+	// here or the dashboard still demands a key.
+	"gptme": {
+		BaseURL: "https://gpt.me/api/chat",
+		NoAuth:  true,
+	},
+	// Venice keyless webchat lane (xrouter T2a): the outerface endpoint wants
+	// an anonymously minted client-attestation token, which the executor adds.
+	"venice-free": {
+		BaseURL: "https://outerface.venice.ai/api/inference/chat",
+		NoAuth:  true,
+	},
+	// SuperToken (std.ai.id) is the first Sponsorship-category provider. The
+	// base URL comes from the owner; the gateway is OpenAI-compatible.
+	"supertoken": {
+		BaseURL:    "https://std.ai.id/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
 	},
 	// FriendliAI: serverless passthrough (OmniRoute pin 632d84f5); see the
 	// registry comment for the flp_* /dedicated 403 that keeps this lane on

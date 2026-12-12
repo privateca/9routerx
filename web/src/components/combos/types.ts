@@ -45,6 +45,7 @@ export const COMBO_STRATEGIES = [
   { value: 'sticky', label: 'Sticky — stay until the limit' },
   { value: 'capacity', label: 'Capacity — prefer free tiers' },
   { value: 'smart', label: 'Smart Router — System One' },
+  { value: 'complexity', label: 'Complexity — match request difficulty' },
   { value: 'fusion', label: 'Fusion — panel + judge' },
   { value: 'tokenmaxxing', label: 'Tokenmaxxing — quota-aware' },
   { value: 'cache-optimized', label: 'Cache-optimized — maximize cached tokens' },
@@ -113,6 +114,8 @@ export interface AdapterPool {
 export interface CapacityAdapterState {
   vision: AdapterPool
   audioInput: AdapterPool
+  pdf: AdapterPool
+  videoInput: AdapterPool
 }
 
 
@@ -295,19 +298,19 @@ export function clearJudgeModel(
 }
 
 export function parseCapacityAdapterSettings(ca: Record<string, unknown> | undefined): CapacityAdapterState {
-  const v = ca?.vision as Record<string, unknown> | undefined
-  const a = ca?.audioInput as Record<string, unknown> | undefined
+  const pool = (raw: unknown): AdapterPool => {
+    const p = raw as Record<string, unknown> | undefined
+    return {
+      enabled: p?.enabled !== false,
+      roundRobin: !!p?.roundRobin,
+      models: Array.isArray(p?.models) ? (p.models as string[]) : [],
+    }
+  }
   return {
-    vision: {
-      enabled: v?.enabled !== false,
-      roundRobin: !!v?.roundRobin,
-      models: Array.isArray(v?.models) ? (v.models as string[]) : [],
-    },
-    audioInput: {
-      enabled: a?.enabled !== false,
-      roundRobin: !!a?.roundRobin,
-      models: Array.isArray(a?.models) ? (a.models as string[]) : [],
-    },
+    vision: pool(ca?.vision),
+    audioInput: pool(ca?.audioInput),
+    pdf: pool(ca?.pdf),
+    videoInput: pool(ca?.videoInput),
   }
 }
 

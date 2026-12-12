@@ -2,8 +2,6 @@
 package chat
 
 import (
-	"context"
-
 	"9routerx/proxy/internal/budget"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/freeresilience"
@@ -16,6 +14,7 @@ import (
 	"9routerx/proxy/internal/proxy/executor"
 	"9routerx/proxy/internal/proxy/oauth"
 	"9routerx/proxy/internal/resilience"
+	"9routerx/proxy/internal/shutdown"
 	"9routerx/proxy/internal/thinking"
 	json "encoding/json/v2"
 	"fmt"
@@ -53,6 +52,11 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 			}
 			if v, ok := stored["claudeWebEnabled"].(bool); ok {
 				executor.SetClaudeWebEnabled(v)
+			}
+			// The musat-web dashboard toggle writes this key; without the
+			// restore the gate reset to off on every restart.
+			if v, ok := stored["webExecMusatEnabled"].(bool); ok {
+				executor.SetMusatWebEnabled(v)
 			}
 			if raw, ok := stored["fallback"].(map[string]any); ok {
 				if mode, ok := raw["context_guard"].(string); ok {
@@ -166,9 +170,10 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 		stickyState:     make(map[string]*comboStickyState),
 		SessionAffinity: NewSessionAffinityStore(10000, 2*time.Hour),
 	}
-	// The auto-prune sweep (F13) lives for the process lifetime; the TTL gate
-	// inside each tick keeps it inert until the operator configures it.
-	StartKeysAutopruneSweep(context.Background(), h, time.Minute)
+	// The auto-prune sweep (F13) is a process-lifetime goroutine; it stops when
+	// shutdown begins. The TTL gate inside each tick keeps it inert until the
+	// operator configures a non-zero TTL.
+	StartKeysAutopruneSweep(shutdown.Context(), h, time.Minute)
 	return h
 }
 
@@ -609,7 +614,8 @@ func (h *ChatHandler) resolveComboRouting(comboName string, fallbackStrategy str
 		return strategy, stickyLimit, ""
 	}
 
-	if cs, ok := settings.ComboStrategies[comboName]; ok {
+	cs, hasEntry := settings.ComboStrategies[comboName]
+	if hasEntry {
 		if cs.Strategy != "" {
 			strategy = cs.Strategy
 		}
@@ -617,15 +623,15 @@ func (h *ChatHandler) resolveComboRouting(comboName string, fallbackStrategy str
 			stickyLimit = cs.StickyLimit
 		}
 		judgeModel = cs.JudgeModel
-		return strategy, stickyLimit, judgeModel
 	}
-
-	if settings.ComboStrategy != "" {
+	// A per-combo entry that sets only some fields must not shadow the global
+	// values for the rest: absent fields fall through, field by field.
+	if (!hasEntry || cs.Strategy == "") && settings.ComboStrategy != "" {
 		strategy = settings.ComboStrategy
 	}
-	if settings.ComboStickyRoundRobinLimit > 0 {
+	if (!hasEntry || cs.StickyLimit <= 0) && settings.ComboStickyRoundRobinLimit > 0 {
 		stickyLimit = settings.ComboStickyRoundRobinLimit
 	}
 
-	return strategy, stickyLimit, ""
+	return strategy, stickyLimit, judgeModel
 }

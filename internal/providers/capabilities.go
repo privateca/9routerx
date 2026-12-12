@@ -12,6 +12,12 @@ import (
 var (
 	capsCacheMu sync.RWMutex
 	capsCache   = make(map[unique.Handle[string]]Capabilities)
+	// capsCacheMax bounds the process-lifetime capability cache the same way
+	// tokenLimitsCacheMax bounds its sibling a few hundred lines below: a model
+	// id that a request ever mentions is retained until the wholesale rebuild,
+	// so without a cap the map grows monotonically on a gateway that rotates
+	// through many free-model ids.
+	capsCacheMax = 20000
 )
 
 var (
@@ -101,7 +107,40 @@ func ClearCustomModelCaps() {
 	customCapsMu.Lock()
 	customCaps = map[string]Capabilities{}
 	customCapsMu.Unlock()
+	customThinkingFormats.Range(func(k, _ any) bool { customThinkingFormats.Delete(k); return true })
 	InvalidateCapabilitiesCache()
+}
+
+// customThinkingFormats holds the operator's explicit thinking-format choice per
+// custom model, keyed "provider||model". It exists because applyCustomCaps only
+// merges modality flags and token limits — ThinkingFormat is not a bool, so it
+// cannot ride the Caps map, and without this a custom model's level set was a
+// coincidence of its name matching a registry substring.
+var customThinkingFormats sync.Map // key string -> format string
+
+// SetCustomModelThinkingFormat records the thinking format for a custom model
+// and drops the cached capabilities, so the next GetCapabilitiesForModel
+// rebuild picks it up. format is "" (auto), "openai", or "none".
+func SetCustomModelThinkingFormat(provider, model, format string) {
+	key := provider + "||" + model
+	if format == "" {
+		customThinkingFormats.Delete(key)
+	} else {
+		customThinkingFormats.Store(key, format)
+	}
+	capsCacheMu.Lock()
+	delete(capsCache, unique.Make(key))
+	capsCacheMu.Unlock()
+}
+
+// customThinkingFormat returns the operator-set format for provider||model, or "".
+func customThinkingFormat(provider, model string) string {
+	if v, ok := customThinkingFormats.Load(provider + "||" + model); ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	return ""
 }
 
 // jailbreakNameMarkers are the tokens a model id carries when the model is
@@ -450,6 +489,9 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		// (upstream #5097); pin the published window so clients compact instead
 		// of hard-failing mid-session.
 		"deepseek-v4.1-flash-free": {Vision: true, Reasoning: true, ThinkingFormat: "deepseek", ContextWindow: 330000, MaxOutput: 128000},
+		// From the newer Go port: the free lane truncates differently from
+		// the vendor API, so the window is pinned per model.
+		"muse-ember-1.1-free": {Tools: true, ContextWindow: 1048576, MaxOutput: 270000},
 	},
 	// The local CLI Server serves the same bare ids as the free lane, so it
 	// inherits those verified wire quirks instead of the generic *mimo*v2.6*
@@ -854,6 +896,19 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"grok-4.5":               {Vision: true, Reasoning: true, Tools: true},
 		"kimi-k3":                {Vision: true, Reasoning: true, Tools: true},
 		"minimax-m2.7":           {Reasoning: true, Tools: true},
+	},
+	// gptme: the keyless gpt.me lane. The two served models share the window
+	// xrouter's registry declares (1050000).
+	"gptme": {
+		"gpt-6-luna":    {ContextWindow: 1050000},
+		"gpt-6-1-terra": {ContextWindow: 1050000},
+	},
+	// musat-web: the muse.ai web-session lane. Capabilities are the minimal
+	// honest set for the Muse chat model the UI serves; the wire is shaped for
+	// chat text, so vision and tool-calling stay off until the protocol is
+	// mapped. Verified against the live UI at execution, not assumed.
+	"musat-web": {
+		"muse-spark-1.3": {},
 	},
 }
 
@@ -1387,6 +1442,9 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	if isCommandCodeProvider(provider) {
 		res := commandCodeCapabilities(model)
 		capsCacheMu.Lock()
+		if len(capsCache) >= capsCacheMax {
+			capsCache = make(map[unique.Handle[string]]Capabilities, capsCacheMax)
+		}
 		capsCache[key] = res
 		capsCacheMu.Unlock()
 		return res
@@ -1394,6 +1452,9 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	if isCommandCodeGoatProvider(provider) {
 		res := commandCodeGoatCapabilities(model)
 		capsCacheMu.Lock()
+		if len(capsCache) >= capsCacheMax {
+			capsCache = make(map[unique.Handle[string]]Capabilities, capsCacheMax)
+		}
 		capsCache[key] = res
 		capsCacheMu.Unlock()
 		return res
@@ -1465,6 +1526,16 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	// replaces the table's guess instead of only filling a gap.
 	if custom, ok := lookupCustomModelCaps(provider, model); ok {
 		applyCustomCaps(&res, custom)
+		// The operator's explicit thinking format wins over the name-derived
+		// default: applyCustomCaps cannot carry it (it is not a bool), so it is
+		// read here. "none" means the model exposes no thinking levels.
+		switch customThinkingFormat(provider, model) {
+		case "none":
+			res.ThinkingFormat = "none"
+			res.Reasoning = false
+		case "openai":
+			res.ThinkingFormat = "openai"
+		}
 	}
 
 	// Last resort: a model id that names its modality ("qwen3-vl-plus",
@@ -1475,6 +1546,9 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 	}
 
 	capsCacheMu.Lock()
+	if len(capsCache) >= capsCacheMax {
+		capsCache = make(map[unique.Handle[string]]Capabilities, capsCacheMax)
+	}
 	capsCache[key] = res
 	capsCacheMu.Unlock()
 
