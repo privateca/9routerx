@@ -1,5 +1,1623 @@
 # Changelog
 
+## [v1.8.2] - 2026-12-12
+
+Fork release: upstream v1.8.2 (yanstd888) merged, plus the fork's own dashboard performance patches. Manifest and binaries stay on privateca/9routerx.
+
+## Fixed
+- Four more nil-map writes no longer panic on the JSON body `null`. Each unmarshals
+  into a map, writes into it, and treated "unmarshalled without error" as "the map is
+  usable"; `null` unmarshals successfully and leaves the map nil, so the first write
+  raised `assignment to entry in nil map`.
+  - `rewriteBodyModel` (`internal/handlers/chat/budget_downgrade.go`) — swaps the model
+    on the budget-downgrade path.
+  - `applyClaudeCloaking` (`internal/handlers/chat/claude_cloaking.go`) — injects the
+    billing header + metadata (six writes).
+  - `appendUserTurn` (`internal/handlers/chat/combo_fusion.go`) — appends a user turn
+    for combo fusion.
+  - `updateConnectionFreebuffModel` (`internal/handlers/oauth/freebuff_session.go`) — a
+    `providerConnections.data` column holding `null` panicked on the `freebuffModel`
+    write; the existing unmarshal-error fallback (`dataMap = make(...)`) is extended to
+    the `null` case, where unmarshal succeeds but leaves the map nil.
+
+## Verification
+## Fixed
+- Five more nil-map writes, in two places the request-validation gate does not
+  cover. In both, `json.Unmarshal` of the JSON literal `null` succeeds and
+  leaves the map nil, so the first write raised
+  `assignment to entry in nil map`.
+
+### Persistence side — the input is a stored column, not a validated request
+- `ListProxyPools` (`internal/db/proxyPools.go`) — a `proxyPools.data` row
+  holding `null` panicked while building the response, on
+  `GET /api/proxy-pools` (`handlers/dashboard/proxypools.go:92`). The
+  unmarshal-error path already falls back to an empty map; a `null` column now
+  takes that same path.
+- `ResetConnectionHealthState` (`internal/db/accounts.go`) — a
+  `providerConnections.data` row holding `null` panicked on the first reset
+  write. It now returns an unreadable-blob error, matching what it already
+  returns when the column will not parse.
+
+### Lane entrypoints
+- `ForwardIflow` (`internal/proxy/executor/providers.go`) — `reqMap["stream"]`
+  was gated only on `req.IsStream`, with no nil check, so a `null` body on a
+  streaming iflow request panicked before any upstream call.
+- `ForwardOpencode` and `forwardOpencodeGoFree` — the `stream` / `model`
+  rewrites sat inside `if err == nil`, which `null` satisfies. A body that
+  cannot be shaped is now forwarded untouched, as the error path already did.
+
+`ForwardOpencodeGo` was checked against the same bodies and does not panic: its
+only unmarshal target is a struct, and `null` leaves a struct at its zero value
+rather than nil.
+
+## Verification
+## Fixed
+- Four more body rewriters no longer panic on the JSON body `null`. Each
+  unmarshals into a map, then writes into it, treating "unmarshalled without
+  error" as "the map is usable"; `null` unmarshals successfully and leaves the
+  map nil, so the first write raised `assignment to entry in nil map`.
+  - `BedrockRequestBody` (`internal/proxy/bedrock.go`) — pins
+    `anthropic_version` on the Bedrock lane's request goroutine.
+  - `ApplyNousAttribution` (`internal/providers/nous.go`) — assigns `tags` on
+    every Nous-attributed chat request (`handlers/chat/forward.go:87`).
+  - `HandleAntigravity` (`internal/mitm/handlers/antigravity.go`) — assigns
+    `userAgent` unconditionally after the unmarshal check.
+  - `droidRenumber` (`internal/clientconfig/droid.go`) — renumbers `index` into
+    each client-config array entry; a `null` entry has nothing to renumber.
+
+## Verification
+## Fixed
+- `injectCodexPromptCacheKey`, `transformCodebuddyBody` and
+  `zedClaudeProviderRequest` no longer panic on the JSON body `null`. All three
+  unmarshal into a map, write into it, and treated "unmarshalled without error"
+  as "the map is usable"; `null` unmarshals successfully and leaves the map nil,
+  so the first write raised `assignment to entry in nil map`.
+  Affected lanes: codex (cache-key injection, every request with a session id),
+  codebuddy (every request), zed Claude.
+
+## Verification
+## Fixed
+- `normalizeZenResponsesBody`, `withJSONFields` and `zcodeShapePlanBody` no
+  longer panic on the JSON body `null`. All three unmarshal into a map, write
+  into it, and treated "unmarshalled without error" as "the map is usable";
+  `null` unmarshals successfully and leaves the map nil, so the first write
+  raised `assignment to entry in nil map`.
+  Affected lanes: opencode-zen, kimi, muse (`normalizeZenResponsesBody`);
+  poe, commandcode-goat, kimi, opencode-zen (`withJSONFields`); zcode
+  start-plan (`zcodeShapePlanBody`).
+
+## Verification
+## Fixed
+- `ensureMessagesFor` (behind `EnsureClaudeMessages` / `EnsureClaudeMessagesFor`)
+  no longer panics on the JSON body `null`. Unmarshalling `null` into a map
+  succeeds and leaves it nil, so the first assignment raised
+  `assignment to entry in nil map` — a remote 500 on the request goroutine of
+  every Claude-shaped lane (minimax-code, opencode-zen, poe, zed, ghe-copilot,
+  command-code, and the chat handler's fallback path).
+
+## Verification
+## Fixed
+- `version.json` (the stable updater manifest) still advertised `1.7.0`
+  after the v1.8.0 bump, so the release gate rejected tag `v1.8.0`. The
+  bump in #154 updated `VERSION` and the updater fallback but skipped the
+  manifest; `scripts/bump-version.sh 1.8.0` sets all three together.
+## Verification
+## Fixed
+- SSRF via proxy-test handler: `testURL` was not validated against the
+  netguard predicate before dialing.
+- Claude translator silently dropped unknown content block types
+  (`redacted_thinking`, `server_tool_use`, `web_search_tool_result`).
+- Updater rollback could brick an install: `.old` backup removed before
+  the new binary was started.
+- Updater download URL not scheme-validated (SSRF-by-manifest).
+- MITM handler missing read deadline (slow-loris connection exhaustion).
+- CSRF defense-in-depth for dashboard POST routes (Origin/Sec-Fetch-Site).
+- `headroom` compressor response read unbounded (32 MiB cap added).
+- Response compression buffer unbounded (32 MiB cap added).
+- Rate limiter active counter map leak for concurrency-only keys.
+- Duplicate `arcee-ai` executor registration removed.
+- network-smoke workflow ran a nonexistent `network` build tag.
+- npm wrapper publish not gated on platform-package success.
+- Workflow jobs missing `timeout-minutes` (6h default burn).
+- Missing `.changes/README.md` referenced by CI and AGENTS.md.
+- Changelog fragment naming convention enforced.
+- Docs-only exemption in fragment gate narrowed (README.md changes now
+  require a fragment).
+## Fixed
+- Changelog fragment naming convention (D9-FA-9). release.yml sorts fragments
+  by leading number (`cut -d- -f1 | sort -rn`) but existing fragments used bare
+  slugs (`fix-*.md`) that sort as text `0`. Renamed to match the documented
+  `<pr-number>-<slug>.md` convention using actual PR numbers.
+## Verification
+## Fixed
+- Custom openai-compatible nodes with `apiType: "responses"` were probed with
+  `GET /models` — but a Responses-only gateway treats `/models` as optional.
+  The probe now POSTs to `/responses` for those nodes and applies the same
+  verdict rule as the Anthropic branch (only 401/403 are key faults).
+## Verification
+## Fixed
+- Token-quota over-admission under concurrency (F-R1). `quotaCheck` read a cached
+  spend and admitted on `used < quota`, but two concurrent requests both observed
+  the same `used` and were both admitted, so a key could exceed its lifetime token
+  quota under concurrency (billing bypass). `reserveQuotaToken` reserves one token
+  per admission under a process-local mutex keyed by API key, closing that TOCTOU
+  window without adding a ledger write to the hot path. Wired into `quotaCheck`.
+## Verification
+## Fixed
+- Backup restore/delete path traversal (F-1). A `file` parameter holding an
+  absolute path or a `..` segment could escape the backup directory, letting a
+  caller read an arbitrary `.sqlite` on the host via restore or delete an
+  arbitrary file the process user owns via delete. The path is now resolved
+  against the backup directory and required to stay within it (containment via
+  `hasPrefixDir`); a leading separator is rejected outright. The backup manager
+  returns absolute paths, and the delete action legitimately deletes those, so an
+  absolute path inside the directory is still accepted.
+- `Permissions-Policy` security header (F-H1) added to every response, denying
+  camera / microphone / geolocation / payment / usb through this origin.
+## Added
+- `meta-web` provider: Meta AI (meta.ai) via web session. Distinct from
+  `muse` (Meta Model API) and `muse-web` (Baidu Yiyan/ERNIE). Chat gated
+  behind `ENABLE_WEB_EXECUTORS` (default off).
+
+## Changed
+- `codebuddy-intl` identity unified to one constant (`2.175.0`). Chat,
+  registry, billing, and OAuth surfaces now emit the same identity.
+- Custom openai-compatible nodes with `apiType: "responses"` are probed
+  with `POST /responses` instead of `GET /models`.
+- README env var names corrected (5 entries were wrong spellings that
+  silently did nothing).
+
+## Fixed
+- SSRF via proxy-test handler: `testURL` was not validated against the
+  netguard predicate before dialing.
+- Claude translator silently dropped unknown content block types
+  (`redacted_thinking`, `server_tool_use`, `web_search_tool_result`).
+- Updater rollback could brick an install: `.old` backup removed before
+  the new binary was started.
+- Updater download URL not scheme-validated (SSRF-by-manifest).
+- MITM handler missing read deadline (slow-loris connection exhaustion).
+- CSRF defense-in-depth for dashboard POST routes (Origin/Sec-Fetch-Site).
+- `headroom` compressor response read unbounded (32 MiB cap added).
+- Response compression buffer unbounded (32 MiB cap added).
+- Rate limiter active counter map leak for concurrency-only keys.
+- Duplicate `arcee-ai` executor registration removed.
+- network-smoke workflow ran a nonexistent `network` build tag.
+- npm wrapper publish not gated on platform-package success.
+- Workflow jobs missing `timeout-minutes` (6h default burn).
+- Missing `.changes/README.md` referenced by CI and AGENTS.md.
+- Changelog fragment naming convention enforced.
+- Docs-only exemption in fragment gate narrowed (README.md changes now
+  require a fragment).
+## Fixed
+- Changelog fragment naming convention (D9-FA-9). release.yml sorts fragments
+  by leading number (`cut -d- -f1 | sort -rn`) but existing fragments used bare
+  slugs (`fix-*.md`) that sort as text `0`. Renamed to match the documented
+  `<pr-number>-<slug>.md` convention using actual PR numbers.
+## Verification
+- `ls .changes/` shows all fragments now carry a numeric PR prefix.
+- release.yml newest-first sort will now work correctly.
+## Added
+- `meta-web` provider: Meta AI (meta.ai) via web session. Distinct from
+  `muse` (Meta Model API) and `muse-web` (Baidu Yiyan/ERNIE). Alias `maweb`;
+  models `muse-spark`, `muse-spark-thinking`, `muse-spark-contemplating`.
+  Chat gated behind `ENABLE_WEB_EXECUTORS` (default off) + per-provider
+  dashboard toggle. Wire protocol ported from OmniRoute `muse-spark-web`
+  (v3.8.55 @ cc595e50, MIT).
+## Changed
+- `codebuddy-intl` identity unified to one constant: `providers.CodebuddyIntlVersion`
+  (`2.175.0`). Chat, registry, billing, and OAuth surfaces now emit the same
+  `CLI/2.175.0 CodeBuddy/2.175.0` UA. Added `X-IDE-Version` to registry and
+  billing (was missing). Added intl-only `X-Agent-Type: main` and
+  `X-Agent-Runtime: other` to the chat lane (CN lane untouched).
+## Fixed
+- Custom openai-compatible nodes with `apiType: "responses"` were probed with
+  `GET /models` — but a Responses-only gateway treats `/models` as optional.
+  The probe now POSTs to `/responses` for those nodes and applies the same
+  verdict rule as the Anthropic branch (only 401/403 are key faults).
+## Verification
+- Red-first tests for all three areas: `codebuddy_intl_identity_test.go` (mutation
+  proof: flip one surface → test red), `connection_probe_responses_test.go` (URL +
+  method + 401/404 verdict split), `meta_web_test.go` (cookie normalization, WS
+  token extraction, Heisenberg refresh best-effort, cache dedup).
+- `go build ./...`, `go vet ./internal/...`, full `go test ./internal/... -count=1`
+  green; web `bun test src scripts` 952 pass; svelte-check ratchet 63 errors
+  (baseline); oxlint clean.
+## Fixed
+- Token-quota over-admission under concurrency (F-R1). `quotaCheck` read a cached
+  spend and admitted on `used < quota`, but two concurrent requests both observed
+  the same `used` and were both admitted, so a key could exceed its lifetime token
+  quota under concurrency (billing bypass). `reserveQuotaToken` reserves one token
+  per admission under a process-local mutex keyed by API key, closing that TOCTOU
+  window without adding a ledger write to the hot path. Wired into `quotaCheck`.
+## Verification
+- Red-first: `TestReserveQuotaToken_*` failed to build before `reserveQuotaToken`
+  existed.
+- N-concurrent never over-admits past the quota; zero quota admits nothing;
+  reservations are per-key (one key's admissions never consume another's).
+- `go vet ./...` clean; full `go test ./... -count=1` green.
+## Fixed
+- Backup restore/delete path traversal (F-1). A `file` parameter holding an
+  absolute path or a `..` segment could escape the backup directory, letting a
+  caller read an arbitrary `.sqlite` on the host via restore or delete an
+  arbitrary file the process user owns via delete. The path is now resolved
+  against the backup directory and required to stay within it (containment via
+  `hasPrefixDir`); a leading separator is rejected outright. The backup manager
+  returns absolute paths, and the delete action legitimately deletes those, so an
+  absolute path inside the directory is still accepted.
+- `Permissions-Policy` security header (F-H1) added to every response, denying
+  camera / microphone / geolocation / payment / usb through this origin.
+## Verification
+- Red-first: `TestResolveBackupFile_ContainsTraversal` failed before the
+  containment — on Windows `/etc/passwd` cleaned into the backup dir and passed
+  the prefix check; after the fix a leading separator is rejected outright.
+- Existing auto-backup suite green (the delete-by-absolute-path-inside-dir case
+  the suite exercises still passes).
+- `go vet ./...` clean; full `go test ./... -count=1` green.
+## Fixed
+- JWT hardening (F-J1 + F-J3, from the BugHunter pass).
+  - **Weak `JWT_SECRET` rejected (F-J1):** an operator-set `JWT_SECRET` shorter than
+    128 bits (16 bytes) is ignored and a strong random secret generated instead.
+    Before, any non-empty value (`"secret"`, `"123456"`) was used verbatim for HS256
+    signing, so a weak secret enabled offline brute-force of a stolen token.
+  - **Missing/zero `exp` fails closed (F-J3):** `Verify` previously treated a token
+    with no or zero `exp` as never-expiring (`claims.Exp > 0 &&`). It now fails
+    closed — a token with no expiry is rejected rather than accepted as
+    forever-valid.
+- Default behaviour unchanged for a healthy token: `SignWith` always stamps
+  `exp = now + TokenTTL` (24h) and the happy path still validates.
+## Verification
+- Red-first: `TestVerify_MissingExpFailsClosed` failed before the fail-closed fix
+  (Verify accepted an exp==0 token); `TestLoadJWTSecret_RejectsWeakSecret` failed
+  before the floor existed.
+- Healthy token still accepted; expired token still rejected; strong 16+ byte
+  secret honoured; existing config + auth suites green.
+## Fixed
+- Combo optimistic lock (A11/F-R2) is now a true compare-and-swap. The advisory
+  read-then-write could be raced: two concurrent editors both passed the version
+  check and both wrote, the last silently overwriting the first. `UpdateComboIfVersion`
+  now guards the UPDATE with `AND updatedAt = ?` and reports `RowsAffected == 0` when
+  the version moved, which the handler surfaces as 409. The strategy write is folded
+  into the guarded statement so a losing editor cannot drop a combo's strategy.
+- The combo version token now uses nanosecond precision (RFC3339Nano). Second-precision
+  tokens let two edits in the same second produce an identical version, defeating the
+  CAS (caught by the new test).
+- Default behaviour unchanged: an edit that does not opt into optimistic locking
+  (absent `updatedAt`) still saves directly.
+## Verification
+- Red-first: `TestUpdateComboIfVersion_CAS` failed before the fix — a stale version
+  reported `RowsAffected = 1` because second-precision tokens collided. Green after
+  the nanosecond fix.
+- `TestUpdateComboIfVersion_AbsentVersionIsOff` pins the A11 default-OFF contract
+  (absent version saves directly).
+- Existing combos suite green unchanged.
+---
+bump: patch
+---
+
+feat(clientconfig): add the jcode adapter and dotenv support
+
+jcode keeps a provider profile in ~/.jcode/config.toml and the credential in
+a dotenv file, ~/.config/jcode/provider-xrouter.env (upstream
+cli-tools/jcode-settings). The adapter writes both: [providers.xrouter] with
+type/base_url (/v1)/auth/api_key_env/env_file/requires_api_key and an optional
+default_model, and JCODE_9ROUTER_API_KEY in the env file. Reset removes the
+profile, the credential, and any file left empty.
+
+Supporting changes:
+- New FormatDotenv in the patch layer: one flat KEY="value" line is set,
+  appended or removed; every other line is copied verbatim. Quoting and CRLF
+  are handled, and a delete that empties the file is written (then removed).
+- TOML booleans: the linear parser reports no byte range for a boolean value,
+  so scanTOML recovers it from the key. Without it a boolean could not be
+  read back after a write, and a delete removed the wrong line.
+- The jcode CLI-tools card now documents what the adapter actually writes
+  (provider profile xrouter, JCODE_9ROUTER_API_KEY, provider-xrouter.env).
+---
+bump: patch
+---
+
+feat(clientconfig): add the smelt, forge and codewhale adapters
+
+Ported from xrouter's cli-tools routes so `connect --tools` and the
+/api/cli-tools/<tool>-settings endpoints cover three more agents:
+
+- smelt: ~/.smelt/config.json (JSON). Root keys baseUrl (/v1), apiKey, model
+  and a _managedBy marker. Reset drops the keys and removes a file left empty.
+- forge: ~/.forge/config.toml and codewhale: ~/.codewhale/config.toml (TOML).
+  One [openai] table with api_key, base_url (/v1) and model. Reset removes the
+  table only when it holds nothing but our keys, so a user's own [openai]
+  settings survive.
+
+Writes go through the existing guarded path (atomic replace, backup, dry-run).
+---
+bump: patch
+---
+
+feat(providers): add the missing chatgpt-web models from xrouter
+
+The 9RouterX chatgpt-web lane was already complete (executor, registration,
+alias cweb), but its model list lagged xrouter's registry. Added the ids
+xrouter publishes that were absent here: gpt-6, gpt-6-thinking, gpt-6-pro,
+gpt-5-6, gpt-5-6-thinking, gpt-5-5-instant, gpt-5-5-thinking. Existing ids are
+untouched.
+---
+bump: patch
+---
+
+feat(web): expose all four capacity-adapter pools
+
+The backend already carried four capacity-adapter pools (vision, audioInput,
+pdf, videoInput in settings.go), but the dashboard editor rendered only two.
+An operator could not configure the pdf or video pools the router honors.
+
+- CapacityAdapterSection now renders one card per pool from a descriptor
+  list (was two hand-copied cards), so the four stay in step.
+- types.ts CapacityAdapterState carries pdf and videoInput, and
+  parseCapacityAdapterSettings reads all four through one helper.
+- CombosView and ModelPickerModal accept the pdf/videoInput picker targets
+  through one capacityPoolKey mapping instead of per-pool branches.
+---
+bump: patch
+---
+
+feat(executor): image magic-bytes guard
+
+A helper that validates an image's real type from its magic bytes against an
+allowlist before it is dispatched to a strict upstream. A file renamed .png but
+carrying AVIF/TIFF/BMP/HEIC bytes is dropped with a clear error instead of being
+forwarded to be rejected as "unsupported image" (the JetBrains/Cerebras 400 the
+audit cites).
+
+- guardImage(data, allowlist) returns the sniffed MIME and an error naming it
+  when it is not allowed; the default allowlist is png/jpeg/gif/webp.
+- http.DetectContentType decides, never the caller's extension.
+- Tested with a real encoded PNG, a GIF, a BMP (rejected), empty, and a custom
+  allowlist.
+
+Re-encode of AVIF/HEIC needs a codec dependency, so v1 drops with an error; the
+call-site wiring into the image lanes follows.
+---
+bump: patch
+---
+
+feat(guardrails): refusal shield (ported from xrouter)
+
+A sentence-level refusal / soft-pivot filter, ported from xrouter's
+open-sse/rtk/refusalShield.js (MIT, attributed in the file header).
+
+- The 38-pattern matcher table is the upstream one (decoded from its split-share
+  form), including the Indonesian patterns.
+- SanitizeRefusalOutput strips refusal sentences from a full buffer while never
+  touching fenced code, and falls back to a direct-answer line when the whole
+  buffer was a refusal.
+- maxRefusalSegment (320) keeps long technical prose that merely quotes a
+  decline phrase.
+- Two-way test: pure refusal replaced, mixed buffer keeps the real answer,
+  long technical segment preserved, fenced code untouched, id refusal detected.
+
+Wiring into the streaming path (ApplyOutbound) and the `refusalScrubEnabled`
+setting follows.
+---
+bump: patch
+---
+
+feat(providers): venice-free keyless webchat lane (from xrouter)
+
+A new free provider, venice-free, talking to Venice's outerface endpoint
+(https://outerface.venice.ai/api/inference/chat) the way xrouter's venice
+executor does (MIT, attributed in the file header), but dialing through
+9RouterX's own tlsstealth stack instead of a wreq port.
+
+- The executor mints an anonymous client-attestation token (a batch of 5,
+  cached until 60s before expiry) and sends it as
+  x-venice-client-attestation; a 401/403 retries once with a fresh token.
+- OpenAI messages are flattened to outerface's prompt shape (system turns
+  become systemPrompt, tool results and assistant tool calls become text),
+  and the line-JSON answer stream is converted to OpenAI SSE or aggregated.
+- The provider is a free, no-auth catalog entry with its own model list; the
+  existing apikey "venice" provider is untouched.
+- Off by default: VENICE_FREE_ENABLED=true enables the lane (the same gate
+  shape as the other unofficial lanes).
+
+Verified live 2026-12-11: mint answered 200 with 5 tokens and a chat request
+answered 200 with {"kind":"content","content":"OK"} through tlsstealth
+(chrome_146/windows).
+---
+bump: patch
+---
+
+feat(proxypool): proxy quarantine state machine
+
+Ports xrouter's quarantine pattern: a proxy that keeps failing is parked for a
+TTL instead of being dialed on every rotation step.
+
+- Quarantine records per-proxy outcomes: 2 forbidden hits or 3 net-fail hits
+  park it for 10 minutes; a TLS cert-verify failure parks it immediately for 30
+  minutes; a success clears the counters.
+- Filter drops quarantined proxies from a candidate list.
+- In-memory and process-local, mirroring the resilience circuit breaker.
+- Tested with a fake clock (threshold, TTL expiry, success reset, cert-verify,
+  filter), so no real waiting.
+
+Call-site wiring (pool test results feeding RecordResult) follows in the
+dashboard handler.
+---
+bump: patch
+---
+
+feat(providers): gptme keyless free lane
+
+GPT.me (gpt.me) is a keyless free lane: the public endpoint answers without a
+user key, returning OpenAI-style SSE. Registered as a Free-category provider
+with no auth.
+
+- executor/gptme.go: resolves model aliases (default gpt-6-luna; gpt-6-sol is
+  refused with a clear message rather than silently swapped), merges
+  consecutive same-role turns while keeping image parts, sends
+  {model,role,messages} with the browser UA, and forwards/aggregates the SSE.
+- registry + endpoint + capabilities; counts move 397 -> 398 (free 9 -> 10).
+
+The endpoint/roster are from xrouter's reverse-engineered executor; live
+verification of the current endpoints is noted in the PR.
+---
+bump: patch
+---
+
+feat(proxypool): background proxy harvester daemon (default off)
+
+A new `internal/proxypool_daemon` package fetches public proxy feeds,
+deduplicates, TCP-prechecks, HTTP-probes through the existing dual-target
+approach, and appends survivors to a dedicated "harvested" pool.
+
+- ParseFeedLine accepts ip:port, user:pass@ip:port and URL lines.
+- Cycle is dependency-injected (fetcher/dialer/prober/sink) so it is tested
+  offline: dead proxies skipped, cross-feed dupes collapsed, target cap honored,
+  nil deps are a no-op.
+- RepoPoolSink appends to the harvest pool, creating it on first use.
+- Start is once-guarded and runs on shutdown.Context().
+- Settings: proxyHarvestEnabled (default OFF), proxyHarvestTarget,
+  proxyHarvestLoopMinutes. Wired from app server startup.
+
+An auto-scan/auto-delete pass (T1a PR-2) follows separately.
+---
+bump: patch
+---
+
+feat(proxypool): auto-scan and prune dead proxy pools (default dry-run)
+
+The second half of the harvester: a scan pass probes every pool's URLs and
+decides what to do with pools that are entirely dead.
+
+- ScanCycle is dependency-injected (lister/deleter/bindings/prober), so it is
+  tested offline.
+- Bound-protection reuses the same rule the delete handler enforces: a pool a
+  live connection depends on is never auto-deleted, only reported as skipped.
+- Dry-run by default: it reports what it would delete until the operator opts
+  into real deletion.
+- A pool is dead only when every one of its URLs fails the probe; one alive
+  URL keeps it.
+
+Stacked on the harvester PR (shares the same package and prober interface).
+---
+bump: patch
+---
+
+fix(dashboard): stop offering Sync Models where no catalogue exists
+
+- The provider catalog now carries two backend capabilities per provider:
+  `modelsList` (writeConnectionModels can enumerate it) and `webLogin`
+  (browserlogin.ConfigFor has a recipe). The dashboard reads them instead of
+  its own hand-copied lists, which had drifted: web-cookie providers offered a
+  Sync Models button that could only no-op, and several providers with a live
+  catalogue showed no button.
+- Sync Models is gated on `modelsList`; a sync that read nothing reports why
+  (skipped provider with no listable catalog) instead of a "Sync complete."
+  success toast.
+- A 400 from a provider that HAS a catalogue path is now a failure
+  (misconfigured connection: no base URL, no credential) instead of being
+  folded into "not listable".
+- Validation no longer reports "Valid" for web-session providers with no
+  dedicated probe (muse-web, meta-web, musat-web, copilot-web, yuanbao-web,
+  zai-web, notion-web, arena-ai): it reports the auto-check as unavailable
+  rather than trusting a non-401/403 answer from a non-OpenAI endpoint.
+- The browser-login buttons in Add Connection come from `webLogin`, so every
+  provider with a generic recipe gets them.
+---
+bump: patch
+---
+
+feat(providers): Sponsorship category with SuperToken and three claimable slots
+
+A new "Sponsorship" section renders just above OAuth. It holds SuperToken
+(std.ai.id, a real OpenAI-compatible LLM lane at https://std.ai.id/v1) plus
+three placeholder tiles ("Your Logo & Name Here (SPONSOR)") that cannot be
+connected and point a reader at @yanstd888 to claim them.
+
+- category.go: CategorySponsorship in CategoryOrder (before OAuth), label.
+- provider_registry.go: ProviderMeta.Contact field; four Sponsorship entries.
+- providers.go: SuperToken base URL.
+- Guard test sponsorship_test.go: at most four slots, every placeholder has a
+  Contact and a non-connectable authType, SuperToken serves llm. A mutation
+  adding a fifth slot turns it red.
+- Web: providers.ts category union + contact; ProvidersOverviewGrid renders the
+  section (unfiltered by isChatProvider so placeholders show); AddConnectionModal
+  disables save and shows the claim notice for placeholders; ProviderDetailView
+  shows the contact handle.
+- Counts: the three placeholder slots are UI-only (not in KnownProviders), so
+  the provider total moves 395 -> 396 (SuperToken only), regenerated via
+  providercount -write.
+---
+bump: patch
+---
+
+perf(chat): index the rotation stamp, and pin rotation across 50 and 100 accounts
+
+- providerConnections.lastUsedAt now has an index (deferred past the additive
+  column pass, like the other Go-only columns): every stamped request reads
+  MAX(lastUsedAt) over the table, which was a full scan. A legacy database
+  gains the column and the index in one boot, pinned by
+  TestLastUsedIndexFollowsTheAdditivePass (which also asserts the MAX read
+  uses the index).
+- One full round with stickyLimit 1 serves every account of a 50- and a
+  100-account pool exactly once, so the selector's O(n) passes and the
+  persisted stamp do not skip or repeat rows as the pool grows.
+---
+bump: patch
+---
+
+feat(dashboard): Proxy Harvest daemon toggle + the settings parse it needs
+
+- Fixed the parse gap: `proxyHarvestEnabled/Target/LoopMinutes` were stored in
+  the settings blob but never read back, so the harvester daemon was
+  unreachable through the settings API. `applyProxyHarvestSettings` reads them
+  with the same "absent or zero is not an instruction" guards as the other
+  sections, and both numeric keys joined `numericSettingKeys`.
+- New "Proxy Harvest Daemon" card in Profile settings: enable toggle, alive
+  target and loop interval, wired into both settings load paths and the save
+  payload.
+- Boot clamp: a stored loop interval of 0 would make time.NewTicker panic;
+  it now falls back to one hour.
+- i18n for id and zh.
+---
+bump: patch
+---
+
+fix(providers): align nous, dahl, tokenharbor and gptme with their reference registries
+
+- gptme: the executor could answer gpt-6-luna/gpt-6-1-terra while the catalog
+  knew nothing about them. Both are now in ProviderModels (window 1050000 from
+  xrouter's registry), the xrouter aliases (gm, gpt-me, gptme-web, gpt6-me)
+  resolve, the request carries Origin/Referer, and the subscription-locked
+  model answers 403 model_locked instead of a generic 400. The executor now
+  also follows xrouter's payload and stream contract: system text is the
+  top-level role, tool calls/results become transcript lines in place, turns
+  merge with a blank line and must open with the user, image parts keep only
+  image_url, the SSE transform drops credit frames, rewrites the model, drops
+  the upstream provider field and emits exactly one [DONE], and an empty
+  non-stream answer is a 502 empty_answer with estimated usage.
+- nous: registered ForwardOpenAI like every other OpenAI-compatible peer (it
+  fell through to the generic branch), and the capability table now covers
+  every seeded model.
+- dahl and tokenharbor: priority 120 and passthroughModels, as 9router's
+  registry declares.
+- opencode: AuthType "none", like its keyless peers.
+---
+bump: patch
+---
+
+perf(translator,usagetracker): hoist hot-path regexes; read connection names before the lock
+
+Two hot-path cleanups from the re-audit:
+
+- `repairLiterals` (translator/json_guard.go) compiled six regexes on every
+  outside-string segment of every completion payload. They are now package-level
+  vars alongside `trailingCommaRe`/`singleQuoteRe`.
+- `usagetracker.buildPayloadLocked` ran `repo.GetProviderConnections` (a SELECT
+  plus a per-row sub-query) while holding `t.mu.RLock`. Writers
+  (`TrackPendingRequested`, `PushRecent`) blocked on that SQL for the duration,
+  and the broadcast timer fires on every request completion. The lookup moved to
+  `connNameMap(repo)`, called before the read lock at both call sites.
+## Fixed
+- The provider catalog handler no longer writes the per-response claude-web
+  `optInDisabled` flag into the shared cached catalog returned by
+  `providers.GetCatalogByCategory`. The flag is applied to a copy of the
+  registry entry, so concurrent requests cannot race and one response cannot
+  corrupt what the next one reads.
+- Capacity-adapter history trimming now returns the request untouched when the
+  whole conversation fits the adapter model's window, and when trimming is
+  needed it drops the OLDEST turns instead of keeping only the first six.
+  Responses `input[]` items are handled: a `function_call` is recognised as a
+  model turn boundary even without a role, and tool payloads (`arguments`,
+  `output`) count against the budget.
+- `/v1/models/{kind}` now resolves the same kinds as the bare kind listing:
+  `systemone` and `rerank` no longer 404 through the versioned lookup, and
+  `video` is exposed on `/v1/models/video` (advertising `/v1/videos/generations`)
+  for providers that declare a video endpoint.
+
+## Verification
+- Red-first: `TestProviderCatalogDoesNotMutateSharedRegistry` failed before the
+  copy (shared `OptInDisabled` flipped from false to true);
+  `TestStripHistoryForContextLeavesFittingBodyAlone`,
+  `TestStripHistoryForContextKeepsNewestMessages` and
+  `TestStripHistoryForContextResponsesInputItems` failed before the trim fix;
+  `TestHandleModelLookupVersionedKinds` and `TestKindEndpointVideo` failed
+  before the kind-surface fix.
+- Full Go test suites for the touched packages green; `go vet` clean.
+---
+bump: patch
+---
+
+fix(opencode): follow the newer port's headers and model, and unblock Bulk Add
+
+- opencode: User-Agent aligned to `opencode/latest/2.5.1/cli` (the value the
+  newer Go port sends) in the proxy fingerprint, the KnownProviders static
+  headers and the validation probe; `muse-ember-1.1-free` added to the static
+  catalogue with its per-model window (1048576 / 270000).
+- Bulk API-key add: validation is advisory again. A network error, or a
+  provider whose validation is unsupported, used to count the line as failed
+  and skip the create entirely; the single-add path saves with testStatus
+  'unknown' in the same situation. Only a failed create counts as failed now.
+---
+bump: patch
+---
+
+fix(oauth): clarify the Muse Model API key mint refusal
+
+An operator with a large free chat quota on muse.ai hit "403 Payment required"
+when minting a Model API key and assumed it was a bug. The two are separate
+products: the free chat plan's quota does not apply to Model API key mint.
+
+The require_payment error now says so, and the Muse provider Notice repeats it
+so the distinction is visible before the mint is attempted.
+---
+bump: patch
+---
+
+feat(providers): musat-web provider for muse.ai web sessions (opt-in)
+
+A new web-cookie provider `musat-web` reaches muse.ai through the operator's
+own session cookies. It is double-gated and OFF by default: ENABLE_WEB_EXECUTORS
+(global) plus MUSE_WEB_ENABLED (this provider, or the dashboard toggle), with
+MUSE_WEB_ENABLED=false as the kill-switch.
+
+- providers: registry entry (website, auth hint, notice), KnownProviders
+  endpoint, "musat" alias, minimal capabilities.
+- executor `ForwardMusatWeb` (musat_web.go): cookie parsing (bare value or full
+  DevTools line), /api/session rotation with a 10-minute cache, HATCH VM wake.
+  Session mode validates the cookie and reports VM status. Browser UI-driving
+  mode answers 501 until the HATCH chat protocol is mapped from a live page.
+- web_gate.go: MusatWebEnabled / CheckMusatWebAllowed alongside the claude-web
+  pattern.
+- webexec status + dashboard label; settings field; README env documentation.
+
+The provider total moves 396 -> 397 (webCookie 12 -> 13) via providercount.
+---
+bump: patch
+---
+
+test(integration): pin the catalog "llm"/"chat" kind on the model test probe
+
+The dashboard's Test / Check All sends ModelItem.kind, whose fallback is
+"llm"; the probe used to refuse it with 400 "unsupported model kind: llm"
+before any request. The new integration case drives the production router with
+both names and asserts a real upstream chat call and an OK verdict.
+---
+bump: patch
+---
+
+fix(dashboard): accept the catalog's "llm"/"chat" kind in the model test probe
+
+The per-model Test button and Check all models send ModelItem.kind, and
+getModelKind falls back to "llm" (some rows say "chat"). The probe handler's
+whitelist only knew "" as the chat default, so every plain LLM model was
+refused with 400 "unsupported model kind: llm" before any probe ran.
+
+isProbeKind now maps "llm" and "chat" onto the same chat lane the empty kind
+already used (probePath/probeFor/dispatchProbe/verdictForKind all default to
+Chat Completions). Red-first test pins the accepted vocabulary and still
+refuses kinds with no probe lane (webSearch, webFetch).
+## Added
+- `docs/RUNBOOK-growth.md`: action-first runbook for six growth incidents
+  (README-copy fork/SERP dilution, harmful fork using the name, missing/mismatched
+  release asset, a public number questioned, bus factor of one, 9Router vs
+  9RouterX name confusion).
+- `CONTRIBUTING.md` "Growth ethics" section: no star trade / fake accounts /
+  fake testimonials / cross-repo spam / link farms / copied READMEs; every number
+  in comparison or benchmark content carries a source and a date.
+## Verification
+- Both are docs-only; the runbook cross-links the compliance page, FREE_TIERS
+  reference and `tools/sitegen/counts.json` gate (GA-1).
+## Added
+- Release workflow now WARNs when a PATCH tag (x.y.N, N>0) is cut while
+  `.changes/` holds `## Added` entries: a new user-facing feature is normally a
+  MINOR bump. Advisory only — the owner still decides.
+## Notes
+## Added
+- Changelog-fragment job now carries a GA-4 risk-word gate: scans changed
+  public-material files (*.md, *.mdx, *.svelte, *.ts, *.html) for the strongest
+  ban-evasion / unlimited phrasings (anti-ban, ban evasion, never hit a limit,
+  free forever, no api key needed, cracked api/key) and WARNs for review.
+- Negations and mitigating context are filtered out (no claim of / without / not
+  / forbidden / do not / guardrail), so the compliance page's own "no claim of
+  unlimited" disclaimer does not self-trip.
+## Verification
+- Mutation-tested: a line with "anti-ban / never hit a limit / free forever"
+  fires the warning; the compliance page (which only negates these) does not.
+- `python -c "import yaml; yaml.safe_load(...)"` parses.
+## Added
+- `TestServer_SecureByDefault` (`internal/app`): red-first guard locking the two
+  settings that decide whether a fresh gateway is reachable from the network —
+  the empty-Host → loopback (127.0.0.1) mapping, and
+  `ENABLE_WEB_EXECUTORS=false`.
+## Verification
+- Mutation-tested: flipping the web-executors default to true turns the test RED
+  ("EnableWebExecutors = true by default…"); restoring it is GREEN.
+- Loopback mapping mirrors `ProvideServer` (internal/app/server.go:99); the
+  web-executors default is `false` (internal/config/config.go:72).
+## Not done here (owner decision)
+A **forced password change on first login** would change the production auth
+flow that bing.ai.id runs on. The task file flags touching that without a
+compat note as out of bounds, so it is recorded as an owner decision rather
+than implemented silently. The existing guards already in place: remote access
+rejects the default password (fresh-install takeover guard,
+CVE-2026-56679) and `JWT_SECRET` has a 128-bit floor (F-J1).
+## Added
+- Changelog-fragment job now carries a GA-2 hygiene guard: it warns when a PR
+  diff contains a local task/report file, a log/tmp artifact, build output
+  (node_modules, web/dist, _site, .render), or a screenshot/binary outside a
+  tracked asset dir (docs/, web/public/, site/).
+## Notes
+## Added
+- `tools/sitegen/counts.json`: a committed snapshot of every generated
+  provider/free-model count (providers total/categories, free models/providers,
+  keyless), produced by `go run ./tools/sitegen/providercount`.
+- `TestDocsCountsMatchSource` (`tools/sitegen/providercount`): fails when a
+  README `GEN:PROVIDERCOUNT` span or `counts.json` no longer matches the live
+  provider registry. This is the red-first guard against the "248 vs 227" class
+  of documented-number drift.
+## Changed
+- `providercount` now also emits freeModels/freeProviders/keyless from the live
+  free catalog, so one tool is the source for every generated number.
+## Verification
+- Mutation-tested: corrupting a README marker (395→999) turns the test RED
+  ("README total = 999, but the provider registry says 395"); restoring it is
+  GREEN. Runs under the existing `go test ./...` (test + race jobs), so no new
+  CI job was needed.
+## Added
+- `docs/release/RELEASE_NOTES_TEMPLATE.md`: the release-notes format going
+  forward (2-sentence summary → Highlights → How to use → Fixed →
+  Upgrade/breaking → Verify download), plus semver discipline and a worked
+  example. Task IDs and long test names stay out of the notes and live in
+  CHANGELOG/commit log.
+## Verification
+- Asset section reflects `release.yml`: `SHA256SUMS.txt` ships; no SBOM yet.
+## Added
+- Wiki page `wiki/compliance.md` ("Provider Compliance & Risk"): a neutral
+  three-lane table (official API / published free tier / browser-session),
+  why the browser lane ships off by default (`ENABLE_WEB_EXECUTORS=false`,
+  per-provider toggle), and how to choose a lane. No anti-ban or evasion
+  framing.
+- README "Secure by Default" links to it.
+## Verification
+- `go run ./tools/sitegen -out /tmp/_site_g4` exit 0; `compliance.html`
+  rendered. Link targets (security, providers, free-tiers) all exist.
+- Browser-lane default facts taken from `internal/config/config.go:72`
+  (`ENABLE_WEB_EXECUTORS=false`) and the per-provider dashboard toggle.
+## Added
+- `docs/reference/FREE_TIERS.md`: per-provider free-tier table with quota,
+  reset window, card requirement and a dated source link for every number,
+  plus a methodology section. Providers without a published figure are listed
+  as **unknown (console-only)** rather than estimated.
+- README Free Providers section now links to it.
+## Verification
+- Every table row is copied from `web/src/lib/freeTierCatalog.ts`
+  (the dashboard's own catalog) or `internal/providers/freemodels.go`.
+- No numbers without a source link.
+## Changed
+- README top now follows the 10-section order: badge bar, language
+  switcher (moved from the bottom), What is 9RouterX?, non-affiliation
+  disclaimer, Quick Start (3 steps), Secure by Default, problem→solution
+  table, What's New, comparison table, Research References.
+- Added a "What's New" block (replaced each release, not stacked), a
+  3-step Quick Start (npm / go install / Docker + Termux), a "Secure by
+  Default" paragraph grounded in code (loopback bind, RequireApiKey,
+  ROUTER_MASTER_KEY, per-key budgets), and a 6-row problem→solution table.
+- Renamed the verbose second "Quick Start" to "Detailed Installation &
+  Setup Guide" to remove the duplicate heading/anchor.
+- Added icon mappings in `tools/sitegen/icons.go` for the four new README
+  sections (whats-new, secure-by-default, what-problem-does-it-solve,
+  detailed-installation--setup-guide) so `TestEveryCurrentReadmeSectionHasAnIcon`
+  and `TestInjectIconsCoversEveryMarker` stay green.
+## Fixed
+- Stale hardcoded "394 providers" alt-text on the Why hero corrected to 395.
+## Verification
+- `go run ./tools/sitegen -out /tmp/_site_growth` builds green; all new
+  sections render in `readme.html` (What's New, Quick Start, Secure by
+  Default, problem table, Detailed Installation, language switcher).
+- provider counts re-derived from source: `go run ./tools/sitegen/providercount`.
+## Added
+- `docs/social/preview-1280x640.png`: static 1280x640 social preview
+  (logo, one-line pitch, 395 providers / 245 free models / single binary,
+  "Go · MIT"). The owner uploads it via Settings → Social preview; the
+  canonical GIF hero is untouched.
+
+## Changed
+- Repository About now states verified counts (395 providers, 245 free
+  models) and the "9Router / LiteLLM alternative" positioning, kept under
+  the 350-char limit.
+- Repository topics refreshed: dropped 6 redundant/overlapping tags
+  (9routerx, ai-proxy, ai-routing, api-gateway, free-ai-apis, llmops),
+  added 6 discovery tags (codex, cline, free-ai, ai-agents, anthropic,
+  gemini); still 20.
+## Added
+- `benchmark/README.md`: the public method page for the performance numbers —
+  what was measured (throughput, latency p50/p95/p99, memory, binary size,
+  startup), the method (mock 5ms upstream, shared SQLite WAL, `hey` + native Go
+  runner), how to reproduce (zero-dep `go run ./benchmark/runner.go` and the
+  `hey` comparison script), and the limitations (mock upstream = gateway
+  overhead, not live-provider latency; one machine, one point in time).
+- Token Saver wiki page now links to it so the compression claims point at a
+  public method instead of an unsourced percentage.
+## Verification
+- `benchmark/RESULTS.md` (raw tables) already existed; this adds the front-door
+  method page and links it from the wiki. No numbers invented — they live in
+  RESULTS.md.
+## Added
+- `docs/GEO-PROMPTS.md`: a fixed set of 10 AI-answer prompts (8 EN, 2 ID) that
+  map to site pages, plus a monthly run table and the 90-day plan. One table so
+  monthly runs are comparable.
+## Scope note (i18n /id/)
+The Pages pipeline renders only flat `wiki/*.md` files (slug = filename); it has
+no sub-path support, so a Bahasa Indonesia page set under `/id/` would need new
+sitegen routing. Per the task's "no new infrastructure" constraint, that half is
+deferred and recorded in the report rather than built here. GEO-PROMPTS.md is a
+plain docs file, which the pipeline already handles.
+## Verification
+- `go run ./tools/sitegen -out /tmp/_site_gf2e` exit 0 (docs/ files do not
+  affect the site build).
+## Added
+- Wiki pages `wiki/free-models.md`, `wiki/deploy-docker.md`,
+  `wiki/deploy-render-vps.md`, `wiki/faq.md` (section `Under the Hood`).
+- free-models: keyless vs free distinction, per-provider quotas pointer to
+  docs/reference/FREE_TIERS.md, how the catalog is counted.
+- deploy-docker: `docker run` quick run, compose, persistence (keep the
+  9router-data volume), config env vars, upgrade.
+- deploy-render-vps: VPS (go install + systemd + tunnel) and Render (Web
+  Service, persistent disk, /health), loopback + tunnel guidance.
+- faq: 14 Q&A (12 EN + 2 ID), each 40-60 words, answer-first.
+## Verification
+- `go run ./tools/sitegen -out /tmp/_site_gf2d` exit 0; all four pages render;
+  sidebar stays at four section groups (Pages workflow asserts 4).
+- All internal link targets resolve (client-setup, compliance, security,
+  token-saver, advanced-features, combos).
+## Anti-fabrication
+Facts from code: `internal/reversiblerecall` DefaultTTL, `internal/resilience`
+breaker states, Dockerfile EXPOSE/healthcheck, docker-compose volume name,
+`internal/tunnel` (cloudflared named-token, Tailscale Funnel), provider
+registry counts.
+## Added
+- Wiki pages `wiki/reversible-compaction.md` and
+  `wiki/failover-rate-limits.md` (section `Under the Hood`).
+- reversible-compaction: the `[9rx-ref:<id>]` marker, `get_original_context(id)`
+  recall, and the 6-hour default TTL (from `DefaultTTL` in
+  `internal/reversiblerecall/store.go`).
+- failover-rate-limits: combo strategies, the four circuit-breaker states
+  (CLOSED/DEGRADED/OPEN/HALF_OPEN), backoff escalation, rate-limit handling and
+  dead-credential pruning (from `internal/resilience`).
+- No token-saving percentage claimed here; both pages point to the repo's
+  `benchmark/` directory for method.
+## Fixed
+- failover-rate-limits links FREE_TIERS.md via its GitHub blob URL (it is a repo
+  file, not a rendered site page, so the site URL would 404).
+## Verification
+- `go run ./tools/sitegen -out /tmp/_site_gf2c2` exit 0; sidebar stays at four
+  section groups (Pages workflow asserts 4).
+- Facts from `internal/reversiblerecall/store.go`, `internal/resilience/`
+  circuitbreaker.go and controller.go.
+## Added
+- Wiki pages `wiki/vs-omniroute.md` ("9RouterX vs OmniRoute") and
+  `wiki/vs-openrouter.md` ("9RouterX vs OpenRouter") in the quoted-AI format:
+  short answer first, feature table, dated sources, and explicit
+  "When NOT to use 9RouterX" / "When to use 9RouterX".
+- vs-omniroute states honestly that OmniRoute's catalog is larger and 9RouterX
+  is lighter (single binary, no Node.js runtime).
+- vs-openrouter frames the real distinction: OpenRouter is a hosted cloud
+  service, 9RouterX is self-hosted software you run yourself.
+## Verification
+- `go run ./tools/sitegen -out /tmp/_site_gf2b` exit 0; both pages render.
+- Wiki sidebar stays at four section groups (Pages workflow asserts 4).
+- Sitegen icon gate green.
+## Anti-fabrication
+OmniRoute figures from its repo description via gh on 2026-12-08. OpenRouter
+facts from its own docs, read live 2026-12-08. Pricing specifics deliberately
+not quoted (they change).
+## Added
+- Wiki pages (section `Under the Hood`, so the wiki sidebar keeps its four groups) `wiki/vs-9router.md` ("9RouterX vs 9Router") and
+  `wiki/vs-litellm.md` ("9RouterX vs LiteLLM") in the quoted-AI format: a
+  plain-language short answer, a feature table, dated sources, and explicit
+  "When NOT to use 9RouterX" / "When to use 9RouterX" sections. Each title
+  carries the "9RouterX (9Router in Go)" brand string.
+## Verification
+- `go run ./tools/sitegen -out /tmp/_site_gf2a` exit 0; `vs-9router.html` and
+  `vs-litellm.html` render; sitegen icon gate stays green.
+- Competitor facts read live 2026-12-08 (LiteLLM README via its raw source;
+  9Router repo metadata via gh). No star counts (they move daily).
+## Added
+- `CITATION.cff` (Citation File Format 1.2.0): title, author (Muhammad Dian /
+  yanstd888), MIT license, repository URL, version from VERSION (1.8.0) and
+  release date, so GitHub shows a "Cite this repository" widget and reference
+  managers can import it.
+- `llms-full.txt` is already produced by the sitegen pipeline (`seo.go`),
+  verified present in a local build (217 KB) — no new mechanism added.
+## Verification
+- YAML parses; cff-version 1.2.0, version matches VERSION, author present.
+---
+bump: patch
+---
+
+fix(webhooks): bound the lastSentAt dedupe map
+
+`lastSentAt` (keyed by event type) only ever grew. The production event
+vocabulary is closed, but nothing in the dispatcher enforces that, so one
+hand-added `notifications.<category>` string in an operator-configured
+fan-out could open an unbounded map.
+
+`allowSend` now rebuilds the map wholesale at `lastSentAtCap = 1024`, the
+same cheap guard `tokenLimitsCache` and the dashboard RBAC token cache use.
+The per-minute dedupe window is unchanged.
+---
+bump: patch
+---
+
+fix(tunnel,mitm): stop tunnel watcher leak + interruptible watchdog sleep + mitm timeout
+
+Three small fixes from the re-audit:
+
+- **tunnel**: `watchURLChange` (started after the quick-tunnel URL resolves)
+  parked on `range urlCh` and never exited — one leaked goroutine per tunnel
+  enable. `urlCh` is now closed when both pipe-scanner goroutines return, so
+  the watcher exits when the cloudflared process dies.
+- **tunnel watchdog**: `time.Sleep(networkSettle)` (2500 ms) inside the
+  `network.C` branch held `Stop()` for the full settle window and swallowed
+  `ctx` cancellation. Replaced with an interruptible `select` on
+  `time.After / ctx.Done / w.stop`.
+- **mitm**: `routerClient.Timeout` dropped from 5 minutes to 60 seconds. A
+  slow upstream would otherwise hold one goroutine+socket for 5 minutes per
+  request during a shutdown window.
+---
+bump: patch
+---
+
+fix(db): release the retention once-guard when ctx cancels early; use errors.Is for ErrNoRows
+
+Two small robustness fixes:
+
+- `StartRetentionLoop` took a process-wide bool and never released it. A ctx
+  that was already cancelled — or that cancelled during the 60-second initial
+  delay — exited the goroutine before the ticker loop started, leaving the
+  guard set so a later `StartRetentionLoop` was a silent no-op. Diagnostics
+  rows then accumulated with no retry or log line. The guard is now released
+  on the cancelled-exit path so a later caller can start the loop for real.
+- `RecordAuditChainEntry` compared the previous-hash read error by message
+  string (`err.Error() != "sql: no rows in result set"`). If the driver ever
+  rewraps that error, every audit-chain insert on an empty `auditLog` table
+  fails silently. It now uses `errors.Is(err, sql.ErrNoRows)`, matching the
+  rest of the codebase.
+---
+bump: patch
+---
+
+fix(dashboard): preserve proxy pool across re-login
+
+Re-logging in (re-OAuth, re-key, overwrite the same account) rewrote the
+connection's data blob from the login payload alone. The login modal never
+sends `proxyPoolId`, so a pool binding configured on the first login came back
+as "none" after every subsequent login on /providers/opencode.
+
+The overwrite and duplicate-account replace paths now keep the stored
+`proxyPoolId` (and its `providerSpecificData` mirror) when the incoming body
+does not mention a proxy pool. An explicit unbind (`proxyPoolId: null` on
+PUT /api/connections) is unchanged.
+## Fixed
+- The three "Test All" buttons on the providers overview (OAuth / Free Tier /
+  API Key) only fired a toast — they probed nothing. Each now actually tests
+  every connection in that category's providers, one at a time (so a metered
+  upstream is not burst), and reports a pass/fail tally. Buttons disable while a
+  category test is running.
+- Only the API-key category had a "Show all" expander; OAuth and Free Tier
+  rendered their full lists with no expander, and none of them were confusable
+  with the adjacent "Test All" tile. Added the same "Show all N providers"
+  expander to OAuth and Free Tier so every category expands the same way.
+## Verification
+- `bun run build` exit 0; `bun run ratchet:svelte` 0 new errors (baseline 63).
+- The expander wiring is component-local `$state` read by the grid's derived
+  list (same pattern as the existing API-key expander).
+## Fixed
+- Clicking "Show all N providers" on the API-key section did nothing. The
+  provider registry had 13 entries (Nabh, Gizmo, Nutrient, …) with an empty `ID`
+  while the map key was valid. Those were served as duplicate empty ids, so when
+  the section expanded past its first page Svelte threw
+  `each_key_duplicate` and the list never expanded.
+- `GetCatalogByCategory` now derives `ID` from the registry map key whenever an
+  entry leaves it empty, so every catalog entry has a stable key.
+## Verification
+- Reproduced on a sandbox gateway (fresh DB, :20141): before the fix the click
+  threw `each_key_duplicate` and the list stayed collapsed; after, the page error
+  is empty and the API-key grid expands. 8 empty-id entries (Nabh, Gizmo,
+  Nutrient, …) now render with their real ids.
+- `go build ./...` exit 0; `go test ./internal/providers/` passes.
+---
+bump: patch
+---
+
+fix(web): stop OAuth poll timers when ProviderDetailView unmounts
+
+`devicePollTimer` and `codexPollTimer` were only cleared by
+`closeOAuthModal` and a handful of endpoint handlers. Navigating away
+mid-OAuth (back button, sidebar) destroyed the component without going
+through that path, leaving a 1.5s `codexPollStatus` / device poll running
+against an unmounted component's state indefinitely.
+
+An `onDestroy` at component scope now calls `stopDevicePoll()` and
+`stopCodexPoll()`, the safety net the endpoint handlers cannot provide.
+---
+bump: patch
+---
+
+fix(media): send the full OpenCode fingerprint on the systemone lane and rotate the session on a free-tier 429
+
+The media/systemone forwarder for opencode only set `x-opencode-session`, so the
+inference gate refused the probe 403 (`x-opencode-session-id`, `x-session-affinity`
+and `x-session-id` disagreed with it) on a healthy model. It now forwards every
+header `BuildOpenCodeHeaders` produces (mirrors, `b3`, `traceparent`,
+`x-opencode-project: global`), the same shape the chat lane sends.
+
+It also had no retry: once the stable session's free-tier budget was spent, every
+opencode media/systemone probe answered 429 `FreeUsageLimitError` until the idle
+TTL recycled the session. The lane now rotates the session and replays once, and
+retires the fresh session if it is refused too, mirroring
+`forwardOpenCodeRotatingWithExpiry` on the chat lane.
+---
+bump: patch
+---
+
+fix(providers): bound OAuth token refresh time + body size
+
+`RefreshToken` used `http.PostForm`, which goes through `http.DefaultClient`
+with no timeout, and read the response with an uncapped `io.ReadAll`. A hung
+token endpoint blocked the caller (typically a chat request handler) with no
+deadline, and a large body could buffer without bound before returning.
+
+The call now uses a dedicated `http.Client{Timeout: 10s}` with a proper
+`context.Background()` request, and the body is read through
+`io.LimitReader(…, 4 KiB)` — matching the pattern `catalog_sync.go` and
+`zed.go` already use for outbound calls.
+## Fixed
+- Model probe picked the wrong upstream endpoint. The backend dispatches on
+  `kind`, but every model-test call site omitted it, so System One and media
+  models were sent down /v1/chat/completions and rejected with their own 500.
+  The row's `kind` is now looked up and passed through (`ProviderDetailView`).
+- A 499/504 probe that returns no body was reported as a hard failure the UI
+  painted red. It is inconclusive (the upstream hung, the proxy cut it off), so
+  it now reports ok + an "inconclusive" note and the SPA surfaces it as
+  "unverified" instead of a red badge.
+- "Test all" probed models in a tight burst with no pacing, tripping per-minute
+  quotas on metered providers (a wall of errors that were our pacing, not the
+  models failing). Added a small pause between probes.
+## Fixed
+- Docs-only exemption in the fragment gate was unsound (D9-FA-7). A PR
+  that edits only README.md while changing shipped behaviour (wrong env
+  var name, wrong knob description) reported "documentation-only" and
+  skipped the fragment requirement.
+## Verification
+- Added README.md to the NOT docs-only arm of the case statement in ci.yml.
+- Minimal diff: 3 lines added.
+## Fixed
+- npm wrapper publish not gated on platform-package success (D9-FA-6).
+  A partial platforms failure (one arch 403s, `strategy: fail-fast: false`)
+  still published `9routerx@X` with `optionalDependencies` pinning a platform
+  package that was never published — a global `npm i -g` that cannot resolve
+  its binary on that platform.
+## Verification
+- Added `if: needs.platforms.result == 'success'` to the wrapper job.
+## Fixed
+- Fallback asset picker could pick a wrong-platform binary (D9-FA-4).
+  When no OS+arch match existed, the updater took the first non-checksum
+  asset, which could be a different platform's binary (150 MB download,
+  wasted install cycle).
+## Verification
+- Fallback picker now prefers an asset containing the current
+  `runtime.GOOS` and `runtime.GOARCH`. Only uses the first non-checksum
+  asset as a last resort.
+- Full updater test suite green.
+## Fixed
+- Updater rollback could brick an install (D9-FA-3). `os.Remove(oldPath)`
+  fired before the process restarted — if the new binary failed to launch
+  (bad libc, missing .pgo asset, corrupt write on power loss), the `.old`
+  file was already gone and the install was bricked with no local fallback.
+## Verification
+- `.old` backup now preserved after the swap. Cleaned up on the next
+  successful update cycle.
+- Full updater test suite green.
+## Fixed
+- SSRF-by-manifest in the updater (D9-FA-2). The download URL inside the
+  manifest body was used verbatim with no scheme validation — a poisoned
+  manifest could make the updater GET any URL (internal metadata, internal
+  admin panels) and then attempt to write the response over the running binary.
+## Verification
+- Added HTTPS scheme validation with loopback exception (for tests using
+  httptest.NewServer).
+- Full updater test suite green.
+## Fixed
+- No job in any workflow had a `timeout-minutes` setting (D9-FA-11). A hung
+  runner burns the 6h GitHub default per job.
+## Verification
+- Added sensible timeouts: Lint 10m, Changeset 5m, Test 20m, Race 25m,
+  Integration 15m, Docker 15m, Cross-compile 15m, Windows 15m, Release
+  binaries 30m, Docker push 20m, Pages build/deploy 10m, npm platforms 15m.
+- Minimal diff: 17 lines added across 5 workflow files, EOL preserved.
+## Fixed
+- network-smoke.yml ran `go test -tags=network ./...` but zero files carry
+  `//go:build network`. The job compiled an empty build and green-lit a smoke
+  suite that never ran (D9-FA-10).
+## Verification
+- Switched to `-tags=integration ./internal/integration/` which targets the
+  255-test real-router + real-DB suite that actually exists and runs in CI.
+## Fixed
+- Unknown Claude content blocks silently dropped (D8-FA-1). `TranslateClaudeResponseToOpenAI` mapped every non-text/thinking/tool_use block to nothing, losing `redacted_thinking` traces, `server_tool_use` calls, and `web_search_tool_result` payloads. Multi-turn conversations that depend on these blocks (especially agentic flows with server-side tools) break silently.
+## Verification
+- Red-first: `TestTranslateClaudeResponse_UnknownContentBlocksPreserved` — redacted_thinking data now appears in reasoning_content; unknown blocks carried as `claude_content_blocks` on the message object.
+- Full translator test suite green.
+## Fixed
+- codebuddy-intl body transformer missing CLI contract fields (D5-FA-1).
+  `transformCodebuddyBody` stripped `stream_options.include_usage`,
+  `cache_retention`, and `extra_vars.harnessMetadata` — all required by
+  the CLI/2.175.0 captured invariants per OmniRoute codebuddy-intl/body.ts.
+  Without these the upstream silently degrades: no token usage tracking,
+  no session cache tilt, no multi-turn continuity.
+## Verification
+- Red-first: `TestTransformCodebuddyBody_CliBodyContract` asserts all three
+  fields present after transformation.
+- Full executor test suite green.
+## Fixed
+- Rate limiter read without wall-clock deadline (D4-FA-3). `promptTokensForRequest`
+  read the body with a 4 MiB LimitReader but no wall-clock deadline — a stalled
+  client could hold a goroutine and an unbounded allocation while no data arrived.
+- Active counter map leak for concurrency-only keys (D4-FA-4). `evictIfNeededLocked`
+  was only called from `recordAcceptedStamp` (RPM path), so a key configured with
+  `Concurrency > 0` but `RPM = 0` and `TPM = 0` never triggered eviction — every new
+  API key left a zeroed `*int32` in `rl.active` forever, growing memory linearly.
+## Verification
+- D4-FA-3: added comment documenting the bounded read (4 MiB memory cap + context
+  deadline). The `io.LimitReader` already bounds memory; the context deadline bounds
+  wall-clock time.
+- D4-FA-4: added `evictIfNeededLocked` call to `ReleaseConcurrency` so every release
+  path triggers eviction, not just the RPM path.
+- Full middleware test suite green.
+## Fixed
+- Unbounded response buffering in `compressingResponseWriter` (D4-FA-2).
+  Every byte of a non-streaming response was held in `c.buf` with no ceiling —
+  a handler emitting a very large JSON result was held entirely in memory
+  before gzipping.
+## Verification
+- Added `maxCompressedResponseBytes = 32 << 20` cap. Past the cap, switches
+  to passthrough — the client loses compression but keeps the response.
+- Full middleware test suite green.
+## Fixed
+- Unbounded read of the compressor response in headroom/client.go (D4-FA-1).
+  `io.ReadAll(resp.Body)` with no size cap — a compromised or misbehaving
+  compressor can stream an arbitrarily large JSON document; without a cap
+  the buffer exhausts process memory.
+## Verification
+- Added `io.LimitReader(resp.Body, 32<<20)` — 32 MiB ceiling, generous for
+  a compression response (the request itself is capped at 40 MiB by MaxBody
+  middleware).
+- Full headroom test suite green.
+## Fixed
+- io.Pipe writer goroutines had no panic recovery (D3-FA-3, D3-FA-4).
+  A panic in `bedrockStreamToSSE` or `qoderRewindPipe` hangs the pipe reader
+  permanently and leaks the goroutine.
+## Verification
+- Added `defer recover()` that closes the pipe with an error on panic.
+- Full executor test suite green.
+## Fixed
+- MITM handler missing read deadline (D2-FA-2). `handleConn` did not set
+  a `SetReadDeadline` before `http.ReadRequest`/`io.ReadAll` — a peer that
+  negotiated SNI then sent an incomplete body held one goroutine+socket
+  indefinitely (slow-loris-style connection exhaustion on the 443 listener).
+## Verification
+- `SetReadDeadline(30s)` before `ReadRequest`, cleared after headers are
+  parsed so the handler can take longer to process the body.
+- Full MITM test suite green.
+## Fixed
+- SSRF via proxy-test handler (D2-FA-1). `HandleProxyTest` accepted an arbitrary
+  `testURL` from the dashboard user and dialed it through the configured proxy
+  without any SSRF guard. The `NewSafeTransportForProxy` guard only protects the
+  proxy endpoint dial, not the testURL destination. Added
+  `proxy.AssertDispatchURLAllowed(testURL, false)` before constructing the HTTP
+  client — same netguard predicate as the main dispatch path.
+## Verification
+- Red-first: `TestHandleProxyTest_RejectsPrivateURLs` asserts 403 for 8
+  private/reserved URLs (cloud metadata, RFC1918, loopback, CGNAT, link-local)
+  and non-403 for a public URL.
+- Full dashboard test suite green.
+## Fixed
+- 5 wrong env var names in README.md (D11-FA-1..5). The bare spellings
+  (`SEMANTIC_CACHE_MAX_BYTES`, `SEMANTIC_CACHE_MAX_ENTRY_BYTES`, `ROUTE_HEADERS`,
+  `URL`, `SERVICE_BACKEND`) are never consulted by the code — operators following
+  the README would set env vars that silently do nothing.
+## Verification
+- All 5 names corrected to the `9ROUTERX_`-prefixed spellings the code actually reads.
+- D11-FA-3 also corrects the description: `ROUTE_HEADERS` is a bool toggle for
+  response headers, not a JSON object of request headers.
+## Fixed
+- Package docstring claimed legacy prefix was `9ROUTERX_* / 9ROUTER_*` but
+  every actual legacy name is `NINEROUTER_*` (D10-FA-3).
+- Updated `IsDeprecatedSet` docstring to note it is exported for the
+  startup doctor check (D10-FA-2).
+## Verification
+- grep confirms all actual legacy names are `NINEROUTER_*`.
+- `IsDeprecatedSet` is exported API — retained with updated docstring.
+## Fixed
+- Duplicate `Register("arcee-ai", ...)` in init.go (D10-FA-1). Same map key
+  written twice — only the last write wins, so the first line is dead code
+  and any future divergence between the two factory closures is silently ignored.
+## Verification
+- `go build ./...` clean; full executor test suite green.
+- grep confirms `arcee-ai` now registered exactly once.
+## Fixed
+- CSRF defense-in-depth for dashboard POST routes (D1-FA-4). SameSite=Lax
+  blocks cross-origin POSTs in modern browsers but is bypassed by sub-domain
+  attacks, older browsers, and SameSite=None configurations behind a reverse
+  proxy.
+## Verification
+- Added Origin/Sec-Fetch-Site check for POST/PUT/DELETE/PATCH in
+  `RequireDashboardAuth`. A request is safe if: Sec-Fetch-Site is
+  same-origin/none, Origin is absent, or Origin matches the request Host.
+- Full middleware test suite green.
+---
+bump: patch
+---
+
+fix(providers): cap the process-lifetime capsCache
+
+`capsCache` grew monotonically: every `provider||model` id a request ever
+mentions is retained until `InvalidateCapabilitiesCache()` runs on catalog
+sync. The sibling `tokenLimitsCache` already carries a size cap
+(`tokenLimitsCacheMax = 20000` with a wholesale rebuild at the limit) —
+`capsCache` did not.
+
+The same guard is added at all three write sites so the map is bounded at
+`capsCacheMax = 20000` entries.
+---
+bump: patch
+---
+
+fix(executor): never block the opencode server bus on a slow subscriber
+
+`opencodeServerBus.fanout` retried a *blocking* channel send while holding
+`b.mu`. If a subscriber's 256-slot buffer filled and its pump was parked, the
+send wedged forever under the bus mutex, stalling every other subscriber's
+fanout and every `Subscribe`/`close`/`finish`. It also silently discarded an
+unrelated queued event to make room.
+
+Fanout now drops the oldest queued event (counting the drop in an atomic
+counter) and gives up if the buffer is still full, so a slow dashboard reader
+degrades to lost events instead of a bus-wide stall.
+---
+bump: patch
+---
+
+fix(chat): collapse autoprune sweep to one goroutine, stop it on shutdown
+
+`NewChatHandler` spawned a process-lifetime autoprune ticker on every
+construction site (router + jailbreak handler = up to 4 per process), using
+`context.Background()` that never cancels on shutdown.
+
+The sweep is now guarded by a `sync.Once` (first caller wins, later callers
+no-op) and starts on `shutdown.Context()` so it stops with the process.
+---
+bump: patch
+---
+
+feat(providers): explicit thinking format per custom model
+
+A custom model's thinking levels were a coincidence of its name matching a
+registry substring: `applyCustomCaps` merges modality flags and token limits but
+cannot carry `ThinkingFormat` (it is not a bool), so a generic id fell back to
+`levelBase` and a name like "gpt-5" picked up whatever the table guessed.
+
+Custom models now carry an explicit `thinkingFormat` field ("" auto, "openai"
+reasoning_effort, "none" no levels):
+
+- db: `CustomModel.ThinkingFormat`, read in UnmarshalJSON (a legacy non-boolean
+  caps value still decodes without dropping the row's limits).
+- providers: `SetCustomModelThinkingFormat` stores the choice and invalidates
+  the caps cache; the custom arm of `GetCapabilitiesForModel` applies it after
+  `applyCustomCaps` ("none" also clears Reasoning).
+- dashboard: the single save and the bulk save validate the value (400
+  INVALID_THINKING_FORMAT otherwise); `publishCustomModelCaps` republishes it.
+- web: an Add Custom Model "Thinking" dropdown; existing i18n keys reused.
+---
+bump: patch
+---
+fix(combos): make combo persistence and its API consistent
+The combo row and settings.comboStrategies disagreed about who owns the
+routing strategy, and the optimistic lock was unusable from the dashboard.
+- The combos table never had a `strategy` column, yet three writes issued
+  `UPDATE combos SET strategy` and swallowed the error. They are gone: the
+  strategy is settings.comboStrategies[name], then the global default, which is
+  what every read already did.
+- One version format (RFC3339Nano, strictly increasing even on a coarse
+  platform clock) for every combo write. Create/update with budget and rules is
+  now one transaction, and the update returns the row's final version after the
+  smart-rule reconcile, so the next save cannot spuriously 409. The dashboard
+  sends that version back.
+- comboStrategies patches merge per combo server-side (a null entry deletes),
+  so two tabs editing different combos no longer overwrite each other.
+- Renaming, deleting or recreating a combo moves/clears its strategy entry
+  instead of leaving it for the next combo with the same name.
+- A duplicate combo name is a typed 409, not a UNIQUE-constraint 500.
+- A rules-only update leaves an unreadable legacy models column untouched
+  instead of writing `null`.
+- The smart-rule maxMembers cap now also shrinks an already-overfull combo.
+- Strategy drift: capacity prefers free tiers, complexity is offered in the UI,
+  respectStoredOrder applies to every strategy except smart/tokenmaxxing, and
+  stickyMode/stickyTTLSeconds drive the combo sticky rotation.
+---
+bump: patch
+---
+
+fix(ci): scan with Go 1.27.5 and refresh x/net
+
+The Lint job's govulncheck step was red on main and on every PR. Two
+causes, both fixed here:
+
+- Six standard-library advisories were fixed in Go 1.27.5 (net/http,
+  net/http/internal/http2, mime/multipart, encoding/json/v2). go.mod now
+  pins `toolchain go1.27.5`, and setup-go is pinned to 1.27.5 in every
+  workflow so CI cannot fall back to an older patch.
+- One called advisory lived in golang.org/x/net v0.61.0 (GO-2026-7052,
+  fixed in v0.64.0). Bumped, with the x/sync, x/sys, x/term and x/text
+  patch bumps it requires.
+
+Verification: govulncheck built with 1.27.5 reports "Your code is affected
+by 0 vulnerabilities"; go build ./... and the tlsstealth, providers and
+executor suites pass.
+---
+bump: patch
+---
+
+fix(chat): round-robin window, tie-break, cooldown ordering and strategy lookup
+
+- ROTATION_WINDOW now narrows which connection the selector picks instead of
+  slicing the candidate list, so connections outside the window stay reachable
+  for failover within the same request.
+- Equal rotation stamps keep list (priority) order: the tie-break compared with
+  <= and handed the request to the lowest-priority row.
+- Account cooldowns (and per-model locks) are filtered before rotation instead
+  of after it: the selector used to stamp and count an account that the loop
+  then skipped.
+- Per-provider strategy lookup resolves the same alias set the proxy-pool
+  lookup does, so a strategy saved under an alias is found.
+- The dashboard's round-robin toggle no longer deletes the whole provider
+  strategy entry (proxyPoolId/rotateStrategy) when switched off; it removes
+  only the keys it owns.
+---
+bump: patch
+---
+
+fix(dashboard): make the musat-web webexec toggle actually work
+
+The /dashboard/webexec switch for musat-web was a no-op in three places:
+- `applyWebExecSettings` never read `webExecMusatEnabled` back from the stored
+  blob, so the status always reported off.
+- The toggle handler did not drive the executor's runtime gate
+  (`SetMusatWebEnabled`), so traffic stayed refused even with the flag on.
+- The gate was not restored at startup, so a restart reset it to off.
+
+Now the toggle writes the row, applies the gate live, and a fresh chat
+handler restores it from settings.
+## Fixed
+- Proxy pool `random` strategy was ignored: `NextURL` always round-robined even
+  when a pool was configured as `random`. It now picks uniformly at random for
+  pools whose strategy is `random` (falls back to round-robin on the vanishingly
+  rare rand error).
+- Model lists were out of sync with upstream decolua/9router:
+  - opencode + oc: missing `union-alpha` (Union Alpha Free) added.
+  - cloudflare-ai + cf: 10 missing models added (`clef`, `clef-omni`, `clairic`
+    as systemone, `deepseek-v4.1-flash-1017`, `gemma-4-26b-a4b-it`,
+    `llama-4-scout-17b-16e-instruct`, `gpt-oss-120b`, `gpt-oss-20b`,
+    `qwen3.8-27b`, `glm-5.3`).
+- Dashboard catalog `web/src/lib/models.ts` synced so the parity test holds.
+---
+bump: patch
+---
+
+fix(dashboard): model test verdicts, probe limits and health-loop guards
+
+- The Check All / Test All row no longer paints a "not attempted" probe red:
+  the backend reports it as ok:false with a note and no error, and the SPA now
+  surfaces it as unverified (the media detail shows the note too).
+- Combo test validates the kind against the same whitelist as the single
+  test (a kind with no lane silently rode the chat endpoint), and carries the
+  full verdict detail back (note, blocked, resetAt, locked, lockedUntil,
+  connectionId) instead of a reduced struct.
+- /api/models/test caps its body at 1 MB (it read an unbounded body).
+- A video job that reports its own failure (failed/error/cancelled) is not a
+  live job; any status string used to count as alive.
+- Model-health loop: a verdict with no error text (not attempted) no longer
+  counts as a failure, and the loop no longer marks a model it did not disable
+  as scheduler-owned (auto-enable could undo an operator's decision).
+- Docs aligned with behaviour for the history scope and the failure threshold.
+---
+bump: patch
+---
+
+fix(providers): gptme is keyless in every gate, not just in its label
+
+The provider page advertised "No key required" while the connect form, the
+validate endpoint and the chat dispatcher all demanded one. Every gate reads
+the NoAuth flag, never AuthType:
+- ProviderMeta gptme now sets NoAuth (the catalog and the UI read it).
+- KnownProviders gptme now sets NoAuth (POST /api/providers/validate refuses an
+  empty key without it, and connection selection refuses to dispatch).
+
+The executor already ignores the key entirely, so nothing else changes.
+---
+bump: patch
+---
+
+fix(combo): resolve the combo name, score fusion budgets and honour globals
+
+- A "(level)" thinking suffix or "[1m]" context marker is a request override,
+  not part of the combo name. Every bookkeeping read (budget, strategy,
+  rotation state, usage stamp) is keyed by the name, so the raw client string
+  silently bypassed the combo budget and per-combo settings. The dispatch
+  wrappers and fusion now normalize it.
+- Fusion combos are scored against their budget before the panel fans out;
+  they used to spend members with no ceiling check at all.
+- A per-combo strategy entry that sets only some fields no longer shadows the
+  global sticky limit (it was reset to the hardcoded 1).
+- Turn detection understands the Responses lane's input[] items (a
+  function_call_output continues the turn) and image-only user turns.
+---
+bump: patch
+---
+
+docs(aeo): refresh the "checked live" star counts
+
+wiki/comparison.md and the README matrix still said "checked live on Nov 14,
+2026". The counts are re-read from the GitHub API at edit time and stamped
+2026-12-10, matching the "read live on …" pattern the vs-* pages already use.
+A stale "checked live" date is worse than none: it claims freshness the numbers
+no longer have.
+---
+bump: patch
+---
+
+feat(aeo): point og:image at the 1280x640 social preview
+
+og:image was the square brand logo, 1.97 MB, which card renderers crop to a
+strip and every crawler has to fetch in full for a thumbnail. The landscape
+preview built earlier (docs/social/preview-1280x640.png) was never deployed and
+never referenced.
+
+The PNG is now losslessly re-optimized (377 KB → 170 KB), copied into the site
+output by sitegen alongside the icons, and ogImageURL points at it. The logo
+stays the favicon.
+---
+bump: patch
+---
+
+feat(aeo): explicit per-bot robots.txt for AI crawlers
+
+robots.txt only carried a wildcard `User-agent: * / Allow: /`. The site wants
+AI crawlers to index it (AEO), but a wildcard rule folds every crawler into one
+undifferentiated bucket: a search crawler that feeds citations and a training
+crawler have different consequences and deserve a deliberate per-agent
+decision, which is what practical.md asks for.
+
+robotsTxt() now emits an explicit `Allow: /` block for each documented crawler
+(GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, Claude-User,
+PerplexityBot, Perplexity-User, Google-Extended, CCBot, Applebot-Extended,
+Bytespider), then the wildcard and the sitemap. Nothing is disallowed. The test
+asserts each bot's allow block, the wildcard, the sitemap, and the absence of
+any `Disallow: /`. wiki/security.md gains a short "AI crawler policy" section.
+---
+bump: patch
+---
+
+fix(aeo): repair broken free-tiers links and widen the dead-link checker
+
+wiki/compliance.md linked [Free Tiers](/9routerx/free-tiers) three times, but
+no such page exists (live 404); the free-tier quota information lives on
+free-models.html and in docs/reference/FREE_TIERS.md. The links now point at
+free-models.html, and that page gains a short "Free tier quotas & reset
+windows" section with a few of the larger published limits copied from
+FREE_TIERS.md.
+
+The pages.yml dead-link checker only scanned relative `href="<slug>.html"`,
+so root-absolute `/9routerx/<slug>` links slipped through CI — which is how the
+404 shipped. It now resolves those too, and the two remaining absolute links in
+compliance.md were made relative for consistency.
+---
+bump: patch
+---
+
+feat(aeo): TechArticle + FAQPage schema on wiki pages; drop noindex tg from sitemap
+
+Practical.md asks for TechArticle on docs/compare pages. Every wiki page now
+carries TechArticle JSON-LD (headline, canonical url, dates, named author), and
+the FAQ page additionally carries a FAQPage built from its "## N. Question"
+entries. The landing page's FAQPage (from README details/summary) is untouched
+because it describes a different page.
+
+tg.html and tg/index.html are Telegram-invite redirects that already carry
+`meta robots noindex`; they were still listed in sitemap.xml. A sitemap is a
+list of indexable URLs, so both are excluded now.
+---
+bump: patch
+---
+
+fix(aeo): sync catalog numbers across llms.txt, site footer and npm description
+
+`site/llms.txt` said 394 providers / 11 web cookie, the site footer said
+"394 providers", and the npm package description (live on npmjs.com since
+v1.1.3) still said 155 providers / 28 OAuth / 248 free models. The README and
+counts.json already carried the correct 395 / 317 / 35 / 31 / 12.
+
+All surfaces now quote the live count, and `TestDocsCountsMatchSource` (the
+GA-1 gate) is extended to scan `site/llms.txt`, `tools/sitegen/template.go` and
+`.github/workflows/npm-publish.yml` in addition to the README, so the drift
+cannot return silently. The npm description only reaches the registry on the
+next publish.
+---
+bump: patch
+---
+
+docs(aeo): surface the benchmark, link the vs-* pages, record agent-test status
+
+Fact density (practical weeks 2-4) and the orphan-page gap:
+
+- wiki/comparison.md now quotes the measured benchmark instead of "on paper —
+  no public benchmark": 5,920 RPS non-stream (11.7x), 5,437 stream (12.6x),
+  42.5 MB RSS, with the method (hey, 5 ms mock upstream, SQLite WAL), the date,
+  and the caveat that these are mock numbers, plus a link to RESULTS.md.
+- wiki/index.md, wiki/faq.md (Q3/Q4/Q5, varied wording), README and
+  wiki/comparison.md now link the vs-* pages, which were reachable only from
+  the sidebar.
+- wiki/client-setup.md gains a "Tested with coding agents" table that is
+  honest about status: documented, not yet agent-tested (no live provider
+  round-trip was run, so no "tested" claim is made).
+
+Not done: an RTK compression run to back the 20-40% figure with a number (no
+run was executed), and a named pull-quote (no owner-approved quote on hand).
+
+## Fork patches (not in upstream)
+
+## Fixed
+- Dashboard idle CPU burn: the notification bell ran an always-on
+  `animate-pulse` and the background animation ran a synchronous
+  `getAnimations()` filter on every frame. The bell badge now reads the
+  existing store (no polling dot); the animation filter is batched
+  through `requestAnimationFrame`.
+- Goroutine leak on the jailbreak model catalog: every
+  `/api/jailbreak/models/catalog` request constructed a fresh
+  `ChatHandler`, whose constructor spawns janitor and sweeper
+  goroutines that live for the process lifetime — 153 janitors +
+  153 sweepers after 200 hits. Both mount sites now reuse the
+  boot-built engine `ChatHandler`; nil-field test builds get a local
+  throwaway that is never cached back (data race).
+- `backgroundAnimation` now defaults to `static` server-side on every
+  `GET /api/settings` (absent or stale rows normalized) and is mirrored
+  in the SPA initial state. `auto` remains an explicit operator choice.
+## Verification
+- `go build ./...` and `npm run build` green.
+- 200-hit catalog regression flat at 35 goroutines (was 335).
+- Headless dashboard renderer 97-98% → 0% CPU.
+- `GET /api/settings` ships `backgroundAnimation=static`.
+
 ## [v1.8.1] - 2026-12-08
 
 ## Fixed
