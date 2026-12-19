@@ -3,6 +3,7 @@ package chat
 
 import (
 	"9routerx/proxy/internal/changelogfrag"
+	"9routerx/proxy/internal/constants"
 	json "9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
@@ -10,6 +11,7 @@ import (
 	"9routerx/proxy/internal/piivault"
 	"9routerx/proxy/internal/promptcache"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/semanticcache"
 	"9routerx/proxy/internal/thinking"
 	"9routerx/proxy/internal/tokensaver"
@@ -172,7 +174,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// uses the same BuildCacheKey as the non-streaming lane, namespaced into its
 	// own lane so a stream answer never serves a non-stream request.
 	if reqBody.Stream && !handlerutil.IsProbeContext(ctx) && StreamingSemanticCacheEnabled() &&
-		h.SemanticCache != nil && h.SemanticCache.Enabled() {
+		h.SemanticCache != nil && h.SemanticCache.Enabled() && !h.outboundPolicyActive(ctx) {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {
 			if entry, score, hit := h.SemanticCache.Lookup(ctx, &openAIReq); hit {
@@ -321,12 +323,24 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 			log.Error("chat", "upstream error after headers committed", "error", result)
 			return
 		}
+		if errors.Is(result, resilience.ErrSemaphoreCapacity) {
+			handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted(
+				"account concurrency limit reached, retry when a slot is free",
+			)
+			cw.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		if handlerutil.IsProbeContext(ctx) {
+			if attempt, refused := providerLimitRefusal(result); refused {
+				handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted(providerRefusalMessage(modelInfo.Provider, attempt))
+			}
+		}
 		// Free-tier fallback chain: the provider's own accounts are
 		// exhausted, so a free-tier refusal here is a provider-level
 		// condition. Walk the healthy free providers that serve the same
 		// model. `body` is the client's pristine bytes, so each candidate
 		// gets its own model rewrite and jailbreak resolution.
-		if h.freeChainArmed(modelInfo.Provider) {
+		if !handlerutil.IsProbeContext(ctx) && h.freeChainArmed(modelInfo.Provider) {
 			if chainErr := h.runFreeFallbackChain(ctx, cw, body, modelInfo.Provider, modelInfo.Model, requestedModel, isStream, translateResponse, "/v1/chat/completions", result); chainErr == nil {
 				return
 			}
@@ -345,7 +359,7 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 				cw.Header().Set("Retry-After", ra)
 			}
 			cw.WriteHeader(ue.StatusCode)
-			cw.Write(ue.Body)
+			_, _ = cw.Write(RedactUpstreamErrorBody(ue.Body))
 			return
 		}
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))
@@ -574,7 +588,7 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 				cw.Header().Set("Retry-After", ra)
 			}
 			cw.WriteHeader(ue.StatusCode)
-			cw.Write(ue.Body)
+			_, _ = cw.Write(RedactUpstreamErrorBody(ue.Body))
 			return
 		}
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))
@@ -629,9 +643,9 @@ func (h *ChatHandler) HandleChangelog(w http.ResponseWriter, r *http.Request) {
 		}
 		resp, err := client.Do(req)
 		if err == nil && resp.StatusCode == http.StatusOK {
-			data, readErr := io.ReadAll(resp.Body)
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
 			_ = resp.Body.Close()
-			if readErr == nil && len(data) > 0 {
+			if readErr == nil && len(data) > 0 && len(data) <= constants.MaxUpstreamBodyBytes {
 				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(data)
@@ -676,14 +690,13 @@ func (h *ChatHandler) HandleToggleAutoUpdate(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// HandleCheckUpdate fetches fresh update info from remote release server.
+// HandleCheckUpdate serves update info for the public version endpoint.
+// It goes through EnsureFreshCheck so a request never dials the release
+// channel on its own: the answer comes from the cache, concurrent requests
+// collapse into one fetch, and a fetch is bounded by FetchTimeout.
 func (h *ChatHandler) HandleCheckUpdate(w http.ResponseWriter, r *http.Request) {
-	info, err := updater.CheckUpdate(r.Context())
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("check update failed: %v", err))
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, info)
+	outcome := updater.EnsureFreshCheck(r.Context(), "public")
+	handlerutil.WriteJSON(w, http.StatusOK, outcome.Info)
 }
 
 // HandleTriggerUpdate performs immediate self-updating if an update is available and restarts gracefully.

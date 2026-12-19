@@ -5,10 +5,12 @@ import (
 	json "encoding/json/v2"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/pricing"
 	"9routerx/proxy/internal/providers"
@@ -348,11 +350,43 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The feed URL is caller-controlled, so it is judged before dispatch and
+	// dialed through the SSRF-guarded transport, whose ControlContext
+	// re-checks the resolved address at connect time. The resolving check
+	// covers the proxy case: behind an egress proxy the dialer only sees the
+	// proxy's address, so a name that resolves internally would be fetched by
+	// the proxy.
+	parsed, err := url.Parse(feedURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Invalid url")
+		return
+	}
+	allowLocal := proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed()
+	if err := proxy.AssertDispatchURLAllowed(feedURL, allowLocal); err != nil {
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
+		return
+	}
+	if !allowLocal {
+		if err := handlerutil.AssertPublicURL(feedURL); err != nil {
+			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
+			return
+		}
+	}
+	reqCtx := r.Context()
+	if allowLocal {
+		reqCtx = proxy.WithAllowLoopback(reqCtx)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, feedURL, nil)
+	if err != nil {
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
+		return
+	}
+	req.Header.Set(constants.HeaderUserAgent, constants.DefaultClientUserAgent)
 	client := &http.Client{
 		Timeout:   15 * time.Second,
-		Transport: proxy.NewFallbackTransport(http.DefaultTransport),
+		Transport: proxy.NewSafeTransport(),
 	}
-	resp, err := client.Get(feedURL)
+	resp, err := client.Do(req)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
 		return

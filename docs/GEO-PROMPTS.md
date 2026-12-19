@@ -8,7 +8,7 @@ page, and keep the same set so the trend is comparable.
 superlatives, no "unlimited/bypass/anti-ban" phrasing — those would bias the
 answer and are against the project's content guardrails.
 
-**Last run:** _(owner fills in per month; table below)._
+**Last run:** _(owner fills in per month)._ Monthly logs live in [geo-log/](geo-log/); the current template is [2026-12.md](geo-log/2026-12.md).
 
 ## The 10 prompts
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlers/media"
 	"9routerx/proxy/internal/handlerutil"
@@ -74,10 +75,75 @@ func withProbeClient(ctx context.Context, client *http.Client) context.Context {
 	return context.WithValue(ctx, probeClientKey{}, client)
 }
 
+// probeAllowsPrivate reports whether the operator's existing opt-ins permit a
+// probe to reach a private or loopback endpoint. The socket guard reads the
+// same switches, so the URL check and the dial agree.
+func probeAllowsPrivate(ctx context.Context) bool {
+	return proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed() || proxy.IsLoopbackAllowed(ctx)
+}
+
+// probeAllowLocal is probeAllowsPrivate plus the request-locality rule the
+// provider-node write path already applies: a dashboard request from loopback
+// may target a service on the operator's own machine (a local ollama, an
+// LM Studio). A remote caller gets no such allowance.
+func probeAllowLocal(r *http.Request) bool {
+	if r == nil {
+		return probeAllowsPrivate(context.Background())
+	}
+	return probeAllowsPrivate(r.Context()) || nodeRequestIsLocal(r)
+}
+
+// probeContextFor returns the request context prepared for a probe: when the
+// target may be local, it carries the loopback marker the guarded dialer reads
+// (the marker relaxes only loopback; other private ranges still need
+// ALLOW_PRIVATE_NETWORKING).
+func probeContextFor(r *http.Request, allowLocal bool) context.Context {
+	ctx := r.Context()
+	if allowLocal && !proxy.IsLoopbackAllowed(ctx) {
+		ctx = proxy.WithAllowLoopback(ctx)
+	}
+	return ctx
+}
+
+// probeRedirectPolicy is the CheckRedirect of every probe client. A probe is a
+// credential-bearing request to one configured endpoint; a redirect is the
+// upstream naming a different one. Same-origin hops (a trailing slash, a path
+// move) stay allowed, but every hop is re-judged and a cloud-metadata endpoint
+// is refused even when private networking is opted in. The guarded transport
+// judges the resolved address at connect time; this layer keeps the credential
+// on the origin the operator configured.
+func probeRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("probe stopped after 10 redirects")
+	}
+	prev := via[len(via)-1].URL
+	if !strings.EqualFold(req.URL.Host, prev.Host) || req.URL.Scheme != prev.Scheme {
+		return fmt.Errorf("probe redirect to %s refused: origin changed", req.URL.Redacted())
+	}
+	if handlerutil.IsCloudMetadataURL(req.Context(), req.URL.String()) {
+		return errors.New("probe redirect to a cloud metadata endpoint refused")
+	}
+	if !probeAllowsPrivate(req.Context()) {
+		if err := handlerutil.AssertPublicURL(req.URL.String()); err != nil {
+			return fmt.Errorf("probe redirect refused: %w", err)
+		}
+	}
+	return nil
+}
+
+// defaultProbeClient is what a probe dials with when the caller has no
+// proxy-bound client: the SSRF-guarded transport, the probe redirect policy,
+// and no timeout of its own (the probe context carries one).
+var defaultProbeClient = &http.Client{
+	Transport:     proxy.NewSafeTransport(),
+	CheckRedirect: probeRedirectPolicy,
+}
+
+// directProbeClient is the proxy-free fallback: a direct dial that is still
+// SSRF-guarded.
 var directProbeClient = &http.Client{
-	Transport: &http.Transport{
-		Proxy: nil, // direct connection to bypass proxy allowlist
-	},
+	Transport:     proxy.NewDirectSafeTransport(),
+	CheckRedirect: probeRedirectPolicy,
 }
 
 func isProxyFailure(err error, resp *http.Response) bool {
@@ -95,6 +161,15 @@ func isProxyFailure(err error, resp *http.Response) bool {
 	return false
 }
 
+// Use the same default as chat for probes and catalogue reads. Nous rejects
+// Go's default identity on both endpoints. Provider-specific headers win.
+func setProbeHeaders(req *http.Request, headers map[string]string) {
+	req.Header.Set(constants.HeaderUserAgent, constants.DefaultClientUserAgent)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+}
+
 // validateProbeDo performs an outbound probe request and returns the status code
 // plus the (truncated) response body. Package-level so tests can stub the
 // upstream call instead of hitting the network.
@@ -109,10 +184,8 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 	if err != nil {
 		return 0, nil, err
 	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	client := http.DefaultClient
+	setProbeHeaders(req, headers)
+	client := defaultProbeClient
 	if c, ok := ctx.Value(probeClientKey{}).(*http.Client); ok && c != nil {
 		client = c
 	}
@@ -126,9 +199,7 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 			directReader = bytes.NewReader(body)
 		}
 		if directReq, dErr := http.NewRequestWithContext(ctx, method, rawURL, directReader); dErr == nil {
-			for k, v := range headers {
-				directReq.Header.Set(k, v)
-			}
+			setProbeHeaders(directReq, headers)
 			if directResp, dErr2 := directProbeClient.Do(directReq); dErr2 == nil {
 				resp = directResp
 				err = nil
@@ -443,6 +514,24 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 	}
 
 	switch provider {
+	case "jetbrains":
+		token := apiKey
+		if jwt, _ := psd["grazieJwt"].(string); jwt != "" {
+			token = jwt
+		}
+		headers := validateAuthHeaders(cfg, token)
+		headers["Accept"] = "application/json"
+		status, _, err := validateProbeDo(ctx, http.MethodGet, providers.JetBrainsModelsURL, headers, nil)
+		if err != nil {
+			return validateOutcome{supported: true, message: err.Error()}
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return validateOutcome{supported: true, message: "Token expired or revoked"}
+		}
+		if status < 200 || status >= 300 {
+			return validateOutcome{supported: true, message: fmt.Sprintf("JetBrains API error (%d)", status)}
+		}
+		return validateOutcome{valid: true, supported: true}
 	case "cloudflare-ai":
 		return validateCloudflareAI(ctx, cfg, apiKey, psd)
 	case "azure":
@@ -471,7 +560,7 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateDeepSeekWeb(ctx, apiKey, psd)
 	case "gemini-web":
 		return validateGeminiWeb(ctx, apiKey)
-	case "qoder", "qoder-cn":
+	case "qoder", "qoder-cn", "qoder-team":
 		return validateQoder(ctx, provider, apiKey, psd)
 	case "runcrate":
 		// Probe the billing/balance endpoint to validate the API key.

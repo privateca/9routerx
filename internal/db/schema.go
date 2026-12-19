@@ -477,6 +477,13 @@ var goOnlyColumns = [][3]string{
 	// not exist. The global hide list lives in the settings blob
 	// (hiddenModels), not in a column.
 	{"apiKeys", "hiddenModels", "TEXT DEFAULT ''"},
+	// Batch/file API ownership: the gateway key that uploaded a file or
+	// created a batch. Every list, read and delete is scoped to it, so one API
+	// key can no longer reach another key's uploads. Rows written before the
+	// column existed keep '' and are therefore reachable only by a caller
+	// without a key id (the API routes always have one).
+	{"files", "api_key_id", "TEXT DEFAULT ''"},
+	{"batches", "api_key_id", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.
@@ -695,7 +702,7 @@ var keiRouterTables = []tableDef{
 	},
 	// FASE 10.0 web-executor session pool: one sealed browser-session
 	// credential per web-executor provider account (deepseek-web,
-	// gemini-web, chatgpt-web, muse-web). sessionData carries the vault
+	// gemini-web, chatgpt-web, yiyan-web). sessionData carries the vault
 	// envelope packed as "sv1:<wrappedDEK>:<ciphertext>", or plaintext on
 	// an install without ROUTER_MASTER_KEY — the connection vault's
 	// degraded mode. See internal/sessionvault.
@@ -758,6 +765,9 @@ var keiRouterTables = []tableDef{
 			{"id", "INTEGER PRIMARY KEY AUTOINCREMENT"},
 			{"key", "TEXT NOT NULL"},
 			{"oldValue", "TEXT NOT NULL DEFAULT ''"},
+			// oldValue is display-capped at 4KB; oldValueFull carries the
+			// whole rollback payload so large values stay restorable.
+			{"oldValueFull", "TEXT NOT NULL DEFAULT ''"},
 			{"newValue", "TEXT NOT NULL DEFAULT ''"},
 			{"source", "TEXT NOT NULL DEFAULT ''"},
 			{"at", "TEXT NOT NULL"},

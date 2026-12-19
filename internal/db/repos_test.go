@@ -510,6 +510,52 @@ func TestNextURL_RoundRobin(t *testing.T) {
 	}
 }
 
+func TestNextUsableURL_SkipsDisabled(t *testing.T) {
+	pool := &ProxyPool{
+		URLs:         []string{"http://a:8080", "http://b:8080"},
+		DisabledURLs: map[string]bool{"http://a:8080": true},
+	}
+	for i := 0; i < 5; i++ {
+		if got := pool.NextUsableURL(); got != "http://b:8080" {
+			t.Fatalf("iteration %d: got '%s', want the only usable URL", i, got)
+		}
+	}
+
+	// Nothing usable: empty answer, never a disabled URL.
+	pool = &ProxyPool{URLs: []string{"http://a:8080"}, DisabledURLs: map[string]bool{"http://a:8080": true}}
+	if got := pool.NextUsableURL(); got != "" {
+		t.Fatalf("got '%s', want empty when every URL is disabled", got)
+	}
+}
+
+func TestGetProxyPool_ReadsDisabledHealthFlag(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS proxyPools (
+		id TEXT PRIMARY KEY,
+		data TEXT NOT NULL,
+		isActive INTEGER DEFAULT 1
+	);`); err != nil {
+		t.Fatalf("failed to create proxyPools table: %v", err)
+	}
+	data := `{"name":"Manual","urls":["http://dead:8080","http://alive:8080"],"health":{"http://dead:8080":{"fails":3,"disabled":true}}}`
+	if _, err := db.Exec(`INSERT INTO proxyPools (id, data, isActive) VALUES (?, ?, ?)`, "pool-h", data, 1); err != nil {
+		t.Fatalf("failed to insert proxy pool: %v", err)
+	}
+
+	pool, err := NewRepo(db).GetProxyPool("pool-h")
+	if err != nil || pool == nil {
+		t.Fatalf("GetProxyPool: %v %v", pool, err)
+	}
+	if !pool.DisabledURLs["http://dead:8080"] {
+		t.Fatalf("DisabledURLs = %v, want the health-flagged URL", pool.DisabledURLs)
+	}
+	if got := pool.NextUsableURL(); got != "http://alive:8080" {
+		t.Fatalf("NextUsableURL = %q, want the alive URL", got)
+	}
+}
+
 func TestGetProxyPool(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()

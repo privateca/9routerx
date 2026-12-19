@@ -5,12 +5,18 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/netguard"
 )
 
 // checksumsAssetName is the manifest release.yml publishes next to every
@@ -119,24 +125,131 @@ func lookupAssetSHA256(ctx context.Context, assets []releaseAsset, downloadURL s
 }
 
 func fetchChecksumManifest(ctx context.Context, manifestURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build checksum request: %w", err)
+	// The checksum asset URL comes from the release payload, not from code:
+	// judge it like the binary download before fetching anything.
+	if err := assertUpdateHopAllowed(manifestURL, updateAllowLocal()); err != nil {
+		return nil, fmt.Errorf("%s URL: %w", checksumsAssetName, err)
 	}
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetch %s: %w", checksumsAssetName, err)
-	}
-	defer resp.Body.Close()
+	body, err := fetchBodyWithRetry(ctx, checksumsAssetName, checkRetryDelays, func(ctx context.Context) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
+		if err != nil {
+			return nil, fmt.Errorf("build checksum request: %w", err)
+		}
+		resp, err := guardedUpdateClient(0).Do(req)
+		if err != nil {
+			return nil, classifyTransportError(fmt.Errorf("fetch %s: %w", checksumsAssetName, err))
+		}
+		defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s HTTP %d", checksumsAssetName, resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusOK {
+			err := fmt.Errorf("%s HTTP %d", checksumsAssetName, resp.StatusCode)
+			if statusIsTransient(resp.StatusCode) {
+				return nil, retryable(err)
+			}
+			return nil, err
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return nil, retryable(fmt.Errorf("read %s: %w", checksumsAssetName, err))
+		}
+		return body, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", checksumsAssetName, err)
+		return nil, err
 	}
 	return body, nil
+}
+
+// updateAllowLocal reports whether the operator opted into private or loopback
+// update endpoints (a local mirror): the same ALLOW_PRIVATE_NETWORKING switch
+// the provider dispatch guard reads. Read here directly because internal/proxy
+// imports this package's transitive importer (middleware -> guardrails ->
+// translator), so importing it from the updater closes an import cycle in
+// translator's tests.
+func updateAllowLocal() bool {
+	b, err := strconv.ParseBool(strings.TrimSpace(os.Getenv("ALLOW_PRIVATE_NETWORKING")))
+	return err == nil && b
+}
+
+// assertUpdateHopAllowed judges one URL the updater is about to GET: cloud
+// metadata endpoints are refused unconditionally, private/loopback targets only
+// under the operator's opt-in, and anything else must be https. The resolved
+// address is the guarded dialer's job.
+//
+// allowLocal covers the URL the operator configured. A redirect is judged with
+// allowLocal=false: the opt-in names the mirror, not wherever it points next.
+func assertUpdateHopAllowed(rawURL string, allowLocal bool) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if handlerutil.IsCloudMetadataURLLiterals(trimmed) {
+		return fmt.Errorf("update URL is not allowed: cloud metadata endpoint")
+	}
+	if !allowLocal {
+		if err := handlerutil.AssertPublicURLLiterals(trimmed); err != nil {
+			return err
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid update URL %q", rawURL)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	isLoopback := u.Hostname() == "127.0.0.1" || u.Hostname() == "::1" || strings.EqualFold(u.Hostname(), "localhost")
+	if u.Scheme == "http" && allowLocal && isLoopback {
+		return nil
+	}
+	return fmt.Errorf("update URL must use HTTPS, got %q", rawURL)
+}
+
+// guardedUpdateClient is the client every update download goes through: the
+// transport refuses private/reserved dial targets after DNS resolution, and
+// CheckRedirect re-judges each hop because a 30x target is the next URL fetched.
+func guardedUpdateClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: guardedUpdateTransport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			return assertUpdateHopAllowed(req.URL.String(), false)
+		},
+	}
+}
+
+// guardedUpdateTransport is the direct (no proxy) transport of the update
+// downloads, with a dial-time guard against private and reserved addresses.
+// The predicate is netguard's, the same one internal/proxy's safe dialer uses;
+// the dialer is built here rather than imported from internal/proxy because of
+// the import cycle described on updateAllowLocal.
+func guardedUpdateTransport() *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
+			if updateAllowLocal() {
+				return nil
+			}
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				host = address
+			}
+			if ip := netguard.ParseIP(host); ip != nil && netguard.IsPrivateOrReserved(ip) {
+				return fmt.Errorf("updater: request to private/reserved IP %s blocked", ip)
+			}
+			return nil
+		},
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if updateUseProxy() {
+		transport.Proxy = http.ProxyFromEnvironment
+	} else {
+		transport.Proxy = nil
+	}
+	transport.ResponseHeaderTimeout = 15 * time.Second
+	transport.DialContext = dialer.DialContext
+	return transport
 }
 
 // logChecksumLookupFailure records why the checksum is missing. The check itself

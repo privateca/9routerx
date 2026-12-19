@@ -106,34 +106,31 @@ func iconSVG(name string) string {
 
 // headingIcons maps every current README section id to its inline icon.
 var headingIcons = map[string]string{
-	"why-9routerx":                                 "help-circle",
-	"system-architecture":                          "layers",
-	"key-features":                                 "lightbulb",
-	"quick-start":                                  "zap",
-	"whats-new":                                    "activity",
-	"secure-by-default":                            "shield",
-	"what-problem-does-it-solve":                   "compass",
-	"detailed-installation--setup-guide":           "wrench",
-	"sharing-a-database-with-9router":              "database",
-	"screenshots":                                  "camera",
-	"supported-ai-coding-clients":                  "monitor",
+	"what-is-9routerx":            "help-circle",
+	"why-9routerx":                "compass",
+	"quick-start":                 "zap",
+	"supported-ai-coding-clients": "monitor",
+	"core-capabilities":           "lightbulb",
+	"providers-and-models":        "globe",
+
 	"free-ai-providers-and-keyless-models-catalog": "gift",
-	"provider-categories-breakdown":                "globe",
-	"embedded-dashboard-overview":                  "monitor",
-	"setup-guide-summary-and-wiki-documentation":   "settings",
-	"9routerx-vs-9router-vs-omniroute":             "arrow-left-right",
-	"architecture-comparison":                      "compass",
-	"credential-encryption":                        "lock",
-	"claude-web-unofficial-opt-in":                 "cloud",
-	"contributors":                                 "users",
-	"sponsored-providers":                          "signal",
-	"star-history":                                 "activity",
-	"frequently-asked-questions-faq":               "help-circle",
-	"contributing":                                 "users",
-	"docs":                                         "book-open",
-	"acknowledgments":                              "heart",
-	"license":                                      "file-text",
-	"attribution":                                  "users",
+
+	"token-saver":                    "compress",
+	"automatic-failover":             "refresh-cw",
+	"dashboard-and-cli":              "command",
+	"performance-and-benchmark":      "timer",
+	"how-9routerx-compares":          "arrow-left-right",
+	"deployment":                     "cloud",
+	"security-and-privacy":           "shield",
+	"credential-encryption":          "lock",
+	"documentation":                  "book-open",
+	"frequently-asked-questions-faq": "help-circle",
+	"contributing":                   "users",
+	"acknowledgments":                "heart",
+	"contributors":                   "users",
+	"star-history":                   "activity",
+	"license":                        "file-text",
+	"attribution":                    "users",
 }
 
 // listIcons maps bold leads in the current dashboard and contribution lists.
@@ -148,14 +145,14 @@ var listIcons = map[string]string{
 
 // linkIcons annotates the existing release and installation references.
 var linkIcons = map[string]string{
-	`>GitHub Releases</a>`:     "download",
-	`>wiki — installation</a>`: "wrench",
+	`>GitHub Releases</a>`:    "download",
+	`>Installation guide</a>`: "wrench",
 }
 
 // The README now has one benefits list and no separate disadvantages list.
 const (
 	prosListNeedle = `<ul>
-<li><strong>Unused Monthly Quotas &amp; Rate-Limit Interruptions → Smart 3-Tier Cascade (<code>Subscription → Cheap → Free</code>):</strong>`
+<li><strong>Rate limits stop long agent runs:</strong>`
 	prosListClass = `<ul class=md-pros>`
 )
 

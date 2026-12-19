@@ -1,10 +1,7 @@
 cff-version: 1.2.0
 message: "If you use 9RouterX in your work, please cite it as below."
 title: "9RouterX (9Router in Go)"
-abstract: >-
-  A self-hosted LLM gateway in a single Go binary: OpenAI/Anthropic-compatible
-  routing across many providers, automatic failover, a token-saver suite with
-  reversible compaction, semantic caching, and per-key budgets and guardrails.
+abstract: 9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover.
 type: software
 authors:
   - family-names: "Dian"
@@ -14,8 +11,8 @@ authors:
 license: MIT
 repository-code: "https://github.com/yanstd888/9routerx"
 url: "https://yanstd888.github.io/9routerx/"
-version: 1.8.0
-date-released: "2026-12-07"
+version: 1.10.0
+date-released: "2026-12-17"
 keywords:
   - llm-gateway
   - llm-router

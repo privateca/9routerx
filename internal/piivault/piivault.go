@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,14 @@ const (
 	sessionTTL    = 30 * time.Minute
 	maxSessions   = 2048
 	maxPerSession = 256
+
+	// maxSessionIDLen and maxValueLen bound the bytes one client can retain.
+	// The session and entry counts were capped, but the session id is a
+	// client-supplied header and a matched value comes from the request body,
+	// so both need a length limit of their own. No PII entity is anywhere near
+	// maxValueLen: an email, IP, card number, NIK or IBAN is tens of bytes.
+	maxSessionIDLen = 256
+	maxValueLen     = 256
 
 	// tokenPrefix opens every placeholder. The bracketed, namespaced shape is
 	// chosen so a model quoting it back is still an exact byte string the
@@ -92,10 +101,23 @@ func Tokenize(sessionID string, body []byte) ([]byte, bool) {
 	if !armed() || sessionID == "" || len(body) == 0 {
 		return body, false
 	}
+	if len(sessionID) > maxSessionIDLen {
+		// Left untokenized rather than truncated: a cut id would merge two
+		// unrelated sessions and could restore one client's values into
+		// another's stream.
+		return body, false
+	}
 	findings := guardrails.ScanPIIText(string(body))
 	if len(findings) == 0 {
 		return body, false
 	}
+	// Findings come grouped by detector, not in text order. The rewrite below
+	// walks the body with one cursor, so an unsorted list would copy a later
+	// span raw and then discard an earlier one as overlapping
+	// (F-abb5c87024).
+	slices.SortStableFunc(findings, func(a, b guardrails.Finding) int {
+		return a.Start - b.Start
+	})
 
 	now := clock()
 	sessionsMu.Lock()
@@ -108,10 +130,17 @@ func Tokenize(sessionID string, body []byte) ([]byte, bool) {
 	out := make([]byte, 0, len(body)+len(findings)*8)
 	last := 0
 	for _, f := range findings {
-		if f.Start < last || f.End > len(body) {
+		if f.Start < last || f.End > len(body) || f.Start >= f.End {
 			continue
 		}
 		value := string(body[f.Start:f.End])
+		if len(value) > maxValueLen {
+			// Not a real entity: leave it raw rather than keeping the body
+			// resident in the session map.
+			out = append(out, body[last:f.End]...)
+			last = f.End
+			continue
+		}
 		token := tokenFor(f.Entity, value)
 		if orig, seen := entries[token]; !seen {
 			if len(entries) >= maxPerSession {

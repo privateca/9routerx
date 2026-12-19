@@ -5,6 +5,7 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"fmt"
+	"maps"
 	"sync"
 )
 
@@ -30,11 +31,12 @@ func (r *Repo) updateSettings(merge func(existing map[string]any) error) error {
 		return fmt.Errorf("update settings: %w", err)
 	}
 	// Settings history (E3): snapshot the pre-merge state BEFORE the merge
-	// mutates it, so the diff lands per changed key.
-	before := make(map[string]any, len(existing))
-	for k, v := range existing {
-		before[k] = v
-	}
+	// mutates it, so the diff lands per changed key. The snapshot must be a
+	// deep copy: several writers mutate nested maps in place
+	// (SetProviderStrategy, DeleteComboStrategy, ...), and a shallow copy
+	// would share those maps with the merged state, making old == new in
+	// the diff and silently dropping the history entry.
+	before := deepCopySettings(existing)
 
 	if err := merge(existing); err != nil {
 		return err
@@ -56,6 +58,25 @@ func (r *Repo) updateSettings(merge func(existing map[string]any) error) error {
 		return fmt.Errorf("update settings raw: %w", err)
 	}
 	return nil
+}
+
+// deepCopySettings clones the settings blob through a JSON round-trip. The
+// blob came from JSON, so the round-trip is lossless for its value shapes;
+// on the unexpected failure it falls back to a shallow copy rather than
+// blocking the write.
+func deepCopySettings(existing map[string]any) map[string]any {
+	b, err := json.Marshal(existing)
+	if err == nil {
+		var clone map[string]any
+		if err := json.Unmarshal(b, &clone); err == nil && clone != nil {
+			return clone
+		}
+	}
+	clone := make(map[string]any, len(existing))
+	for k, v := range existing {
+		clone[k] = v
+	}
+	return clone
 }
 
 // SetAutoUpdate updates the autoUpdate flag in the settings table.
@@ -129,42 +150,58 @@ func (r *Repo) DeleteComboStrategy(comboName string) error {
 // deletion stays expressible while two tabs editing different combos no longer
 // overwrite each other. Every other key behaves exactly like UpdateSettingsRaw.
 func (r *Repo) UpdateSettingsRawMergingComboStrategies(updates map[string]any) error {
+	return r.UpdateDashboardSettings(updates, false)
+}
+
+// UpdateDashboardSettings merges combo entries on both PUT and PATCH. Only
+// PATCH merges individual provider fields, so a PUT can still replace the map.
+func (r *Repo) UpdateDashboardSettings(updates map[string]any, patchProviders bool) error {
 	return r.updateSettings(func(existing map[string]any) error {
-		patch, hasStrategies := updates["comboStrategies"]
 		for k, v := range updates {
-			if k == "comboStrategies" {
-				continue
+			fields := patchProviders && k == "providerStrategies"
+			if patch, ok := v.(map[string]any); ok && (fields || k == "comboStrategies") {
+				current, _ := existing[k].(map[string]any)
+				v = mergeStrategies(current, patch, fields)
 			}
 			existing[k] = v
 		}
-		if !hasStrategies {
-			return nil
-		}
-		incoming, ok := patch.(map[string]any)
-		if !ok {
-			// Not a map: keep the historical replace semantics for a shape the
-			// merge cannot read rather than silently dropping the write.
-			existing["comboStrategies"] = patch
-			return nil
-		}
-		current, _ := existing["comboStrategies"].(map[string]any)
-		if current == nil {
-			current = make(map[string]any)
-		}
-		for name, entry := range incoming {
-			if entry == nil {
-				delete(current, name)
-				continue
-			}
-			if m, isMap := entry.(map[string]any); isMap && len(m) == 0 {
-				delete(current, name)
-				continue
-			}
-			current[name] = entry
-		}
-		existing["comboStrategies"] = current
 		return nil
 	})
+}
+
+// Copy before merging so settings history retains the pre-write snapshot.
+// A null or empty entry removes one strategy. A null provider field clears
+// just that field, leaving independent controls on the same provider intact.
+func mergeStrategies(current, patch map[string]any, mergeFields bool) map[string]any {
+	result := make(map[string]any, len(current))
+	maps.Copy(result, current)
+	for name, value := range patch {
+		fields, ok := value.(map[string]any)
+		if ok && mergeFields && len(fields) > 0 {
+			previous, _ := current[name].(map[string]any)
+			fields = mergeProviderFields(previous, fields)
+			value = fields
+		}
+		if value == nil || (ok && len(fields) == 0) {
+			delete(result, name)
+			continue
+		}
+		result[name] = value
+	}
+	return result
+}
+
+func mergeProviderFields(previous, fields map[string]any) map[string]any {
+	merged := make(map[string]any, len(previous))
+	maps.Copy(merged, previous)
+	for key, value := range fields {
+		if value == nil {
+			delete(merged, key)
+			continue
+		}
+		merged[key] = value
+	}
+	return merged
 }
 
 // SetComboStrategy updates or sets the routing strategy for a combo without clobbering other settings.

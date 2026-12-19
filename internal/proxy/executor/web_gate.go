@@ -19,20 +19,45 @@ func SetWebExecutorsEnabled(v bool) {
 }
 
 // WebExecutorsEnabled reports whether grey-zone web session executors are permitted to run.
-// Default is false (OFF). Set ENABLE_WEB_EXECUTORS=true or enableWebExecutors in settings to enable.
+// Default is false (OFF). Three sources, env wins two ways: ENABLE_WEB_EXECUTORS=true
+// forces it on, =false is the operator kill-switch, and with no env the stored
+// setting (seeded from config only when the env is explicit) decides.
 func WebExecutorsEnabled() bool {
-	if webExecutorsGloballyEnabled.Load() {
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_WEB_EXECUTORS")))
+	switch env {
+	case "true", "1":
+		return true
+	case "false", "0":
+		return false
+	}
+	return webExecutorsGloballyEnabled.Load()
+}
+
+// webExecutorsEnvExplicit reports whether ENABLE_WEB_EXECUTORS carries a real value.
+func webExecutorsEnvExplicit() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_WEB_EXECUTORS"))) {
+	case "true", "1", "false", "0":
 		return true
 	}
-	env := strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_WEB_EXECUTORS")))
-	return env == "true" || env == "1"
+	return false
+}
+
+// SeedWebExecutorsFromEnv applies the config value to the runtime gate only
+// when the env is explicit. Startup order matters: the stored setting is
+// restored first (NewChatHandler), so an unconditional seed here would
+// overwrite the dashboard toggle on every restart.
+func SeedWebExecutorsFromEnv(configured bool) {
+	if !webExecutorsEnvExplicit() {
+		return
+	}
+	SetWebExecutorsEnabled(configured)
 }
 
 // CheckWebExecutorAllowed checks if web executors are permitted, writing an HTTP 403 error if blocked.
 func CheckWebExecutorAllowed(w http.ResponseWriter, provider string) bool {
 	if !WebExecutorsEnabled() {
 		handlerutil.WriteJSONErrorCode(w, http.StatusForbidden, "web_executors_disabled",
-			fmt.Sprintf("%s web session executor is disabled by policy (set ENABLE_WEB_EXECUTORS=true to enable)", provider))
+			fmt.Sprintf("%s web session executor is disabled by policy (enable Web Executors globally in the dashboard, or set ENABLE_WEB_EXECUTORS=true)", provider))
 		return false
 	}
 	return true

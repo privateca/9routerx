@@ -66,11 +66,24 @@ func leaseTTLFor(expiresAt time.Time) time.Duration {
 
 const freebuffLeaseSkew = 60 * time.Second
 
-var directFreebuffClient = &http.Client{
-	Transport: &http.Transport{
-		Proxy: nil, // direct connection to bypass proxy allowlist (e.g. sandbox proxy)
-	},
-	Timeout: 30 * time.Second,
+// freebuffDirect is the replay client used when a proxy refuses a request. It
+// keeps the original intent (a connection that does not go through the proxy)
+// and adds the SSRF guard the bare transport lacked: a proxy refusal is
+// exactly when a request would otherwise reach an address the guard exists to
+// stop. Built lazily so the process environment is final when it is created.
+var (
+	freebuffDirectOnce   sync.Once
+	freebuffDirectClient *http.Client
+)
+
+func freebuffDirect() *http.Client {
+	freebuffDirectOnce.Do(func() {
+		freebuffDirectClient = &http.Client{
+			Transport: proxy.NewDirectSafeTransport(),
+			Timeout:   30 * time.Second,
+		}
+	})
+	return freebuffDirectClient
 }
 
 func isFreebuffProxyRefusal(err error, resp *http.Response) bool {
@@ -88,23 +101,32 @@ func isFreebuffProxyRefusal(err error, resp *http.Response) bool {
 	return false
 }
 
-// DoFreebuffHTTP executes an HTTP request, falling back to direct connection if the proxy refuses it.
+// DoFreebuffHTTP executes an HTTP request, falling back to a direct connection if the proxy refuses it.
 func DoFreebuffHTTP(ctx context.Context, client *http.Client, req *http.Request) (*http.Response, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	resp, err := client.Do(req)
-	if isFreebuffProxyRefusal(err, resp) {
-		if resp != nil {
-			resp.Body.Close()
-		}
-		reqClone := req.Clone(ctx)
-		if reqClone.GetBody != nil {
-			reqClone.Body, _ = reqClone.GetBody()
-		}
-		return directFreebuffClient.Do(reqClone)
+	if !isFreebuffProxyRefusal(err, resp) {
+		return resp, err
 	}
-	return resp, err
+	// A guard refusal is final: the replay would dial the address the SSRF
+	// guard just refused. Same for a strict-proxy caller, who asked that a
+	// failed proxy attempt never be routed around.
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "blocked-by-allowlist") {
+		return resp, err
+	}
+	if proxy.StrictProxy(ctx) {
+		return resp, err
+	}
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	reqClone := req.Clone(ctx)
+	if reqClone.GetBody != nil {
+		reqClone.Body, _ = reqClone.GetBody()
+	}
+	return freebuffDirect().Do(reqClone)
 }
 func getFreebuffSession(token, model string) (*freebuffSession, bool) {
 	return getFreebuffSessionWithStore(nil, token, model)
@@ -390,8 +412,13 @@ func requestFreebuffSessionWithStore(ctx context.Context, store LeaseStore, clie
 		held, aerr := store.AcquireLease(freebuffLeaseScope, freebuffLeaseKey(token, model), sess.InstanceID, leaseTTLFor(sess.ExpiresAt))
 		if aerr == nil && !held {
 			// Lost the race: a sibling admitted concurrently and the
-			// server honors the latest admission. Follow the winner.
-			if winner, ok := getFreebuffSessionWithStore(store, token, model); ok {
+			// server honors the latest admission. Read the lease directly
+			// rather than through L1: the entry written above is our own
+			// admission, and a cache-first read would return it instead of
+			// the winner's row.
+			if lease, lerr := store.ReadLease(freebuffLeaseScope, freebuffLeaseKey(token, model)); lerr == nil && lease != nil {
+				winner := &freebuffSession{InstanceID: lease.Value, ExpiresAt: lease.ExpiresAt}
+				setFreebuffSession(token, model, winner)
 				return winner, nil
 			}
 		}

@@ -9,6 +9,7 @@ package providers
 // This is the display/routing prefix used by /v1/models; ProviderAliasMap below
 // stays the alias -> canonical id table used when resolving incoming model ids.
 var RegistryAliases = map[string]string{
+	"freemilk":             "fm",
 	"antigravity":          "ag",
 	"api-airforce":         "af",
 	"assemblyai":           "aai",
@@ -22,6 +23,7 @@ var RegistryAliases = map[string]string{
 	"bluesminds":           "bm",
 	"brave-search":         "brave",
 	"byteplus":             "bpm",
+	"chatgpt":              "cgpt",
 	"chutes":               "ch",
 	"claude":               "cc",
 	"cline":                "cl",
@@ -68,6 +70,7 @@ var RegistryAliases = map[string]string{
 	"hyperbolic":           "hyp",
 	"iflow":                "if",
 	"jina-ai":              "jina",
+	"jetbrains":            "jb",
 	"kilo-gateway":         "kgw",
 	"kilocode":             "kc",
 	"kiro":                 "kr",
@@ -93,6 +96,7 @@ var RegistryAliases = map[string]string{
 	"poolside":            "ps",
 	"qoder":               "qd",
 	"qoder-cn":            "qdcn",
+	"qoder-team":          "qdteam",
 	"runwayml":            "runway",
 	"sambanova":           "samba",
 	"stability-ai":        "stability",
@@ -100,12 +104,11 @@ var RegistryAliases = map[string]string{
 	"tinyfish":            "tinyfish",
 	"v1m":                 "v1m",
 	"vercel-ai-gateway":   "vercel",
-	"vertex":              "vx",
-	"vertex-partner":      "vxp",
 	"volcengine-ark":      "ark",
 	"voyage-ai":           "voyage",
 	"xiaomi-mimo":         "mimo",
 	"xiaomi-tokenplan":    "xmtp",
+	"yiyan-web":           "mweb",
 	"zed":                 "zd",
 	"hcnsec":              "hc",
 }

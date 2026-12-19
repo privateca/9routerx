@@ -170,6 +170,9 @@ func applyPromptSettings(s *SettingsData, raw map[string]any) {
 	if v := handlerutil.GetString(raw, "cavemanPreserveKeywords"); v != "" {
 		s.CavemanPreserveKeywords = v
 	}
+	if v, ok := raw["freemilkEnabled"].(bool); ok {
+		s.FreemilkEnabled = v
+	}
 	if v, ok := raw["ponytailEnabled"].(bool); ok {
 		s.PonytailEnabled = v
 	}

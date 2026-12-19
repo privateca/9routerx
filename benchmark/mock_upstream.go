@@ -1,5 +1,3 @@
-//go:build ignore
-
 // 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id
 package main
 
@@ -10,8 +8,26 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// mockHits counts requests that reached a model endpoint and whose client was
+// still connected when the answer was written. The benchmark script compares
+// it with the runner's success count: fewer hits means a cache or a
+// deduplicating layer answered some requests instead of the mock. A request
+// the client abandoned (timeout) is not a hit: the runner counted it as a
+// failure, and counting it here would make the two numbers disagree for a
+// reason that has nothing to do with caching.
+var mockHits atomic.Uint64
+
+// countMockHit records a completed answer. It runs after the response is
+// written so an abandoned request, whose context is canceled, is not counted.
+func countMockHit(r *http.Request) {
+	if r.Context().Err() == nil {
+		mockHits.Add(1)
+	}
+}
 
 // mockWantsStream reads the requested mode from the JSON request body. The
 // query string and Accept header alone were not enough: a gateway that
@@ -49,9 +65,9 @@ type mockFeatures struct {
 // problem to report, not the mock's.
 func detectMockFeatures(body []byte) mockFeatures {
 	var req struct {
-		Model           string `json:"model"`
-		Tools           []any  `json:"tools"`
-		ReasoningEffort string `json:"reasoning_effort"`
+		Model            string `json:"model"`
+		Tools            []any  `json:"tools"`
+		ReasoningEffort  string `json:"reasoning_effort"`
 		IncludeReasoning bool   `json:"include_reasoning"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -69,21 +85,18 @@ func detectMockFeatures(body []byte) mockFeatures {
 // is how the OpenAI chat wire carries its frames.
 func writeSSE(w http.ResponseWriter, flusher http.Flusher, event, data string) {
 	if event != "" {
-		fmt.Fprintf(w, "event: %s\n", event)
+		_, _ = fmt.Fprintf(w, "event: %s\n", event)
 	}
-	fmt.Fprintf(w, "data: %s\n\n", data)
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 	if flusher != nil {
 		flusher.Flush()
 	}
 }
 
-// Mock upstream OpenAI-compatible server that returns a fixed SSE response.
-func main() {
-	port := os.Getenv("MOCK_PORT")
-	if port == "" {
-		port = "20199"
-	}
-
+// newMockMux builds the mock upstream routes. main only wires it to a port;
+// tests use it directly so the model endpoints and the hit counters are
+// exercised end to end.
+func newMockMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Non-streaming endpoint
@@ -127,7 +140,8 @@ func main() {
 				finish = "tool_calls"
 			}
 			writeSSE(w, flusher, "", fmt.Sprintf(`{"id":"mock-1","choices":[{"delta":{},"finish_reason":%q,"index":0}],"model":"mock-model"}`, finish))
-			writeSSE(w, flusher, "", "data: [DONE]")
+			writeSSE(w, flusher, "", "[DONE]")
+			countMockHit(r)
 			return
 		}
 
@@ -144,7 +158,8 @@ func main() {
 			finish = "tool_calls"
 			toolCalls = `,"tool_calls":[{"id":"call_mock_1","type":"function","function":{"name":"mock_tool","arguments":"{\"city\":\"Paris\"}"}}]`
 		}
-		fmt.Fprintf(w, `{"id":"mock-1","choices":[{"message":%s%s,"finish_reason":%q,"index":0}],"model":"mock-model","usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`, message, toolCalls, finish)
+		_, _ = fmt.Fprintf(w, `{"id":"mock-1","choices":[{"message":%s%s,"finish_reason":%q,"index":0}],"model":"mock-model","usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`, message, toolCalls, finish)
+		countMockHit(r)
 	})
 
 	// Anthropic-style endpoint
@@ -155,7 +170,7 @@ func main() {
 			return
 		}
 		var body struct {
-			Stream bool `json:"stream"`
+			Stream bool  `json:"stream"`
 			Tools  []any `json:"tools"`
 		}
 		if err := json.Unmarshal(raw, &body); err != nil {
@@ -184,6 +199,7 @@ func main() {
 			}
 			writeSSE(w, flusher, "message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`)
 			writeSSE(w, flusher, "message_stop", `{"type":"message_stop"}`)
+			countMockHit(r)
 			return
 		}
 
@@ -194,7 +210,8 @@ func main() {
 		if hasTools {
 			content = `[{"type":"tool_use","id":"toolu_mock_1","name":"mock_tool","input":{"city":"Paris"}}]`
 		}
-		fmt.Fprintf(w, `{"id":"mock-msg-1","type":"message","role":"assistant","content":%s,"model":"mock-model","stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}`, content)
+		_, _ = fmt.Fprintf(w, `{"id":"mock-msg-1","type":"message","role":"assistant","content":%s,"model":"mock-model","stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}`, content)
+		countMockHit(r)
 	})
 
 	// OpenAI Responses-style endpoint
@@ -224,16 +241,49 @@ func main() {
 			writeSSE(w, flusher, "response.created", `{"type":"response.created","response":{"id":"resp_mock-1","object":"response","status":"in_progress","model":"mock-model","output":[]}}`)
 			writeSSE(w, flusher, "response.output_text.delta", `{"type":"response.output_text.delta","delta":"Hello world"}`)
 			writeSSE(w, flusher, "response.completed", `{"type":"response.completed","response":{"id":"resp_mock-1","object":"response","status":"completed","model":"mock-model","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello world"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}`)
+			countMockHit(r)
 			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(200)
-		fmt.Fprint(w, `{"id":"resp_mock-1","object":"response","status":"completed","model":"mock-model","output":[{"id":"msg_mock_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello world"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
+		_, _ = fmt.Fprint(w, `{"id":"resp_mock-1","object":"response","status":"completed","model":"mock-model","output":[{"id":"msg_mock_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello world"}]}],"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
+		countMockHit(r)
 	})
 
+	// Hit counters. The comparison script resets before a run and checks that
+	// the mock saw exactly as many requests as the runner counted as
+	// successful: fewer means something answered from a cache.
+	mux.HandleFunc("/__stats", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"hits":%d}`, mockHits.Load())
+	})
+	mux.HandleFunc("/__reset", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		mockHits.Store(0)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"hits":0}`)
+	})
+
+	return mux
+}
+
+// Mock upstream OpenAI-compatible server that returns a fixed SSE response.
+func mockMain() {
+	port := os.Getenv("MOCK_PORT")
+	if port == "" {
+		port = "20199"
+	}
+
 	fmt.Printf("Mock upstream listening on 127.0.0.1:%s\n", port)
-	if err := http.ListenAndServe("127.0.0.1:"+port, mux); err != nil {
+	if err := http.ListenAndServe("127.0.0.1:"+port, newMockMux()); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to start mock upstream: %v\n", err)
 		os.Exit(1)
 	}

@@ -21,6 +21,11 @@ func TestMigrateLegacyProviderIDs(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed unrelated connection: %v", err)
 	}
+	if err := repo.CreateProviderConnectionFull(
+		"conn-yiyan-legacy", "muse-web", "cookie", "yiyan@example.com", nil, "{}",
+	); err != nil {
+		t.Fatalf("seed renamed yiyan connection: %v", err)
+	}
 
 	if err := MigrateLegacyProviderIDs(repo.db); err != nil {
 		t.Fatalf("MigrateLegacyProviderIDs failed: %v", err)
@@ -34,6 +39,7 @@ func TestMigrateLegacyProviderIDs(t *testing.T) {
 		{"legacy id rewritten to canonical", "conn-legacy", "ollama"},
 		{"already-canonical row untouched", "conn-canonical", "ollama"},
 		{"unrelated provider untouched", "conn-other", "antigravity"},
+		{"renamed muse-web connection", "conn-yiyan-legacy", "yiyan-web"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

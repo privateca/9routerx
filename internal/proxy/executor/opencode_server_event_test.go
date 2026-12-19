@@ -2,10 +2,12 @@ package executor
 
 import (
 	"context"
+	"net"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/translator"
 )
 
@@ -96,6 +98,28 @@ func TestOpenCodeServerSessionError(t *testing.T) {
 	}
 }
 
+// One client's session error must not abort another client's stream on the
+// shared OpenCode server bus.
+func TestOpenCodeServerIgnoresAnotherSessionsError(t *testing.T) {
+	f := newOpenCodeServerFixture(t)
+	f.setEvents(
+		opencodeServerEventFrame("message.updated", `{"type":"message.updated","properties":{"sessionID":"ses_fixture","info":{"id":"msg_1","role":"assistant","sessionID":"ses_fixture"}}}`),
+		opencodeServerEventFrame("session.error", `{"type":"session.error","properties":{"sessionID":"ses_other","error":{"message":"other session failed"}}}`),
+		opencodeServerEventFrame("session.idle", `{"type":"session.idle","properties":{"sessionID":"ses_fixture"}}`),
+	)
+	rec := httptest.NewRecorder()
+	if err := ForwardOpenCodeServer(rec, opencodeServerRequest(f, "big-pickle", true, nil)); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "other session failed") {
+		t.Fatalf("another session's error was relayed: %s", body)
+	}
+	if !strings.Contains(body, "data: [DONE]") {
+		t.Fatalf("another session's error aborted the stream: %s", body)
+	}
+}
+
 func TestOpenCodeServerFilePartGuard(t *testing.T) {
 	cases := map[string]bool{
 		"data:image/png;base64,AAAA": true,
@@ -117,6 +141,18 @@ func TestOpenCodeServerFilePartGuard(t *testing.T) {
 	opencodeServerAppendFile(&files, "data:image/png;base64,AAAA", "image/png")
 	if len(files) != 1 || files[0]["mime"] != "image/png" {
 		t.Fatalf("file parts = %+v", files)
+	}
+}
+
+func TestOpenCodeServerFilePartGuardResolved(t *testing.T) {
+	orig := handlerutil.ResolvePublicAddrs
+	handlerutil.ResolvePublicAddrs = func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}
+	t.Cleanup(func() { handlerutil.ResolvePublicAddrs = orig })
+
+	if opencodeServerFileAllowed("https://127.0.0.1.nip.io/a.png") {
+		t.Fatal("hostname resolving to loopback must be refused")
 	}
 }
 

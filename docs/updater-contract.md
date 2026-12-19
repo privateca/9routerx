@@ -45,7 +45,14 @@ The manifest merges two generations of keys — all are accepted:
 
   "latestVersion": "0.6.0",
   "downloadUrl": "https://github.com/yanstd888/9RouterX/releases/latest",
+  "downloadUrls": {
+    "linux_arm64": "https://github.com/yanstd888/9RouterX/releases/download/v0.6.0/9routerx_linux_arm64.tar.gz"
+  },
   "sha256": "<hex sha256 of the platform asset>",
+  "sha256s": {
+    "linux_arm64": "<hex sha256 of 9routerx_linux_arm64.tar.gz>",
+    "default": "<fallback hex sha256>"
+  },
   "releaseNotes": "optional longer notes"
 }
 ```
@@ -54,7 +61,8 @@ The manifest merges two generations of keys — all are accepted:
 |---|---|---|---|
 | `version` or `latestVersion` | yes (one of them) | `checkManifest` | `latestVersion` wins if both present; leading `v` is trimmed |
 | `downloadUrl` | for binary installs | `PerformSelfUpdate` | per-platform URL, see `downloadUrls` below |
-| `sha256` | for binary installs | `PerformSelfUpdate` | a manifest that advertises an update **without** a digest falls through to the Releases API; an up-to-date manifest needs none |
+| `sha256` | for binary installs | `PerformSelfUpdate` | flat digest; used when `sha256s` has no entry for this platform and no `default` |
+| `sha256s` | optional | `checkManifest` | map keyed `"<goos>_<goarch>"` with a `"default"` fallback. Per-platform entry wins over the flat `sha256`, which wins over `default`. A manifest that advertises an update **without** any digest falls through to the Releases API; an up-to-date manifest needs none |
 | `downloadUrls` | optional | `checkManifest` | map keyed `"<goos>_<goarch>"` with a `"default"` fallback |
 | `releaseNotes` / `notes` | optional | banner | either spelling; `releaseNotes` wins |
 | `minVersion` | optional | banner (informational) | oldest release still supported |
@@ -93,13 +101,48 @@ is the fallback for Intel.
 | `UPDATE_CHECK_INTERVAL` | env | `6h` | background ticker period. Go duration (`30m`, `1.5h`) or bare hours (`6`). `"0"` disables the ticker; dashboard-open checks still refresh a cache older than the freshness window. Unparsable = default ON. |
 | `UPDATE_DEBUG` | env | off | `1` mirrors every check step (start, fetch result, decision, error+cause) verbosely to stdout as `[updater:debug] …` |
 | `UPDATE_DEBUG_ENDPOINT` | env | off | `1` enables `GET /api/update/debug` (admin-gated; 404 otherwise) |
+| `UPDATE_IDLE_TIMEOUT_SECS` | env | `60` | an asset download attempt is abandoned only after this many seconds with **no byte received**. The part file is kept and the next attempt resumes it. Broken/non-positive values fall back to the default |
+| `UPDATE_DOWNLOAD_TIMEOUT_SECS` | env | `600` | total wall-clock budget for one asset download, across all resume attempts |
+| `UPDATE_CHECK_TIMEOUT_SECS` | env | `30` | budget for one manifest or checksum fetch attempt. Setting it also raises the instrumented check's overall cap (which otherwise stays `FetchTimeout`, 5s) |
+| `UPDATE_USE_PROXY` | env | false | `true` makes update traffic honour `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`; the anti-SSRF hop guard still runs before any request |
 | `updateCheckEnabled` | settings key | **true** | the dashboard "Check updates" toggle (Settings page → Updates card). Live-applied; governs checking only |
 | `autoUpdate` | settings key (pre-existing) | false | still governs the auto-APPLY flow (`PerformSelfUpdate`), untouched by the banner |
 
-The check itself: fetch timeout **5s**, single in-flight fetch process-wide,
-cache-first (`/api/update/check` never fetches per request). One background
+The check itself: one instrumented check is bounded by `FetchTimeout` (5s)
+unless `UPDATE_CHECK_TIMEOUT_SECS` is set, in which case the cap grows to
+cover both fetches and their retries. Each manifest/checksum fetch attempt gets
+`UPDATE_CHECK_TIMEOUT_SECS` (default 30s); a network error, timeout, HTTP 429
+or 5xx is retried once after 3s, while 4xx, a blocked host and malformed JSON
+are final. Single in-flight fetch process-wide,
+cache-first for the background/ticker path (`EnsureFreshCheck` answers from
+memory while the cache is inside the freshness window). The dashboard banner
+endpoint `/api/update/check` uses `RefreshCheck`, which bypasses that window so
+a release published minutes ago shows up on the next dashboard open; both
+paths share the same cache, single-flight flag, enabled setting and
+failure-fallback to the previous answer. One background
 ticker goroutine (`StartCheckLoop`), separate from the pre-existing
 auto-apply cycle (`StartBackgroundCheck`), both writing the same cache.
+
+Self-update download (`PerformSelfUpdate`): the asset goes to a `.part` file
+next to the executable. A retry sends `Range: bytes=<size>-`; a server that
+answers `206` is appended, a server that answers `200` restarts the part file,
+and `416` truncates it. The idle watchdog (`UPDATE_IDLE_TIMEOUT_SECS`) cancels
+only the current attempt, while `UPDATE_DOWNLOAD_TIMEOUT_SECS` bounds the whole
+download. The SHA256 is verified over the extracted executable before any
+rename; no digest means no install.
+
+To import a checksum for an asset downloaded manually, hash what would be
+installed, not the archive on the wire:
+
+```bash
+# raw binary
+sha256sum 9routerx_linux_arm64
+# archive: extract first, then hash the executable
+tar -xzf 9routerx_linux_arm64.tar.gz -O 9routerx | sha256sum
+```
+
+That digest must equal the `SHA256SUMS.txt` line for the asset name. `sha256s`
+in the manifest must carry the same value, keyed `"<goos>_<goarch>"`.
 
 ## 4. Channels and banner behavior
 

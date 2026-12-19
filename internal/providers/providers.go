@@ -183,10 +183,13 @@ func WithoutStaticHeader(cfg *ProviderConfig, name string) *ProviderConfig {
 // (src/app/api/providers/[id]/models/route.js, v0.5.91).
 var modelsListURL = map[string]string{
 	"tokenharbor": "https://tokenharbor.ai/v1/models",
-	"dahl":        "https://inference.dahl.global/v1/models",
-	"atria":       "https://api.atria-asi.ai/v1/models",
-	"agnes":       "https://apihub.agnes-ai.com/v1/models",
-	"bai":         "https://api.b.ai/v1/models",
+	// SuperToken is an OpenAI-compatible gateway; its catalogue is the
+	// standard /v1/models shape (the endpoint the chat lane already posts to).
+	"supertoken": "https://std.ai.id/v1/models",
+	"dahl":       "https://inference.dahl.global/v1/models",
+	"atria":      "https://api.atria-asi.ai/v1/models",
+	"agnes":      "https://apihub.agnes-ai.com/v1/models",
+	"bai":        "https://api.b.ai/v1/models",
 	// Meta's Model API refuses /v1/models without the protocol version header,
 	// so the live-catalog fetch carries it on top of the bearer token
 	// (upstream PROVIDER_MODELS_CONFIG.muse).
@@ -286,6 +289,7 @@ var modelsListURL = map[string]string{
 	"ollama":     "https://ollama.com/api/tags",
 	"openrouter": "https://openrouter.ai/api/v1/models",
 	"hcnsec":     "https://api.hcnsec.cn/v1/models",
+	"helbi":      "https://api.helbi.id/v1/models",
 }
 
 // modelsListHeaders carries the extra headers one live-catalogue endpoint
@@ -486,15 +490,15 @@ var KnownProviders = map[string]ProviderConfig{
 			"x-api-version": "1.0.0",
 		},
 	},
-	// muse-web: Baidu Muse Spark via web session (port(serenhope) TASK-5.3).
+	// yiyan-web: Baidu Yiyan/ERNIE via web session (formerly muse-web).
 	// Distinct from Meta Model API above. Disabled by default via ENABLE_WEB_EXECUTORS.
-	"muse-web": {
+	"yiyan-web": {
 		BaseURL:    "https://yiyan.baidu.com/eb/chat/conversation/v2",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
 	// meta-web: Meta AI (meta.ai) via web session. Distinct from muse
-	// (Meta Model API) and muse-web (Baidu Yiyan). Chat gated behind
+	// (Meta Model API) and yiyan-web (Baidu Yiyan). Chat gated behind
 	// ENABLE_WEB_EXECUTORS. BaseURL is the GraphQL endpoint; chat uses
 	// it for warmup/mode-switch before the WS chat lane (E3).
 	"meta-web": {
@@ -773,7 +777,7 @@ var KnownProviders = map[string]ProviderConfig{
 		NoAuth:        true,
 	},
 	"antigravity": {
-		BaseURL:    "https://daily-cloudcode-pa.googleapis.com",
+		BaseURL:    "https://cloudcode-pa.googleapis.com",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		Format:     "gemini-native",
@@ -848,7 +852,7 @@ var KnownProviders = map[string]ProviderConfig{
 		ThinkingFormat: "openai",
 	},
 	"mimo-free": {
-		BaseURL:       "https://api.xiaomimimimo.com/api/free-ai/openai/chat",
+		BaseURL:       "https://api.xiaomimimo.com/api/free-ai/openai/chat",
 		AuthHeader:    "Authorization",
 		AuthScheme:    "bearer",
 		DefaultAPIKey: "mimo-dynamic",
@@ -896,6 +900,21 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL:    "https://api.openference.com/v1/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
+	},
+	// JetBrains AI (Grazie Lite): the OpenAI-compatible endpoint under
+	// api.jetbrains.ai authenticates with the Grazie JWT in a custom header,
+	// not a Bearer token (xrouter registry jetbrains.js transport.headers).
+	"jetbrains": {
+		BaseURL:    JetBrainsInferenceURL,
+		CatalogURL: JetBrainsModelsURL,
+		AuthHeader: "Grazie-Authenticate-JWT",
+		AuthScheme: "raw",
+		StaticHeaders: map[string]string{
+			"Grazie-Agent":             `{"name":"Pulse","version":"1"}`,
+			"X-Forced-License-Free":    "2",
+			"X-Accept-EAP-License":     "false",
+			"X-Accept-Release-License": "false",
+		},
 	},
 	// WorkBuddy: streaming-only gateway on www.workbuddy.ai (OmniRoute
 	// open-sse registry n/workbuddy family, pinned 632d84f5).
@@ -1685,6 +1704,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	"helbi": {
+		BaseURL:    "https://api.helbi.id/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	// HelixMind: mechanical passthrough from the OmniRoute open-sse registry
 	// (pinned 632d84f5).
 	"helixmind": {
@@ -2186,6 +2210,7 @@ var KnownProviders = map[string]ProviderConfig{
 	},
 	"fish-audio": {
 		BaseURL:    "https://api.fish.audio/v1/tts",
+		TTSURL:     "https://api.fish.audio/v1/tts",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
@@ -2255,10 +2280,10 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
-			// Static identity headers of command-code@1.88.0
+			// CLI identity headers: dynamic version with COMMAND_CODE_VERSION override
 			// buildCommandAuthHeaders() (upstream decolua/9router b1effa03).
 			"User-Agent":             "cli",
-			"x-command-code-version": "1.88.0",
+			"x-command-code-version": commandCodeRegistryVersion(),
 			"x-cli-environment":      "production",
 			"x-cli-surface":          "cli",
 			"x-taste-learning":       "false",
@@ -2329,9 +2354,9 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "raw",
 		StaticHeaders: map[string]string{
 			"anthropic-version":                         "2023-06-01",
-			"Anthropic-Beta":                            "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20,effort-2025-11-24,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12,token-efficient-tools-2026-03-28",
+			"Anthropic-Beta":                            "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20,effort-2025-11-24,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12,token-efficient-tools-2026-03-28,extended-cache-ttl-2025-04-11,thinking-display-updates-2026-08-18,inline-tools-2026-09-15,context-1m-2025-08-07,web-search-2025-03-05,tool-search-tool-2025-10-19,task-budgets-2026-03-13,cache-keepalive-2026-09-03,thinking-resumption-2026-07-17,thinking-token-count-2026-05-13,afk-mode-2026-01-31,advisor-tool-2026-03-01,cache-diagnosis-2026-04-07,files-api-2025-04-14,environments-2025-11-01,tool-provenance-2026-10-26,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,server-side-fallback-2026-06-01,program-use-case-ids-2026-09-17,server-side-fallback-2026-07-01,fallback-credit-2026-06-01,auto-mode-classifier-2026-07-16,claude-code-side-query-2026-09-29,dangerous-tool-use-2026-09-03,thinking-binding-controls-2026-08-01,message-threads-2026-08-12,mid-conversation-system-clear-at-2026-08-21",
 			"Anthropic-Dangerous-Direct-Browser-Access": "true",
-			"User-Agent":                                "claude-cli/2.1.280 (external, sdk-cli)",
+			"User-Agent":                                "claude-cli/2.1.337 (external, sdk-cli)",
 			"X-App":                                     "cli",
 			"X-Stainless-Helper-Method":                 "stream",
 			"X-Stainless-Retry-Count":                   "0",
@@ -2343,11 +2368,18 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{
 			"originator": "codex_cli_rs",
-			"User-Agent": CodexCLIUserAgent,
+			"User-Agent": codexRegistryUserAgent(),
 			// Upstream sends `version` next to the User-Agent; the codex
-			// backend gates newer models on the pair.
-			"version": CodexCLIVersionHeader,
+			// backend gates newer models on the pair. The request path
+			// re-stamps both headers from CodexCLIVersion().
+			"version": codexRegistryVersion(),
 		},
+	},
+	"chatgpt": {
+		BaseURL:    "https://api.openai.com/v1/responses",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		Format:     "openai-responses",
 	},
 	"grok-cli": {
 		BaseURL:    "https://cli-chat-proxy.grok.com/v1/responses",
@@ -2448,11 +2480,11 @@ var KnownProviders = map[string]ProviderConfig{
 	},
 	"firecrawl": {
 		// Firecrawl serves .dev, not .com; upstream hits
-		// https://api.firecrawl.dev/v1/scrape (registry/firecrawl.js:20).
-		BaseURL:    "https://api.firecrawl.dev/v1",
+		// https://api.firecrawl.dev/v2/scrape (registry/firecrawl.js:20).
+		BaseURL:    "https://api.firecrawl.dev/v2",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
-		FetchURL:   "https://api.firecrawl.dev/v1/scrape",
+		FetchURL:   "https://api.firecrawl.dev/v2/scrape",
 	},
 	"freebuff": {
 		BaseURL:    "https://www.codebuff.com/api/v1/chat/completions",
@@ -2636,6 +2668,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Qoder Teams is a third deployment, never aliased onto qoder or qoder-cn.
+	"qoder-team": {
+		BaseURL:    "https://gateway.qoder.com.cn/algo/api/v2/service/pro/sse/agent_chat_generation",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"grok-web": {
 		BaseURL:    "https://grok.com/rest/app-chat/conversations/new",
 		AuthHeader: "Authorization",
@@ -2778,7 +2816,7 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 	},
 	"gemini-cli": {
-		BaseURL:    "https://daily-cloudcode-pa.googleapis.com/v1internal",
+		BaseURL:    "https://cloudcode-pa.googleapis.com/v1internal",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		Format:     "gemini-native",
@@ -3005,6 +3043,11 @@ var KnownProviders = map[string]ProviderConfig{
 			"Accept":       "application/grpc-web+proto",
 			"X-Grpc-Web":   "1",
 		},
+	},
+	"freemilk": {
+		BaseURL:    "https://ai.milq.ai/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
 	},
 	"zed": {
 		BaseURL:    "https://cloud.zed.dev/completions",

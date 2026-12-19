@@ -1,62 +1,91 @@
 ---
-title: Home
+title: Documentation
 order: 1
-section: Getting Started
+section: Start here
+description: Task-based learning paths through the 9RouterX documentation, from first install to routing, token saving, security and operations.
 ---
 
-# 9RouterX
+# 9RouterX documentation
 
-**Never stop coding. Save 20-40% tokens with RTK + auto-fallback to FREE & cheap AI models.**
+9RouterX is a self-hosted LLM gateway and token saver in a single Go binary.
+One process serves the proxy APIs on `http://127.0.0.1:20128/v1` and the
+embedded dashboard, with no Node.js at runtime. Pick the path that matches what
+you are doing; each one is a short reading list, in order.
 
-9routerx is a single Go binary that serves both the proxy APIs and the dashboard — no Node.js at runtime. This page is the entry point to the whole wiki.
+## Get it running
 
-## Start here
-
-| You want to… | Open |
-|---|---|
-| Install and run | [Installation](installation.html) |
-| Use it from a CLI tool (Claude Code, Codex, Cursor…) | [Client Setup](client-setup.html) |
-| Browse the main endpoint groups | [API](api.html) |
-| Get to know the dashboard | [Dashboard](dashboard.html) |
-| Connect AI providers | [Providers](providers.html) |
-| Build fallback chains | [Combos](combos.html) |
-| Cut token spend | [Token Saver](token-saver.html) |
-| See what RTK actually saved | [Usage & Analytics](usage-analytics.html) |
-| Limit who spends what | [Governance](governance.html) |
-| Protect credentials and prompts | [Security](security.html) |
-| Understand routing internals | [Architecture](architecture.html) |
-| See how data is stored | [Database](database.html) |
-| Run it in production | [Operations](operations.html) |
-| Configure everything in the dashboard | [Settings](settings.html) |
-| Compare with upstream 9Router | [Parity](parity.html) |
-| Compare with other gateways | [9RouterX vs LiteLLM](vs-litellm.html) · [vs OpenRouter](vs-openrouter.html) · [vs OmniRoute](vs-omniroute.html) · [vs 9Router](vs-9router.html) |
-| See what was ported, and from where | [Advanced Features](advanced-features.html) |
-| Every CLI command and env var | [CLI](cli.html) |
-| Contribute | [Contributing](contributing.html) |
-| Browse screenshots | [Screenshots](screenshots.html) |
-
-## Running in 30 seconds
+1. [Installation](installation.html): npm, release binaries, the script
+   installer, Docker, and the background service.
+2. [Client Setup](client-setup.html): point Claude Code, Codex, Cursor, Cline
+   and other tools at the gateway.
+3. [Migrating from 9Router](migration.html): reuse an existing 9Router data
+   directory as-is.
+4. [FAQ](faq.html): short answers to the questions people ask first.
 
 ```bash
 9routerx
-# Dashboard: http://localhost:20128 (initial password: 123456)
+# Dashboard: http://localhost:20128 (initial password: 123456 unless INITIAL_PASSWORD is set)
 ```
 
-Dashboard → Providers → connect a supported provider, then create a local
+Then open Dashboard → Providers and connect a provider, and create a local
 engine API key in Settings → API Keys before pointing your client at
 `http://127.0.0.1:20128/v1`. OpenCode Free is cataloged as a no-upstream-login
 lane; Kiro still requires a supported credential flow.
 
-## Which version am I on?
+## Route requests across providers
 
-```bash
-9routerx version
-```
+1. [Providers](providers.html): <!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> built-in entries (<!-- GEN:PROVIDERCOUNT apikey -->318<!-- /GEN --> API category, <!-- GEN:PROVIDERCOUNT oauth -->38<!-- /GEN --> OAuth category, <!-- GEN:PROVIDERCOUNT freeAll -->34<!-- /GEN --> free, <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> web-cookie); auth modes vary by entry.
+2. [Free Models](free-models.html): <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> static free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless, and what keyless does and does not mean.
+3. [Combos](combos.html): fallback chains and the other routing strategies.
+4. [Failover & Rate Limits](failover-rate-limits.html): what happens on a `429`
+   or a provider error, and the circuit breaker.
+5. [Provider Compliance & Risk](compliance.html): which lanes are official
+   APIs, published free tiers or browser sessions.
 
-Some features on this site arrived in a specific release. Where that matters, the
-page says so — for example the [Advanced Features](advanced-features.html) page
-lists which release each port landed in, and flags the ones that are still on a
-branch rather than in a release you can download.
+## Spend fewer tokens
+
+1. [Token Saver](token-saver.html): RTK compression, output styles, and the
+   opt-in [tool-loop watch](token-saver.md#tool-loop-watch).
+2. [Reversible Compaction](reversible-compaction.html): large outputs parked
+   behind a marker the model can expand again.
+3. [Usage & Analytics](usage-analytics.html): measure what the savers saved on
+   your own traffic.
+
+## Configure and secure it
+
+1. [Dashboard](dashboard.html) and [Settings](settings.html): every option in
+   the UI.
+2. [Security](security.html): credential vault, key hashing, dashboard-token
+   scopes, reversible PII placeholders, guardrails, and audit records with
+   their documented limits.
+3. [Governance](governance.html): per-key rate limits, budgets, plans,
+   allowlists, and a [fair-share scheduling hint](governance.md#fair-share-scheduling),
+   which is not a reserved quota.
+4. [MCP Server](mcp.html): the built-in MCP endpoint for agents.
+
+## Deploy and operate
+
+1. [Deploy with Docker](deploy-docker.html) or
+   [Deploy on a VPS or Render](deploy-render-vps.html).
+2. [Operations](operations.html): updates, snapshots, backups and
+   troubleshooting.
+3. [Database](database.html): SQLite storage and `DATA_DIR` paths.
+
+## Look things up
+
+- [API](api.html): the main endpoint groups.
+- [CLI](cli.html): every command and environment variable.
+- [Architecture](architecture.html): how a request is routed internally.
+- [Parity](parity.html) and [Advanced Features](advanced-features.html): what
+  was ported, from where, and in which release.
+- [Screenshots](screenshots.html): the dashboard, page by page.
+
+## Compare
+
+- [9RouterX vs LiteLLM](vs-litellm.html), [vs OpenRouter](vs-openrouter.html),
+  [vs OmniRoute](vs-omniroute.html) and [vs 9Router](vs-9router.html).
+- [Comparison](comparison.html): all of them side by side, with check dates.
+- [Gateway benchmark](benchmark.html): the method and the latest measured run.
 
 ## What is in the box
 
@@ -64,16 +93,28 @@ branch rather than in a release you can download.
 |---|---|
 | Proxy APIs | OpenAI Chat, Claude Messages, Responses, embeddings, images, video, audio, search, batches |
 | Routing | [Combo strategies](combos.html), including `lkgp`, budgets and family warnings; arena uses a limited direct path |
-| Token savers | RTK and compression/output styles; opt-in [tool-loop watch](token-saver.md#tool-loop-watch) with protocol-dependent coverage |
-| Governance | Per-key rate limits, budgets, plans, allowlists, and a [fair-share scheduling hint](governance.md#fair-share-scheduling), not a reserved quota |
+| Token savers | RTK and compression/output styles; opt-in tool-loop watch with protocol-dependent coverage |
+| Governance | Per-key rate limits, budgets, plans, allowlists, and a fair-share scheduling hint, not a reserved quota |
 | Security | Credential vault, key hashing, dashboard-token scopes, reversible PII placeholders, guardrails, and audit records with documented limits |
-| Providers | <!-- GEN:PROVIDERCOUNT total -->399<!-- /GEN --> built-in entries (<!-- GEN:PROVIDERCOUNT apikey -->317<!-- /GEN --> API category, <!-- GEN:PROVIDERCOUNT oauth -->35<!-- /GEN --> OAuth category, <!-- GEN:PROVIDERCOUNT freeAll -->33<!-- /GEN --> free, <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> web-cookie); auth modes vary. 245 static free models across 37 providers, including 24 keyless; custom endpoint templates are separate |
-| Agents | MCP server endpoint (see [MCP guide](mcp)), A2A endpoints, multi-target webhooks, team cost centers |
+| Agents | MCP server endpoint (see the [MCP guide](mcp.html)), A2A endpoints, multi-target webhooks, team cost centers |
 | Operations | Docker, tunnels, updates, automatic snapshots, sensitive remote JSON backups, supplied proxy harvest, and local doctor/onboarding status |
 
-## Search
+## Which version am I on?
 
-The search box at the top left searches **titles, headings, and endpoints** across
-every wiki page. Results are also shareable: the URL becomes `?q=...` (query) and
-`#...` (a specific section inside a page), so whoever you send it to opens
-exactly the part you meant.
+```bash
+9routerx version
+```
+
+Some features arrived in a specific release. Where that matters, the page says
+so: [Advanced Features](advanced-features.html) lists which release each port
+landed in, and flags the ones that are still on a branch rather than in a
+release you can download.
+
+## Search and contributing
+
+The search box at the top of the sidebar searches titles, headings and body
+text across every page. The URL carries the query (`?q=...`) and the section
+(`#...`), so a result can be shared as a link.
+
+To change the docs or the code, read [Contributing](contributing.html); the
+people behind the project are on [Owner & Contributors](team.html).

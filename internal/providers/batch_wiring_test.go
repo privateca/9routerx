@@ -67,7 +67,7 @@ func TestProviderBatchAliasesRoundTrip(t *testing.T) {
 	if goatCfg.BaseURL != "https://api.commandcode.ai/provider/v1/chat/completions" || goatCfg.SystemoneURL != "https://api.commandcode.ai/provider/v1/systemone" || goatCfg.AuthScheme != "bearer" {
 		t.Errorf("commandcode-goat config = %+v", goatCfg)
 	}
-	if len(ProviderModels["commandcode-goat"]) != 97 || len(ProviderModels["cmc-goat"]) != 97 {
+	if len(ProviderModels["commandcode-goat"]) != 115 || len(ProviderModels["cmc-goat"]) != 115 {
 		t.Errorf("commandcode-goat catalog = %d/%d models", len(ProviderModels["commandcode-goat"]), len(ProviderModels["cmc-goat"]))
 	}
 	if got := ResolveAlias("cmc-goat"); got != "commandcode-goat" {
@@ -190,6 +190,20 @@ func TestProviderBatchAliasesRoundTrip(t *testing.T) {
 	}
 	if got := ResolveAlias("huggingchat"); got != "huggingchat" {
 		t.Errorf("huggingchat resolved to %q", got)
+	}
+	helbiMeta := ProviderRegistry["helbi"]
+	if helbiMeta.Name != "Helbi" || helbiMeta.Alias != "helbi" || helbiMeta.Icon != "bolt" || helbiMeta.Color != "#E5336F" || helbiMeta.Website != "https://helbi.id" {
+		t.Errorf("helbi metadata = %+v", helbiMeta)
+	}
+	helbiCfg := KnownProviders["helbi"]
+	if helbiCfg.BaseURL != "https://api.helbi.id/v1/chat/completions" || helbiCfg.AuthHeader != "Authorization" || helbiCfg.AuthScheme != "bearer" {
+		t.Errorf("helbi config = %+v", helbiCfg)
+	}
+	if got := modelsListURL["helbi"]; got != "https://api.helbi.id/v1/models" {
+		t.Errorf("helbi models URL = %q", got)
+	}
+	if got := ResolveAlias("helbi"); got != "helbi" {
+		t.Errorf("helbi resolved to %q", got)
 	}
 	taswMeta := ProviderRegistry["tencent-aistudio-web"]
 	if taswMeta.Name != "Tencent AI Studio (Free)" || taswMeta.Alias != "tasw" || taswMeta.Icon != "auto_awesome" || taswMeta.Color != "#0052D9" || taswMeta.Website != "https://aistudio.tencent.ai" {

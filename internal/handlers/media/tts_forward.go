@@ -20,6 +20,11 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 )
 
+// nvidiaTTSMaxResponseBytes bounds the synthesized audio. The request input is
+// already bounded, so an answer beyond this is a hostile or broken provider,
+// not a longer utterance.
+const nvidiaTTSMaxResponseBytes = 32 << 20
+
 func (h *MediaHandler) forwardTTSRequest(w http.ResponseWriter, r *http.Request, body []byte) {
 	var req struct {
 		Model          string `json:"model"`
@@ -152,9 +157,15 @@ func (h *MediaHandler) forwardNvidiaTTS(w http.ResponseWriter, r *http.Request, 
 		}
 		status, msg, done := h.tryNvidiaTTSConn(w, r, body, modelInfo, input, voice, respFmt, conn, connData)
 		if done {
+			// Only a successful synthesis has already written its response.
+			if status != 0 && handlerutil.IsProbeContext(r.Context()) {
+				handlerutil.WriteJSONError(w, status, msg)
+			}
 			return
 		}
-		lastStatus, lastMsg = status, msg
+		if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
+			lastStatus, lastMsg = status, msg
+		}
 		if usePinned {
 			handlerutil.WriteJSONError(w, status, msg)
 			return
@@ -166,6 +177,7 @@ func (h *MediaHandler) forwardNvidiaTTS(w http.ResponseWriter, r *http.Request, 
 func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo, input, voice, respFmt string, conn *models.ProviderConnection, connData *chat.ConnectionData) (int, string, bool) {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return http.StatusUnauthorized, "no API key found for nvidia", false
 	}
 
@@ -230,16 +242,19 @@ func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, 
 		return resp.StatusCode, errText, false
 	}
 
-	audioBytes, err := io.ReadAll(resp.Body)
+	audioBytes, err := io.ReadAll(io.LimitReader(resp.Body, nvidiaTTSMaxResponseBytes+1))
 	if err != nil {
 		return http.StatusBadGateway, "failed to read nvidia audio response", true
 	}
+	if len(audioBytes) > nvidiaTTSMaxResponseBytes {
+		return http.StatusBadGateway, fmt.Sprintf("nvidia tts response exceeds %d bytes", nvidiaTTSMaxResponseBytes), true
+	}
 
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		// A probe must not clear production state: the lock belongs to a real
 		// failure, and one click of Test would erase the backoff the
-		// operator is relying on. UpdateConnectionLastUsed still runs — the
+		// operator is relying on. RecordConnectionSuccess still runs — the
 		// probe really did reach the provider.
 		if !handlerutil.IsProbeContext(r.Context()) {
 			_ = h.Repo.UnlockConnectionModel(conn.ID, modelInfo.Model)

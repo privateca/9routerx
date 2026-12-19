@@ -16,6 +16,8 @@
     onBackToOverview?: () => void
     /** Opens the provider-import surface. */
     onImport?: () => void
+    /** Opens the awesome-free-ai catalog browser. */
+    onBrowseFreeProviders?: () => void
   }
 
   let {
@@ -23,6 +25,7 @@
     providerNodes = [],
     onRefresh,
     onImport = () => {},
+    onBrowseFreeProviders,
     selectedProviderId = $bindable(null),
     onSelectProvider,
     onBackToOverview
@@ -107,6 +110,7 @@
     onToggleAll={handleToggleAll}
     onAddCustom={openAddNodeModal}
     onImport={onImport}
+    onBrowseFreeProviders={onBrowseFreeProviders}
   />
 {/if}
 

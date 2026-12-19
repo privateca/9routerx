@@ -6,9 +6,9 @@ import (
 )
 
 func TestCommandcodeGoatLiveCatalogSync(t *testing.T) {
-	// 97 models in the live Provider API feed snapshot
-	if len(commandcodeGoatModels) < 90 {
-		t.Fatalf("expected at least 90 models in commandcodeGoatModels, got %d", len(commandcodeGoatModels))
+	// 115 models in the live Provider API feed snapshot
+	if len(commandcodeGoatModels) < 110 {
+		t.Fatalf("expected at least 110 models in commandcodeGoatModels, got %d", len(commandcodeGoatModels))
 	}
 	// Verify Claude models route to FormatClaude (only /messages)
 	for _, id := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"} {

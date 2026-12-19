@@ -24,7 +24,7 @@ func TestReplaceMarkers(t *testing.T) {
 		"b <!-- GEN:PROVIDERCOUNT freeAll -->34<!-- /GEN --> " +
 		"c <!-- GEN:PROVIDERCOUNT apikey -->265<!-- /GEN --> " +
 		"d <!-- GEN:PROVIDERCOUNT webCookie -->11<!-- /GEN -->"
-	got, err := replaceMarkers(src, c)
+	got, err := replaceMarkers(src, c, nil)
 	if err != nil {
 		t.Fatalf("replaceMarkers: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestReplaceMarkers(t *testing.T) {
 
 func TestReplaceMarkersRejectsUnknownField(t *testing.T) {
 	src := "<!-- GEN:PROVIDERCOUNT bogus -->0<!-- /GEN -->"
-	if _, err := replaceMarkers(src, counts{}); err == nil {
+	if _, err := replaceMarkers(src, counts{}, nil); err == nil {
 		t.Fatal("unknown marker field was accepted")
 	}
 }

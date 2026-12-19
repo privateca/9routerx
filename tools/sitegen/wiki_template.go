@@ -73,10 +73,22 @@ var wikiTemplate = `<!doctype html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ .Page.Title }} — 9RouterX Wiki</title>
+    <title>{{ .Page.Title }} — 9RouterX Docs</title>
     <meta name="description" content="{{ .Page.Description }}" />
     <link rel="canonical" href="https://yanstd888.github.io/9routerx/{{ .Page.Slug }}.html" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <!-- Link previews: every wiki page names itself, not the landing. -->
+    <meta property="og:site_name" content="9RouterX" />
+    <meta property="og:title" content="{{ .Page.Title }} — 9RouterX" />
+    <meta property="og:description" content="{{ .Page.Description }}" />
+    <meta property="og:url" content="https://yanstd888.github.io/9routerx/{{ .Page.Slug }}.html" />
+    <meta property="og:type" content="article" />
+    <meta property="og:image" content="` + ogImageURL + `" />
+    <meta property="og:image:alt" content="9RouterX social preview" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="{{ .Page.Title }} — 9RouterX" />
+    <meta name="twitter:description" content="{{ .Page.Description }}" />
+    <meta name="twitter:image" content="` + ogImageURL + `" />
     <link rel="alternate" type="text/plain" title="LLM documentation map" href="llms.txt" />
     <link rel="alternate" type="text/plain" title="Full LLM documentation" href="llms-full.txt" />
     <script type="application/ld+json">{{ .Breadcrumb }}</script>
@@ -132,6 +144,12 @@ var wikiTemplate = `<!doctype html>
       .wiki-side {
         position: sticky;
         top: 5.5rem;
+        /* Eight groups do not fit a laptop viewport: a sticky sidebar taller
+           than the screen hides its last links forever, so it scrolls on its
+           own. */
+        max-height: calc(100vh - 6.5rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
         border-right: 1px solid var(--border-subtle);
         padding-right: 1.5rem;
       }
@@ -151,8 +169,8 @@ var wikiTemplate = `<!doctype html>
          the dashboard separates its nav groups. The first group has no heading
          and needs no rule above it. */
       .wiki-group + .wiki-group {
-        margin-top: 1.25rem;
-        padding-top: 1.25rem;
+        margin-top: 1rem;
+        padding-top: 1rem;
         border-top: 1px solid var(--border-subtle);
       }
       .wiki-side ol {
@@ -481,6 +499,7 @@ var wikiTemplate = `<!doctype html>
           position: fixed;
           inset: 0;
           z-index: 50;
+          max-height: none;
           overflow-y: auto;
           padding: 1.25rem 1.25rem 3rem;
           background: var(--bg);
@@ -710,6 +729,7 @@ var wikiTemplate = `<!doctype html>
                destination, and a visitor who landed deep in the wiki needs a
                link that says where it leads. -->
           <a href="index.html">Home</a>
+          <a href="docs.html">Docs</a>
           <a href="https://github.com/{{ .Repo }}">Repository</a>
           <a href="https://github.com/{{ .Repo }}/releases">Releases</a>
           <a href="tg">Telegram group</a>
@@ -770,7 +790,7 @@ var wikiTemplate = `<!doctype html>
           >
             <span class="wiki-sheet-close-icon" aria-hidden="true">` + wikiCloseIcon + `</span>
           </button>
-          <strong>Wiki</strong>
+          <strong>Docs</strong>
         </div>
         <div class="wiki-search">
           <label class="skip-link" for="q">Search the wiki</label>

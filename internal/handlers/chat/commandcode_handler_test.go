@@ -166,9 +166,12 @@ func TestBuildCommandcodeChunk(t *testing.T) {
 }
 
 func TestForwardCommandcodeRequest_Success(t *testing.T) {
+	t.Setenv("COMMAND_CODE_VERSION_AUTO", "false")
+	t.Setenv("COMMAND_CODE_VERSION", "1.99.9")
+	wantVersion := providers.CommandCodeCLIVersion()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-command-code-version") != "1.88.0" {
-			t.Errorf("expected x-command-code-version header, got %q", r.Header.Get("x-command-code-version"))
+		if got := r.Header.Get("x-command-code-version"); got != wantVersion {
+			t.Errorf("x-command-code-version = %q, want %q", got, wantVersion)
 		}
 		if r.Header.Get("x-cli-environment") != "production" {
 			t.Errorf("expected x-cli-environment header")

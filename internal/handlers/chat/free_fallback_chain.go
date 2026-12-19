@@ -8,7 +8,6 @@ import (
 	"9routerx/proxy/internal/providers"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -48,7 +47,9 @@ const (
 // entry files it under a free section. Paid providers answer false — the
 // chain never re-routes them, so their routing behaviour is unchanged.
 func isFreeRoutableProvider(provider string) bool {
-	if provider == "" {
+	// FreeMilk requires the selected account's mode. Its discovery seeds
+	// do not establish interchangeability with any other provider.
+	if provider == "" || providers.ResolveAlias(provider) == "freemilk" {
 		return false
 	}
 	if providers.ProviderHasFreeModels(provider) {
@@ -62,7 +63,7 @@ func isFreeRoutableProvider(provider string) bool {
 // model id: it is catalogued free there, or the provider's model list names
 // it. Both checks are registry/catalog reads — no network, no DB.
 func providerServesModel(provider, model string) bool {
-	if model == "" {
+	if model == "" || providers.ResolveAlias(provider) == "freemilk" {
 		return false
 	}
 	if providers.IsFreeModel(provider, providers.FreeModelCandidate{ID: model}) {
@@ -284,22 +285,4 @@ func (h *ChatHandler) recordFreeResilienceOutcome(provider, model string, err er
 // actually walk it.
 func (h *ChatHandler) freeChainArmed(provider string) bool {
 	return h != nil && h.FreeResilience != nil && h.FreeResilience.FallbackEnabled() && isFreeRoutableProvider(provider)
-}
-
-// deepCopyJSONMap clones a parsed request body through a JSON round trip, so
-// a chain attempt's rewrite and injection cannot leak into the next
-// candidate's body.
-func deepCopyJSONMap(src map[string]any) (map[string]any, error) {
-	if src == nil {
-		return nil, nil
-	}
-	raw, err := json.Marshal(src)
-	if err != nil {
-		return nil, fmt.Errorf("copy request body: %w", err)
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("copy request body: %w", err)
-	}
-	return out, nil
 }

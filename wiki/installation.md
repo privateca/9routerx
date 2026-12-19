@@ -26,6 +26,16 @@ curl -fsSL https://raw.githubusercontent.com/yanstd888/9routerx/main/install.sh 
 irm https://raw.githubusercontent.com/yanstd888/9routerx/main/install.ps1 | iex
 ```
 
+## Alternative — Homebrew (local formula)
+
+The repository ships `Formula/routerx.rb`, which installs the released binary for macOS and Linux (Intel and ARM64):
+
+```bash
+brew install --build-from-source ./Formula/routerx.rb
+```
+
+The formula pins the released version and the SHA-256 of each artifact from that release's `SHA256SUMS.txt`. There is no official Homebrew tap yet; to publish one, copy the formula into a `homebrew-<tap>` repository under `Formula/routerx.rb` and install it as `brew install <owner>/<tap>/routerx`.
+
 ## Defaults
 
 No flags required:

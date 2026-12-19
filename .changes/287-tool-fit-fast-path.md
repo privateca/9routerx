@@ -1,0 +1,11 @@
+## Fixed
+- `FitToolNames` skimmed the body for tool-related tokens before unmarshaling, but the branch was empty: every request paid the unmarshal even when nothing needed fitting (requests with no long names already returned before marshal). The body is now returned unchanged when none of the tokens is present.
+- Review follow-up (yanstd888, coderabbitai): the restored fast path was too broad — it checked only quoted declaration tokens, so a history-only request with a long tool-result name (`role:"tool"` with `tool_call_id`, legacy `role:"function"`, or a Responses `custom_tool_call` input item) returned early and skipped fitting, letting >64-char names reach upstream (HTTP 400) with no restore map. The early return now fires only when no name-bearing shape can exist: every such shape contains the substring `tool` or `function`, and the Responses `input` array is gated explicitly because `applyName` records the `name` of any input item.
+
+- Review follow-up (coderabbitai, 18 Des): a body that hides `tool`/`function` behind JSON unicode escapes (`"role":"\u0074ool"`) slipped past the raw substring scan while decoding still yields the same keys, so fitting was skipped. Escaped bodies now always take the decoding path (`\u` sentinel).
+- Review follow-up (coderabbitai): the regression tests were rewritten as table-driven cases asserting the fitted name directly — decoded output, name differs from the original, length ≤ 64, and the restore map maps back to the original long name — instead of substring checks that could pass on an unchanged body.
+
+## Verification
+- `go test ./internal/translator/` passes, including the existing `TestFitToolNames_NoTools` and the fuzz entrypoints; `go build ./...` is clean.
+- New regression tests (`TestFitToolNames_LongToolResultNameWithoutDeclarationTokens`, `TestFitToolNames_LongLegacyFunctionResultName`, `TestFitToolNames_LongCustomToolCallInputName`) fail against the previous token list and pass with the substring gate.
+- `TestFitToolNames_HistoryOnlyLongNames` (table-driven: tool result, legacy function result, unicode-escaped role, custom_tool_call input) — the unicode case fails when the `\u` sentinel is removed and passes with it; full translator suite and `go vet` clean.

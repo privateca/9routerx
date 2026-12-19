@@ -141,6 +141,9 @@ func conolPoll(ctx context.Context, client *http.Client, base, cookie, sessionID
 			}
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("conol stream read: %w", err)
+	}
 	if finalized.Len() > 0 {
 		return finalized.String(), nil
 	}

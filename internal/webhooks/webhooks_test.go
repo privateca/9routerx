@@ -19,6 +19,9 @@ import (
 // need the REAL guard (the SSRF block cases) leave it alone.
 func pointAtTestServer(t *testing.T) {
 	t.Helper()
+	// The guarded dialer still refuses loopback unless the operator opted in;
+	// these tests deliver to loopback on purpose.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	t.Cleanup(setAssertPublicURL(func(string) error { return nil }))
 }
 
@@ -341,6 +344,9 @@ func TestNewTargetUnknownType(t *testing.T) {
 // connection — delivered there. Before the CheckRedirect hook the client
 // followed the hop and the guard saw only the first URL.
 func TestRedirectToBlockedHostRefused(t *testing.T) {
+	// The mock destination is loopback; the dial guard only permits that under
+	// the operator opt-in. This test is about the redirect hop, not the dial.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	var internalHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -374,6 +380,28 @@ func TestRedirectToBlockedHostRefused(t *testing.T) {
 	}
 	if internalHits.Load() != 0 {
 		t.Errorf("internal host hits = %d, want 0 (the redirect hop must not be followed)", internalHits.Load())
+	}
+}
+
+// TestCheckRedirectRefusesPlainHTTPHop pins the https rule on redirect hops.
+// ValidateTarget enforces it on the first URL, but Go re-sends the POST body
+// for a 307/308, so a hop to http:// would put the payload on the wire in
+// clear text.
+func TestCheckRedirectRefusesPlainHTTPHop(t *testing.T) {
+	t.Cleanup(setAssertPublicURL(func(string) error { return nil }))
+
+	req := httptest.NewRequest(http.MethodPost, "http://public.example/hook", nil)
+	err := defaultClient.CheckRedirect(req, []*http.Request{req})
+	if err == nil {
+		t.Fatal("CheckRedirect followed an http:// hop, want refusal")
+	}
+	if !strings.Contains(err.Error(), "https") {
+		t.Errorf("CheckRedirect error = %v, want it to name the scheme", err)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "https://public.example/hook", nil)
+	if err := defaultClient.CheckRedirect(req, []*http.Request{req}); err != nil {
+		t.Errorf("CheckRedirect(https) = %v, want nil", err)
 	}
 }
 

@@ -24,8 +24,8 @@ import (
 	"errors"
 	"io"
 
-	json "encoding/json/v2"
 	jsonv1 "encoding/json"
+	json "encoding/json/v2"
 )
 
 // Deterministic marshaling: map members are sorted by name.

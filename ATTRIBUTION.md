@@ -38,6 +38,8 @@ appears:
 | Headroom GCF tabular compression + output styles (terse/less-code) | headroomlabs-ai/headroom — ported via the OmniRoute integration | `internal/compression/gcf/` |
 | Telegram webhook + team/tenant cost centers | OmniRoute webhooks/teams concepts | `internal/webhooks/telegram.go`, `internal/teams/` |
 | Web executors (chatgpt-web, gemini-web DOM capture/browser lease, deepseek-web PoW, muse-web) | serenhope/9router patterns | `internal/proxy/executor/*_web*.go` |
+| muse.ai browser executor + media lanes (musat-web) | decolua/9router `open-sse/executors/muse-web*` + `handlers/imageProviders/muse-web.js` (MIT, execute at pin 1742745) | `internal/proxy/executor/musat_web*.go`, `internal/handlers/media/musat_web.go` |
+| Chromium provisioning for musat-web | First-use installation and browser discovery follow decolua/9router `open-sse/services/lazyRuntime.js` and `open-sse/executors/browserExecutableCheck.js` (MIT, 1742745). Google supplies Chrome for Testing through its [public Stable metadata](https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json). | `internal/browserfetch/`, `internal/proxy/executor/musat_web_browser.go` |
 | A2A protocol surface | Public A2A spec (Agent-to-Agent protocol) | `internal/a2a/` |
 | Webhooks multi-target (Telegram/Discord/Slack/Generic) | OmniRoute webhooks concept | `internal/webhooks/` |
 | MCP server | Public MCP spec (Anthropic) | `internal/mcpserver/` |
@@ -68,12 +70,30 @@ Major dependencies carried by this distribution, each under its own license:
 |---|---|---|
 | github.com/bogdanfinn/tls-client (+ fhttp, utls) | MIT | TLS-fingerprint (JA3/JA4) stealth transports |
 | github.com/go-chi/chi/v5 | MIT | HTTP routing |
+| github.com/chromedp/chromedp (+ cdproto) | MIT | Headless browser driver (CDP) for the muse.ai web executor |
 | modernc.org/sqlite | MIT (BSD-derived) | Pure-Go SQLite driver |
 | github.com/go-co-op/gocron, spf13/viper, other go.sum entries | see go.sum | utilities |
 | shadcn-svelte (+ bits-ui, layerchart) | MIT | Dashboard component layer: chart, table, tooltip, separator |
 
 Node dependencies of the dashboard are documented in `web/package.json` and
 carry their own licenses (MIT/Apache-2.0/ISC in the main).
+
+## 5. Research references (approach studied, no code copied)
+
+The v1.7.0 optimisation work was scoped against these gateways and tools. Each was read for its approach, and its license was verified from the repository's own `LICENSE` file at the time of writing. No source from these projects is copied into this repository.
+
+| Repository | License | What it informed |
+|---|---|---|
+| [BerriAI/litellm](https://github.com/BerriAI/litellm) | MIT | budget alert, context-window fallback, retrieval-tool pattern |
+| [QuantumNous/new-api](https://github.com/QuantumNous/new-api) | AGPL-3.0 | optimistic lock, auto-grouping, i18n |
+| [yetone/magpie](https://github.com/yetone/magpie) | MIT | quota-wait, statusline |
+| [maximhq/bifrost](https://github.com/maximhq/bifrost) | Apache-2.0 | complexity routing, streaming semantic cache |
+| [tbphp/gpt-load](https://github.com/tbphp/gpt-load) | MIT | responses recovery, request redaction |
+| [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) | Apache-2.0 | tool-catalog compression |
+| [headroomlabs-ai/headroom](https://github.com/headroomlabs-ai/headroom) | Apache-2.0 | reversible compaction, cache-align |
+| [looplj/axonhub](https://github.com/looplj/axonhub) | Apache-2.0 | backpressure naming, AGENTS.md |
+| [router-for-me/CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) | MIT | body cap, response compression, refresh deferral, weighted scheduling |
+| [katanemo/plano](https://github.com/katanemo/plano) | Apache-2.0 | architecture context |
 
 ---
 

@@ -3,12 +3,14 @@ package chat
 
 import (
 	"9routerx/proxy/internal/db"
+	json "9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/headroom"
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/observ"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/providers/freemilk"
 	"9routerx/proxy/internal/proxy/executor"
 	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/reversiblerecall"
@@ -21,7 +23,6 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 	"bytes"
 	"context"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -106,17 +107,22 @@ func (h *ChatHandler) handleAccountFallback(
 	translateResponse bool,
 	endpoint string,
 ) error {
+	if providers.ResolveAlias(provider) == "freemilk" && !freemilk.Enabled() {
+		return internalproxy.UpstreamFailure(http.StatusForbidden, freemilk.ErrDisabled.Error())
+	}
 	body = repairToolCallIDsInJSON(body)
+	isProbe := handlerutil.IsProbeContext(ctx)
 	// Budget breach downgrade: a refused decision marked by the middleware
 	// reroutes this turn to the cheapest healthy model on the provider, or
 	// answers the same generic 402 when nothing fits.
-	if newBody, handled := applyBudgetDowngrade(ctx, w, body, provider, model); handled {
+	if newBody, routedModel, handled := h.applyBudgetDowngrade(ctx, w, body, provider, model); handled {
 		if w.Header().Get("X-Budget-Downgraded") == "" {
 			return nil // the generic 402 was written; the contract holds
 		}
 		body = newBody
+		model = routedModel
 	}
-	if FallbackAttemptRecorderFrom(ctx) == nil {
+	if !isProbe && FallbackAttemptRecorderFrom(ctx) == nil {
 		// The configured attempt caps (exact > provider > global) minus what
 		// this body already spent recently bound the ladder; exhausted means
 		// the budget was burned moments ago and the ladder is skipped whole.
@@ -143,7 +149,7 @@ func (h *ChatHandler) handleAccountFallback(
 		})
 	}
 
-	if !handlerutil.IsProbeContext(ctx) && !h.Repo.IsProviderAvailable(provider, model) {
+	if !isProbe && !h.Repo.IsProviderAvailable(provider, model) {
 		log.Warn("fallback", "skip unhealthy", "provider", provider, "model", model)
 		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
 	}
@@ -181,30 +187,51 @@ func (h *ChatHandler) handleAccountFallback(
 				ConnectionID: "default", ConnData: &ConnectionData{APIKey: apiKey, ProxyPoolID: proxyPoolID}, Body: body, Attempts: 1,
 				IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
 			}); err != nil {
+				if errors.Is(err, resilience.ErrSemaphoreCapacity) {
+					return err
+				}
 				// Same contract as the multi-connection loop's return: a
 				// free-tier refusal leaves this path as the classified
 				// answer, not the upstream body verbatim.
-				h.recordFreeResilienceOutcome(provider, model, err, time.Since(attemptStart).Milliseconds())
+				var ue *upstreamError
+				if !isProbe && (!errors.As(err, &ue) || !isModelScopedError(ue.StatusCode, extractErrorText(ue.Body), model, ue.Body)) {
+					h.recordFreeResilienceOutcome(provider, model, err, time.Since(attemptStart).Milliseconds())
+				}
 				return opencodeClosureError(provider, model, err)
 			}
-			h.recordFreeResilienceOutcome(provider, model, nil, time.Since(attemptStart).Milliseconds())
+			if !isProbe {
+				h.recordFreeResilienceOutcome(provider, model, nil, time.Since(attemptStart).Milliseconds())
+			}
 			return nil
 		}
 		observ.IncFallback(provider, model, observ.FallbackReasonNoConnection)
+		handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted("no active connections for provider " + provider)
 		return fmt.Errorf("no active connections for provider: %s", provider)
 	}
 
 	var strat db.ProviderStrategy
 	affinityEligible := false
-	if h.Repo != nil {
-		if settings, sErr := h.Repo.GetSettings(); sErr == nil && settings != nil {
-			strat = connRotationStrategy(settings, provider)
-			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
-		}
+	settings, settingsErr := h.Repo.GetSettings()
+	if settingsErr == nil && settings != nil {
+		strat = connRotationStrategy(settings, provider)
+		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
 	}
 
-	// Apply provider connection routing strategy (round-robin, sticky, random) or session affinity
-	if len(allConns) > 1 && strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
+	// The selector stamps its winner. Apply the same eligibility checks as
+	// the direct picker before rotation or session affinity can spend a turn.
+	if strat.RotateStrategy != "" && strat.RotateStrategy != "none" && (!isProbe || len(allConns) > 1) {
+		eligible := filterConnectionsForModel(provider, allConns, model, settings)
+		eligible = filterConnectionsByEnabledModels(provider, eligible, model)
+		if !isProbe {
+			eligible, _, _ = h.availableConnections(eligible, provider, model, time.Now())
+		}
+		if len(eligible) > 0 {
+			allConns = eligible
+		} else {
+			// Let the normal resolver report the earliest reset or apply
+			// forced fallback when the entire pool is unavailable.
+			allConns = allConns[:1]
+		}
 		sessionID := handlerutil.GetSessionID(ctx)
 		hasAffinity := false
 		if sessionID != "" && affinityEligible {
@@ -225,7 +252,7 @@ func (h *ChatHandler) handleAccountFallback(
 				}
 			}
 		}
-		if !hasAffinity {
+		if !hasAffinity && len(eligible) > 0 {
 			effectiveStrat := strat
 			if sessionID != "" && affinityEligible {
 				effectiveStrat.StickyLimit = 1
@@ -235,14 +262,10 @@ func (h *ChatHandler) handleAccountFallback(
 	}
 
 	var seatBudgetMs int
-	if h.Repo != nil {
-		if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
-			seatBudgetMs = settings.SeatAttemptBudgetMs
-			if settings.ProviderOverrides != nil {
-				if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
-					seatBudgetMs = ov.SeatBudgetMs
-				}
-			}
+	if settingsErr == nil && settings != nil {
+		seatBudgetMs = settings.SeatAttemptBudgetMs
+		if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
+			seatBudgetMs = ov.SeatBudgetMs
 		}
 	}
 	if seatBudgetMs > 0 {
@@ -254,9 +277,10 @@ func (h *ChatHandler) handleAccountFallback(
 	// chain moves to the next provider instead of erroring mid-turn. "off"
 	// keeps the old path untouched.
 	if mode := currentContextGuardMode(); mode != "off" {
-		if newBody, action, reason := contextGuardDecision(mode, model, len(allConns), body); action == "skip" {
+		if newBody, action, reason := contextGuardDecision(mode, provider, model, len(allConns), body); action == "skip" {
 			log.Warn("fallback", "context guard skipped provider", "provider", provider, "model", model, "reason", reason)
 			observ.IncFallback(provider, model, observ.FallbackReasonContextGuard)
+			handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted(reason)
 			return fmt.Errorf("context guard: %s", reason)
 		} else if action == "truncate" {
 			log.Warn("fallback", "context guard truncated the body for the only candidate", "provider", provider, "model", model, "reason", reason)
@@ -277,7 +301,8 @@ func (h *ChatHandler) handleAccountFallback(
 	// of burning a healthy account.
 	excludedPools := map[string]bool{}
 	var lastErr error
-	for _, c := range allConns {
+	var lastFailedID string
+	for idx, c := range allConns {
 		if slices.Contains(excludeIDs, c.ID) {
 			continue
 		}
@@ -297,6 +322,7 @@ func (h *ChatHandler) handleAccountFallback(
 				if lastErr == nil {
 					lastErr = fmt.Errorf("connection %s has no API key", connObj.ID)
 				}
+				handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted("connection has no API key")
 				continue
 			}
 		}
@@ -306,12 +332,14 @@ func (h *ChatHandler) handleAccountFallback(
 		log.Debug("fallback", "connection", "conn", connObj.ID, "candidate", c.ID)
 		// The configured provider cap cuts candidates whose provider already
 		// spent its attempts for this body.
-		if caps := resolvedRetryAttemptCaps(); caps.provider > 0 &&
-			internalproxy.BodyProviderAttemptsSpent(body, provider) >= caps.provider {
-			log.Debug("fallback", "provider attempt cap reached; candidate skipped", "provider", provider, "candidate", c.ID)
-			continue
+		if !isProbe {
+			if caps := resolvedRetryAttemptCaps(); caps.provider > 0 &&
+				internalproxy.BodyProviderAttemptsSpent(body, provider) >= caps.provider {
+				log.Debug("fallback", "provider attempt cap reached; candidate skipped", "provider", provider, "candidate", c.ID)
+				continue
+			}
+			internalproxy.RecordBodyAttempts(body, provider, 1)
 		}
-		internalproxy.RecordBodyAttempts(body, provider, 1)
 		attemptStart := time.Now()
 		if err := h.tryForwardWithConnection(forwardRequestParams{
 			Ctx: ctx, W: w, Provider: provider, Model: model,
@@ -319,54 +347,47 @@ func (h *ChatHandler) handleAccountFallback(
 			ConnData: connData, Body: body, Attempts: attemptCount(ctx),
 			IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
 		}); err == nil {
-			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 200, nil, time.Since(attemptStart).Milliseconds())
-			// Free-tier resilience: a success feeds the health score and
-			// lifts any provider-level cooldown early (smart recovery).
-			h.recordFreeResilienceOutcome(provider, model, nil, time.Since(attemptStart).Milliseconds())
-			// Auto-prune: a 2xx resets the permanent-failure counter.
-			resilience.AutoPruneRecord(connObj.ID, 200, nil)
-			// Burn-in: a success may clear or step down the burn-in state.
-			resilience.BurninRecord(connObj.ID, 200)
-			if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" && sessionAffinityApplies(ctx) {
-				h.bindSessionLease(ctx, provider, sessionID, connObj.ID)
+			// A retry uses a pin, bypassing rotation. If the original pick
+			// was stamped, the replacement starts its own window here.
+			if idx > 0 && allConns[0].RotationStamped && !connObj.RotationStamped && !isProbe {
+				if _, stampErr := h.Repo.TouchConnectionRotation(connObj.ID, 1); stampErr != nil {
+					log.Warn("fallback", "persist retry rotation failed", "conn", connObj.ID, "error", stampErr)
+				}
 			}
-			if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" && affinityEligible {
-				h.getSessionAffinity().Bind(provider, model, sessionID, connObj.ID)
+			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 200, nil, time.Since(attemptStart).Milliseconds())
+			if !isProbe {
+				// Model probes do not change production resilience or affinity
+				// state. tryForwardWithConnection still clears cooldowns a
+				// successful probe has proved stale.
+				h.recordFreeResilienceOutcome(provider, model, nil, time.Since(attemptStart).Milliseconds())
+				resilience.AutoPruneRecord(connObj.ID, 200, nil)
+				resilience.BurninRecord(connObj.ID, 200)
+				if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" && sessionAffinityApplies(ctx) {
+					h.bindSessionLease(ctx, provider, sessionID, connObj.ID)
+				}
+				if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" && affinityEligible {
+					h.getSessionAffinity().Bind(provider, model, sessionID, connObj.ID)
+				}
 			}
 			return nil
+		} else if errors.Is(err, resilience.ErrSemaphoreCapacity) {
+			// A busy account is retryable even if a previous candidate had
+			// no key. Preserve any actual upstream reply and its account.
+			if lastErr == nil || (isProbe && lastFailedID == "") {
+				lastErr = err
+			}
+			continue
 		} else {
+			// A later local refusal cannot replace a real upstream verdict.
+			if isProbe && lastFailedID != "" {
+				if _, refused := providerLimitRefusal(err); refused {
+					continue
+				}
+			}
 			lastErr = err
+			lastFailedID = connObj.ID
 			observ.IncFallback(provider, model, observ.FallbackReasonUpstreamError)
 			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 0, err, time.Since(attemptStart).Milliseconds())
-			// Free-tier resilience: a failure feeds the health score and,
-			// when the classifier calls it a limit, opens the provider-level
-			// cooldown the fallback chain skips.
-			h.recordFreeResilienceOutcome(provider, model, err, time.Since(attemptStart).Milliseconds())
-			var ue *upstreamError
-			if errors.As(lastErr, &ue) {
-				// Auto-prune: a permanent credential failure increments the
-				// counter; a 2xx-class error would reset it (but errors are never 2xx).
-				resilience.BurninRecord(connObj.ID, ue.StatusCode)
-				if resilience.AutoPruneRecord(connObj.ID, ue.StatusCode, ue.Body) {
-					if err := h.Repo.SetConnectionStatus(connObj.ID, false); err != nil {
-						log.Warn("autoprune", "evict connection failed", "conn", connObj.ID, "error", err)
-					} else {
-						securitylog.Record(securitylog.Entry{
-							Type:     "autoprune_evict",
-							Severity: "warn",
-							Actor:    "autoprune",
-							Detail:   fmt.Sprintf("connection %s deactivated after consecutive permanent failures (HTTP %d)", connObj.ID, ue.StatusCode),
-						})
-					}
-				}
-			}
-			if errors.As(lastErr, &ue) {
-				if ue.StatusCode == http.StatusTooManyRequests || ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden {
-					if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" {
-						h.getSessionAffinity().Evict(provider, model, sessionID)
-					}
-				}
-			}
 		}
 		// A node-state refusal (contract ended, lifetime quota spent) answers 403, which
 		// is a retryable status, so without this it would fall into the generic branch
@@ -382,7 +403,13 @@ func (h *ChatHandler) handleAccountFallback(
 		}
 
 		var ue *upstreamError
-		if errors.As(lastErr, &ue) && providers.IsModelDeprecation(ue.StatusCode, ue.Body) {
+		if !errors.As(lastErr, &ue) {
+			if !isProbe {
+				h.recordFreeResilienceOutcome(provider, model, lastErr, time.Since(attemptStart).Milliseconds())
+			}
+			return lastErr
+		}
+		if providers.IsModelDeprecation(ue.StatusCode, ue.Body) {
 			// A retired model fails on every account of this provider, so the
 			// remaining connections are skipped and the badge the operator
 			// needs is recorded before the client sees the 410 (#179). The
@@ -393,8 +420,19 @@ func (h *ChatHandler) handleAccountFallback(
 			lastErr = ue
 			continue
 		}
-		if errors.As(lastErr, &ue) && providers.RetryableStatusCodes[ue.StatusCode] {
-			if handlerutil.IsProbeContext(ctx) {
+		errorText := extractErrorText(ue.Body)
+		modelScoped := isModelScopedError(ue.StatusCode, errorText, model, ue.Body)
+		if !modelScoped && !isProbe {
+			h.recordFreeResilienceOutcome(provider, model, lastErr, time.Since(attemptStart).Milliseconds())
+			resilience.BurninRecord(connObj.ID, ue.StatusCode)
+		}
+		if providers.RetryableStatusCodes[ue.StatusCode] {
+			if !isProbe && (ue.StatusCode == http.StatusTooManyRequests || ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden) {
+				if sessionID := handlerutil.GetSessionID(ctx); sessionID != "" {
+					h.getSessionAffinity().Evict(provider, model, sessionID)
+				}
+			}
+			if isProbe {
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
 			}
@@ -417,17 +455,14 @@ func (h *ChatHandler) handleAccountFallback(
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
 			}
-			// Extract error text from upstream body for classification
-			errorText := extractErrorText(ue.Body)
 			// Get current backoff level from this connection
 			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(connObj.ID)
 			// Classify error to get dynamic cooldown; provider-scoped rules
 			// key off the canonical provider the request routed to.
 			classification := providers.ClassifyErrorForProvider(ue.StatusCode, errorText, currentBackoffLevel, provider)
 			cooldownSec := retryableCooldownSec(ue.StatusCode, time.Duration(classification.CooldownMs)*time.Millisecond, ue, provider)
-			errMsg := errorText
-			if errMsg == "" {
-				errMsg = fmt.Sprintf("%d upstream error", ue.StatusCode)
+			if errorText == "" {
+				errorText = fmt.Sprintf("%d upstream error", ue.StatusCode)
 			}
 			lockKey := canonicalLockModel(provider, model)
 			h.Repo.LockConnectionModel(connObj.ID, lockKey, cooldownSec, classification.NewBackoffLevel)
@@ -438,7 +473,16 @@ func (h *ChatHandler) handleAccountFallback(
 			// selector can skip this account before spending a request
 			// (upstream applyErrorState). Only lock if error is account-scoped,
 			// not model-scoped (e.g. 401 auth issues), so unrelated models stay available.
-			if isModelScopedError(ue.StatusCode, errorText, model, ue.Body) {
+			//
+			// The zcode plan gateway's silent empty success is an account-level
+			// drain, but its verdict must stay model-scoped: an account cooldown
+			// here would take unrelated models down with it, and a connection
+			// replaced in place while a stream attempt is outstanding would
+			// inherit the old credential's lock through the shared connection ID
+			// (the replacement path clears model locks; a late account-scoped
+			// write would recreate one for every model).
+			zcodeEmptyEnvelope := provider == "zcode" && executor.IsZcodeEmptyEnvelopeError(ue)
+			if modelScoped || zcodeEmptyEnvelope {
 				if recErr := h.Repo.RecordConnectionScopedError(connObj.ID, model, "chat", ue.StatusCode, errorText, classification.NewBackoffLevel); recErr != nil {
 					log.Warn("fallback", "record connection error failed", "conn", connObj.ID, "error", recErr)
 				}
@@ -457,14 +501,7 @@ func (h *ChatHandler) handleAccountFallback(
 				if lockErr := h.Repo.LockConnectionRateLimit(connObj.ID, until, classification.NewBackoffLevel, ue.StatusCode, errorText); lockErr != nil {
 					log.Warn("fallback", "rate limit lock failed", "conn", connObj.ID, "error", lockErr)
 				}
-				// Auto-prune marking (F13): the credential failure is stamped
-				// on the connection for the sweep and the dashboard badge.
-				if ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden || ue.StatusCode == http.StatusPaymentRequired {
-					if err := h.Repo.MarkConnectionDisabledReason(connObj.ID,
-						fmt.Sprintf("upstream %d: %s", ue.StatusCode, strings.TrimSpace(errorText)), time.Now()); err != nil {
-						log.Warn("fallback", "mark disabled reason failed", "conn", connObj.ID, "error", err)
-					}
-				}
+				h.autoPruneConnection(connObj.ID, ue, errorText)
 				h.getSessionAffinity().EvictConnection(connObj.ID)
 			}
 			log.Warn("fallback", "connection locked", append([]any{
@@ -477,9 +514,31 @@ func (h *ChatHandler) handleAccountFallback(
 		return lastErr
 	}
 	if lastErr != nil {
+		if isProbe && lastFailedID != "" {
+			handlerutil.ProbeConnectionRecorderFrom(ctx).Set(lastFailedID)
+		}
 		return opencodeClosureError(provider, model, lastErr)
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+// MarkConnectionDisabledReason also deactivates the connection. Only an
+// enabled auto-prune policy that reached its threshold can do that.
+func (h *ChatHandler) autoPruneConnection(connID string, ue *upstreamError, errorText string) {
+	if !resilience.AutoPruneRecord(connID, ue.StatusCode, ue.Body) {
+		return
+	}
+	reason := fmt.Sprintf("upstream %d: %s", ue.StatusCode, strings.TrimSpace(errorText))
+	if err := h.Repo.MarkConnectionDisabledReason(connID, reason, time.Now()); err != nil {
+		log.Warn("autoprune", "evict connection failed", "conn", connID, "error", err)
+		return
+	}
+	securitylog.Record(securitylog.Entry{
+		Type:     "autoprune_evict",
+		Severity: "warn",
+		Actor:    "autoprune",
+		Detail:   fmt.Sprintf("connection %s deactivated after consecutive permanent failures (HTTP %d)", connID, ue.StatusCode),
+	})
 }
 
 // opencodeClosureError turns a free-tier refusal that survived the executor's
@@ -774,11 +833,12 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		} else if providerCfg.AuthOptional {
 			apiKey = "public"
 		} else {
+			handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted("connection has no API key")
 			return &upstreamError{StatusCode: http.StatusUnauthorized, Body: []byte(`{"error":{"message":"no API key found","type":"auth_error","code":401}}`)}
 		}
 	}
 
-	if connectionID != "" && provider != "ghe-copilot" {
+	if connectionID != "" && provider != "ghe-copilot" && provider != "freemilk" {
 		rekey, _, err := h.refreshOAuthTokenIfExpired(connectionID, apiKey)
 		if err == nil {
 			apiKey = rekey
@@ -887,11 +947,15 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			var reqMap map[string]any
 			if err := json.Unmarshal(pipedBody, &reqMap); err == nil {
 				claudeToolMap = cloakClaudeTools(reqMap)
-				if out, err := json.Marshal(reqMap, json.Deterministic(true)); err == nil {
+				if out, err := json.Marshal(reqMap); err == nil {
 					pipedBody = out
 				}
 			}
 		}
+	}
+
+	if upstreamClaude {
+		pipedBody = executor.SanitizeClaudeThinkingBody(pipedBody)
 	}
 
 	// A body that asked for thinking summaries must not also carry the
@@ -1238,6 +1302,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			ClaudeClient:   endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
 			TranslateResp:  translateResponse,
 			ConnectionID:   connectionID,
+			Connections:    h.Repo,
 			SessionID:      sessionID,
 			ToolNameMap:    claudeToolMap,
 			UpstreamClaude: upstreamClaude && !claudeNative,
@@ -1257,6 +1322,9 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 		fwdErr = exec(w, execReq)
 		execReq.Release()
+	} else if provider == "freemilk" {
+		// The switch may have closed after configuration was resolved.
+		return internalproxy.UpstreamFailure(http.StatusForbidden, freemilk.ErrDisabled.Error())
 	} else if providerCfg.IsGeminiNative() {
 		fwdErr = h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, pipedBody, isStream, translateResponse, metrics, httpClient)
 	} else {
@@ -1269,7 +1337,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	fwdErr = guardrailStreamOutcome(gtap, fwdErr)
 
 	var ue *upstreamError
-	if errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusUnauthorized && connectionID != "" {
+	if errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusUnauthorized && connectionID != "" && provider != "freemilk" {
 		var refreshedKey string
 		var rErr error
 		if provider == "ghe-copilot" {
@@ -1281,6 +1349,17 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			refreshedKey, _, rErr = h.forceRefreshOAuthToken(connectionID)
 		}
 		if rErr == nil && refreshedKey != "" && refreshedKey != apiKey {
+			// forceRefreshOAuthToken persisted the refreshed provider fields;
+			// re-read them so the retry does not replay the pre-refresh
+			// ConnData (JetBrains authenticates with the rotated Grazie JWT).
+			if connData != nil && h.Repo != nil {
+				if fresh, fErr := h.Repo.GetProviderConnectionByID(connectionID); fErr == nil && fresh != nil && fresh.Data != "" {
+					var freshData ConnectionData
+					if json.Unmarshal([]byte(fresh.Data), &freshData) == nil {
+						connData.ProviderSpecificData = freshData.ProviderSpecificData
+					}
+				}
+			}
 			log.Info("fallback", "reactive 401 token refresh success, retrying request", "conn", connectionID)
 			apiKey = NormalizeProviderToken(provider, refreshedKey)
 			if exec := executor.Get(provider); exec != nil {
@@ -1382,7 +1461,8 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// one wham call per 30s per connection. That only blocks the account if
 	// the reading is actually exhausted, so a per-request or burst 429 on an
 	// otherwise healthy account caches a healthy reading and blocks nothing.
-	if errors.As(fwdErr, &ue) && provider == "codex" && connectionID != "" && ue.StatusCode == http.StatusTooManyRequests {
+	if provider == "codex" && connectionID != "" && errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusTooManyRequests &&
+		!isModelScopedError(ue.StatusCode, extractErrorText(ue.Body), model, ue.Body) {
 		if resetAt := NoteCodexQuotaError(connectionID, ue.StatusCode, ue.Body); resetAt != nil {
 			log.Info("fallback", "codex quota exhausted, cached until reset", "conn", shortConnID(connectionID), "resetAt", resetAt.Format(time.RFC3339))
 		} else if _, qErr := RefreshCodexQuota(ctx, httpClient, connectionID, apiKey); qErr != nil {
@@ -1399,6 +1479,11 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	}
 	if !completed && (metrics == nil || metrics.ResponseBuf.Len() == 0) {
 		clearRouteHeaders(w)
+	}
+	if errors.Is(fwdErr, resilience.ErrSemaphoreCapacity) {
+		// Release the pending request without flagging the provider as failed.
+		fwdErr = nil
+		return resilience.ErrSemaphoreCapacity
 	}
 
 	var zc *internalproxy.ZeroContentError
@@ -1489,6 +1574,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	statusCode := 0
 	if errors.As(fwdErr, &ue) {
 		statusCode = ue.StatusCode
+		// This body is relayed to the /v1 client (chat.go), so the
+		// credential this attempt presented must not ride along if the
+		// upstream echoes it in its error.
+		ue.Body = RedactUpstreamErrorBody(ue.Body, apiKey)
 	} else if errors.As(fwdErr, &zc) {
 		statusCode = http.StatusOK
 	}
@@ -1991,7 +2080,7 @@ func isAccountAuthFailure(lower string) bool {
 func isModelQuotaText(errorText string) bool {
 	upper := strings.ToUpper(errorText)
 	return strings.Contains(upper, "QUOTA_EXHAUSTED") ||
-		strings.Contains(errorText, "Individual quota reached") ||
+		strings.Contains(upper, "INDIVIDUAL QUOTA REACHED") ||
 		strings.Contains(upper, "MODEL_CAPACITY_EXHAUSTED") ||
 		// Qoder's billing envelope: code 110/112 or a pricingUrl field
 		// (qoderIsBillingBlock). The refusal is per model — the account's
@@ -2005,18 +2094,13 @@ func isModelQuotaText(errorText string) bool {
 }
 
 func mentionsGate(lower string) bool {
-	return strings.Contains(lower, "is not supported") ||
-		strings.Contains(lower, "not supported") ||
+	return strings.Contains(lower, "not supported") ||
+		strings.Contains(lower, "is disabled") ||
+		strings.Contains(lower, "do not have access to") ||
 		strings.Contains(lower, "model access is disabled") ||
 		strings.Contains(lower, "endpoint is unavailable")
 }
 
-// isModelScopedError reports whether an upstream retryable error is
-// specific to the requested model (e.g. 429 model quota, 402 insufficient funds
-// for paid models, or 401 "model is not supported") rather than an account-scoped
-// credential failure. For model-scoped errors, only LockConnectionModel and
-// RecordConnectionError are set so that unrelated healthy models on the same account
-// remain available.
 // isOpencodeFreeTierRefusal reports whether an upstream failure is the OpenCode
 // free-tier gate refusing to serve this traffic, rather than a problem with the
 // account, key or request.
@@ -2058,63 +2142,30 @@ func isOpencodeFreeTierRefusal(provider string, ue *upstreamError) bool {
 	return false
 }
 
-func isModelScopedError(statusCode int, errorText string, model string, bodies ...[]byte) bool {
+// isModelScopedError determines whether the error can affect other models
+// on this connection. Keep account and egress refusals out of model locks.
+func isModelScopedError(statusCode int, errorText, model string, bodies ...[]byte) bool {
 	if model == "" {
 		return false
 	}
+	var body []byte
+	if len(bodies) > 0 {
+		body = bodies[0]
+	}
+	if statusCode == http.StatusForbidden && bytes.Contains(body, []byte("FreeTierError")) {
+		return false
+	}
 	lower := strings.ToLower(errorText)
-	if isAccountAuthFailure(lower) {
+	if lower == "" {
+		lower = strings.ToLower(string(body))
+	}
+	if isAccountAuthFailure(lower) || accountLimit.MatchString(lower) {
 		return false
 	}
-	// An OpenCode free-tier refusal is an egress verdict, not a model gate:
-	// the failover loop answers it by rotating the proxy pool, so it must not
-	// be recorded as a model-scoped lock. Matched on the body's error type —
-	// the prose is not stable enough to key on, and every other 403 keeps the
-	// existing cooldown-only handling (it never rotates a pool). The 429 shape
-	// (FreeUsageLimitError) is caught by isOpencodeFreeTierRefusal before this
-	// classifier runs; the 403 shape is kept here so a caller that reaches this
-	// function directly still never treats the refusal as a model lock.
-	if statusCode == http.StatusForbidden {
-		for _, body := range bodies {
-			if bytes.Contains(body, []byte("FreeTierError")) {
-				return false
-			}
-		}
+	if scope := upstreamErrorScope(body, model, statusCode); scope != "" {
+		return scope == providers.ScopeModel
 	}
-
-	// 1. Quota exhaustion markers (Antigravity Claude, etc.) on 429/403/503
-	if statusCode == http.StatusTooManyRequests || statusCode == http.StatusForbidden || statusCode == http.StatusServiceUnavailable {
-		if isModelQuotaText(errorText) {
-			return true
-		}
-	}
-
-	// 2. Model-gate verdicts only ever arrive on 400/401/402/403.
-	// A 5xx that merely says "not supported" is a node fault, not a model gate.
-	switch statusCode {
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
-	default:
-		return false
-	}
-
-	// 402 Insufficient account funds on providers serving tiered models (e.g. Zen paid models)
-	if statusCode == http.StatusPaymentRequired {
-		if (strings.Contains(lower, "insufficient account funds") || strings.Contains(lower, "insufficient funds")) &&
-			!strings.Contains(lower, "credits are exhausted") && !strings.Contains(lower, "spending limit") {
-			return true
-		}
-	}
-
-	// 401/400/403: Body must name the requested model AND mention that the model is unsupported/disabled
-	cleanModel := strings.ToLower(model)
-	if idx := strings.LastIndex(cleanModel, "/"); idx != -1 {
-		cleanModel = cleanModel[idx+1:]
-	}
-	if (strings.Contains(lower, cleanModel) || strings.Contains(lower, strings.ToLower(model))) && mentionsGate(lower) {
-		return true
-	}
-
-	return false
+	return modelErrorText(statusCode, lower, model)
 }
 
 func sanitizeOutboundToolSchemas(body []byte, provider string) []byte {

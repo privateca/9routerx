@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>9RouterX</Name>
+  <Repository>ghcr.io/yanstd888/9routerx:latest</Repository>
+  <Registry>https://github.com/yanstd888/9routerx/pkgs/container/9routerx</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/yanstd888/9routerx/issues</Support>
+  <Project>https://github.com/yanstd888/9routerx</Project>
+  <Overview>9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover.</Overview>
+  <Category>Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:20128]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/yanstd888/9routerx/main/packaging/unraid/9routerx.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/yanstd888/9routerx/main/site/logo-9routerx-128.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Description>9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover.</Description>
+  <Networking>
+    <Mode>bridge</Mode>
+    <Publish>
+      <Port>
+        <HostPort>20128</HostPort>
+        <ContainerPort>20128</ContainerPort>
+        <Protocol>tcp</Protocol>
+      </Port>
+    </Publish>
+  </Networking>
+  <Data>
+    <Volume>
+      <HostDir>/mnt/user/appdata/9routerx</HostDir>
+      <ContainerDir>/data</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+  </Data>
+  <Environment>
+    <Variable>
+      <Value>0.0.0.0</Value>
+      <Name>HOST</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>20128</Value>
+      <Name>PORT</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value>/data</Value>
+      <Name>DATA_DIR</Name>
+      <Mode/>
+    </Variable>
+    <Variable>
+      <Value/>
+      <Name>ROUTER_MASTER_KEY</Name>
+      <Mode>mask</Mode>
+    </Variable>
+  </Environment>
+  <Config Name="WebUI Port" Target="20128" Default="20128" Mode="tcp" Description="Dashboard and API port (HTTP)." Type="Port" Display="always" Required="true" Mask="false">20128</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/9routerx" Mode="rw" Description="Persistent SQLite database, settings and sealed credentials." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/9routerx</Config>
+  <Config Name="HOST" Target="HOST" Default="0.0.0.0" Mode="" Description="Bind address inside the container; 0.0.0.0 lets the Unraid port mapping reach it." Type="Variable" Display="advanced" Required="false" Mask="false">0.0.0.0</Config>
+  <Config Name="PORT" Target="PORT" Default="20128" Mode="" Description="HTTP listen port inside the container." Type="Variable" Display="advanced" Required="false" Mask="false">20128</Config>
+  <Config Name="DATA_DIR" Target="DATA_DIR" Default="/data" Mode="" Description="Data directory; keep it on the mounted volume." Type="Variable" Display="advanced" Required="false" Mask="false">/data</Config>
+  <Config Name="ROUTER_MASTER_KEY" Target="ROUTER_MASTER_KEY" Default="" Mode="" Description="Optional master key used to seal provider credentials at rest." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+</Container>

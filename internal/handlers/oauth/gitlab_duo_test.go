@@ -9,6 +9,9 @@ import (
 )
 
 func TestGitlabDuoCanonicalScopeAndPersistence(t *testing.T) {
+	// The fixture GitLab lives on loopback; a self-hosted instance there is
+	// exactly what the operator opt-in exists for.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	if cfg := pkceLookup("gitlab-duo"); cfg != pkceLookup("gitlab") || !strings.Contains(cfg.scope, "ai_features") {
 		t.Fatal("GitLab Duo login does not share canonical identity and inference scope")
 	}

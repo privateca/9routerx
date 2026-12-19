@@ -27,6 +27,11 @@ func isCommandCodeGoatProvider(provider string) bool {
 // this snapshot). The default matches what the endpoint's own error suggests:
 // only Claude ids are Messages-exclusive.
 func CommandcodeGoatTarget(model string) string {
+	if snapshot := commandcodeGoatCurrentSnapshot(); snapshot != nil {
+		if mf, ok := snapshot.formats[model]; ok && mf.TargetFormat != "" {
+			return mf.TargetFormat
+		}
+	}
 	if mf, ok := commandcodeGoatModelFormats[model]; ok && mf.TargetFormat != "" {
 		return mf.TargetFormat
 	}
@@ -34,7 +39,12 @@ func CommandcodeGoatTarget(model string) string {
 }
 
 // CommandcodeGoatModels returns the catalogue the feed published, in feed order.
-func CommandcodeGoatModels() []string { return commandcodeGoatModels }
+func CommandcodeGoatModels() []string {
+	if snapshot := commandcodeGoatCurrentSnapshot(); snapshot != nil {
+		return append([]string(nil), snapshot.models...)
+	}
+	return append([]string(nil), commandcodeGoatModels...)
+}
 
 // commandCodeGoatCapabilities resolves the capability block for one model. The
 // window is the feed's own context_length — the catalogue spans 200k to 1.05M,
@@ -59,6 +69,12 @@ func commandCodeGoatCapabilities(model string) Capabilities {
 		res.ThinkingFormat = "claude-adaptive"
 	} else {
 		res.ThinkingFormat = "openai"
+	}
+	if snapshot := commandcodeGoatCurrentSnapshot(); snapshot != nil {
+		if window, ok := snapshot.windows[model]; ok {
+			res.ContextWindow = window
+			return res
+		}
 	}
 	res.ContextWindow = commandcodeGoatContextWindows[model]
 	return res

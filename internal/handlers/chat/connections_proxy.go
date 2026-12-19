@@ -37,8 +37,22 @@ var (
 	proxyPoolLogged sync.Map
 )
 
+// redactProxyURL drops userinfo: scheme://host:port only. It is the one place
+// proxy URLs are formatted for logs, so every logProxyOnce caller is safe by
+// construction.
+func redactProxyURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "<invalid-proxy-url>"
+	}
+	if u.Scheme == "" {
+		return u.Host
+	}
+	return u.Scheme + "://" + u.Host
+}
+
 // logProxyOnce records proxy usage once per pool at debug level, e.g.
-// proxy routing requests via proxy pool pool=abc123 url=http://... type=http
+// proxy routing requests via proxy pool pool=abc123 url=http://host:8080 type=http
 // Run with LOG_LEVEL=debug and grep for "proxy" to confirm traffic uses the pool.
 func logProxyOnce(poolID, proxyURLStr, proxyType string) {
 	if poolID == "" {
@@ -50,7 +64,7 @@ func logProxyOnce(poolID, proxyURLStr, proxyType string) {
 	if proxyType == "" {
 		proxyType = "http"
 	}
-	log.Debug("proxy", "routing requests via proxy pool", "pool", poolID, "url", proxyURLStr, "type", proxyType)
+	log.Debug("proxy", "routing requests via proxy pool", "pool", poolID, "url", redactProxyURL(proxyURLStr), "type", proxyType)
 }
 
 // GetClientForConnection returns an http.Client configured with ProxyPool transport if set.
@@ -80,7 +94,13 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 	// COSY signature answers 403 — not "a proxy must exist". With nothing
 	// configured those callers must keep working direct, so a strict flag
 	// alone may never turn into an error.
-	proxyIntended := connData.ProxyPoolID != ""
+	proxyIntended := connData.ProxyPoolID != "" || len(connData.ProxyPoolIDs) > 0
+
+	// 0. An ordered multi-pool binding wins over the single id: the dashboard
+	// wrote a richer binding, and a stale single id must not narrow it.
+	if len(connData.ProxyPoolIDs) > 0 {
+		return h.multiPoolClient(connData, strictProxy)
+	}
 
 	// 1. Resolve from ProxyPool. A pool that cannot serve traffic (deleted,
 	// inactive, or carrying no URL) makes the request fail: silently going
@@ -97,7 +117,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			log.Warn("proxy", "assigned pool is inactive", "pool", connData.ProxyPoolID)
 			return nil, fmt.Errorf("proxy pool %q is assigned but inactive", connData.ProxyPoolID)
 		}
-		proxyURLStr = pool.NextURL()
+		proxyURLStr = pool.NextUsableURL()
 		if proxyURLStr == "" {
 			log.Warn("proxy", "assigned pool has no url", "pool", connData.ProxyPoolID)
 			return nil, fmt.Errorf("proxy pool %q is assigned but carries no url", connData.ProxyPoolID)

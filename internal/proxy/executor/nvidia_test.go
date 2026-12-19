@@ -71,7 +71,7 @@ func TestNormalizeNvidiaReasoning(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			normalized := normalizeNvidiaReasoning([]byte(tc.input))
+			normalized := sanitizeNIMBody([]byte(tc.input))
 
 			var res struct {
 				Messages []map[string]any `json:"messages"`

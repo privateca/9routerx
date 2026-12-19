@@ -2,7 +2,9 @@
 package a2a
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/db"
 )
 
@@ -195,6 +198,36 @@ func TestAuth(t *testing.T) {
 				t.Fatal("missing unconfigured-token diagnostic")
 			}
 		})
+	}
+}
+
+// TestBearerGuessingLocksOut pins that failed A2A token comparisons share the
+// dashboard login bucket: without it a weak ROUTERX_A2A_TOKEN could be guessed
+// online without limit while /api/auth/login stops after five failures.
+func TestBearerGuessingLocksOut(t *testing.T) {
+	repo := setupA2ATestRepo(t)
+	s := newTestServer(t, repo, "tok-1")
+	SetEnabled(true)
+	auth.ResetLoginLimiter()
+	t.Cleanup(auth.ResetLoginLimiter)
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"tasks/list","params":{}}`
+	ip := auth.LoginClientIP(httptest.NewRequest(http.MethodPost, "/api/a2a", nil))
+
+	for i := 0; i < 5; i++ {
+		rec := postRPCHeader(s, body, func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") })
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	if locked, _ := auth.LoginLocked(ip); !locked {
+		t.Fatalf("five wrong bearer tokens did not lock the client bucket")
+	}
+
+	// While locked, even the right token must be refused.
+	rec := postRPCHeader(s, body, func(r *http.Request) { r.Header.Set("Authorization", "Bearer tok-1") })
+	if rec.Code == http.StatusOK {
+		t.Fatalf("the correct token was accepted while the client bucket was locked")
 	}
 }
 
@@ -432,6 +465,67 @@ func TestTaskManagerSweep(t *testing.T) {
 	}
 }
 
+// failingResponseWriter accepts the header but fails the first body write, as
+// a connection closed by the client does.
+type failingResponseWriter struct{ header http.Header }
+
+func (w *failingResponseWriter) Header() http.Header       { return w.header }
+func (w *failingResponseWriter) WriteHeader(int)           {}
+func (w *failingResponseWriter) Write([]byte) (int, error) { return 0, errors.New("client gone") }
+func (w *failingResponseWriter) Flush()                    {}
+
+// TestStreamMessageEarlyExitIsSweepable pins that every early return of
+// streamMessage leaves the task terminal, so the TTL sweep can drop it. A
+// disconnected client used to leave a working task in the map forever.
+func TestStreamMessageEarlyExitIsSweepable(t *testing.T) {
+	s := newTestServer(t, setupA2ATestRepo(t), "audit-test-a2a-token")
+	params := sendParams{Skill: "list-keys", Messages: []a2aMessage{{Role: "user", Content: "hi"}}}
+
+	t.Run("first write fails", func(t *testing.T) {
+		w := &failingResponseWriter{header: http.Header{}}
+		r := httptest.NewRequest(http.MethodPost, "/api/a2a", nil)
+		s.streamMessage(w, r, json.RawMessage(`1`), params)
+	})
+
+	t.Run("context already done", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r := httptest.NewRequest(http.MethodPost, "/api/a2a", nil).WithContext(ctx)
+		s.streamMessage(httptest.NewRecorder(), r, json.RawMessage(`1`), params)
+	})
+
+	if got := s.tasks.Count(); got != 2 {
+		t.Fatalf("tasks held = %d, want 2 (one per stream)", got)
+	}
+	if dropped := s.tasks.Sweep(time.Now().Add(DefaultTaskTTL + time.Minute)); dropped != 2 {
+		t.Fatalf("swept %d tasks after the TTL, want 2: an abandoned stream left a task in a non-terminal state", dropped)
+	}
+}
+
+// TestTaskManagerListLargeMapScales pins that List stays sub-quadratic on a
+// large map. The insertion sort it used to run copies the whole Task struct per
+// shift, so this many tasks took many seconds; sort.Slice takes milliseconds.
+// The threshold is a generous margin, not a benchmark.
+func TestTaskManagerListLargeMapScales(t *testing.T) {
+	m := NewTaskManager(DefaultTaskTTL)
+	defer m.Close()
+
+	const n = 60000
+	for i := 0; i < n; i++ {
+		m.Create("list-keys")
+	}
+
+	start := time.Now()
+	got := m.List(defaultListLimit)
+	elapsed := time.Since(start)
+	if len(got) != defaultListLimit {
+		t.Fatalf("len(List) = %d, want %d", len(got), defaultListLimit)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("List over %d tasks took %v; the sort is quadratic", n, elapsed)
+	}
+}
+
 // TestCancelNonTerminal pins the cancel path on a task its handler still owns.
 func TestCancelNonTerminal(t *testing.T) {
 	m := NewTaskManager(DefaultTaskTTL)
@@ -445,5 +539,51 @@ func TestCancelNonTerminal(t *testing.T) {
 	again, _ := m.Cancel(task.ID)
 	if again.State != StateCanceled {
 		t.Errorf("second cancel state = %q, want canceled (idempotent)", again.State)
+	}
+}
+
+// TestAgentCardURLUsesConfiguredPublicURL pins the card's endpoint to the
+// operator-configured origin. Host and X-Forwarded-Proto are caller-controlled,
+// and the card is publicly cacheable, so a poisoned copy could point
+// discovering agents at an attacker origin (F-2a86cfd5f7).
+func TestAgentCardURLUsesConfiguredPublicURL(t *testing.T) {
+	t.Setenv("ROUTERX_A2A_PUBLIC_URL", "https://gw.example.com")
+	s := NewServer(setupA2ATestRepo(t))
+	t.Cleanup(s.Close)
+
+	req := httptest.NewRequest(http.MethodGet, "/.well-known/agent.json", nil)
+	req.Host = "attacker.example"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	s.ServeAgentCard(rec, req)
+
+	var card agentCard
+	if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if card.URL != "https://gw.example.com/api/a2a" {
+		t.Errorf("url = %q, want the configured public URL", card.URL)
+	}
+}
+
+// TestAgentCardURLIgnoresForwardedProto pins that, with no configured public
+// URL, a forwarded scheme from an untrusted peer is not believed.
+func TestAgentCardURLIgnoresForwardedProto(t *testing.T) {
+	t.Setenv("ROUTERX_A2A_PUBLIC_URL", "")
+	s := NewServer(setupA2ATestRepo(t))
+	t.Cleanup(s.Close)
+
+	req := httptest.NewRequest(http.MethodGet, "/.well-known/agent.json", nil)
+	req.Host = "gw.example.com"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	s.ServeAgentCard(rec, req)
+
+	var card agentCard
+	if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if card.URL != "http://gw.example.com/api/a2a" {
+		t.Errorf("url = %q, want the connection's own scheme", card.URL)
 	}
 }

@@ -55,6 +55,28 @@
     }
   }
 
+  // Global Web Executors gate: the dashboard switch is stored in settings
+  // and survives restarts; ENABLE_WEB_EXECUTORS=true forces it on, =false is
+  // the operator kill-switch and always wins.
+  let globalOn = $state(false)
+  let globalLoaded = $state(false)
+  let globalSaving = $state(false)
+
+  async function toggleGlobal(enabled: boolean) {
+    globalSaving = true
+    try {
+      const res = (await api.toggleWebExec('global', enabled)) as unknown as { globalEnabled?: boolean }
+      globalOn = res.globalEnabled === true
+      notifications.success(globalOn
+        ? 'Web executors enabled globally. Per-provider switches still apply.'
+        : 'Web executors disabled globally. Every web-session executor is rejected at dispatch.')
+    } catch {
+      notifications.error('Failed to update the global Web Executors toggle.')
+    } finally {
+      globalSaving = false
+    }
+  }
+
   // One in-flight/test result per provider, keyed the way the endpoints
   // address them. A failed session is a 200 with ok=false, so the error badge
   // carries the accounts' own messages rather than a thrown fetch.
@@ -66,6 +88,8 @@
     try {
       const res = await api.getWebExec()
       rows = res.providers ?? []
+      globalOn = res.globalEnabled === true
+      globalLoaded = true
       loaded = true
       failed = false
     } catch {
@@ -118,7 +142,7 @@
     'deepseek-web': 'DeepSeek',
     'gemini-web': 'Gemini',
     'chatgpt-web': 'ChatGPT',
-    'muse-web': 'Baidu Yiyan',
+    'yiyan-web': 'Baidu Yiyan',
     'meta-web': 'Meta AI',
     'musat-web': 'Muse',
   }
@@ -178,6 +202,30 @@
         disabled={!claudeWebLoaded || claudeWebSaving}
         label={t('Enable claude-web')}
         onChange={(v) => toggleClaudeWeb(v)}
+      />
+    </div>
+  </Card>
+
+  <Card padding="md" class="space-y-3">
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px] text-brand-500">power_settings_new</span>
+          <p class="font-semibold text-text-main text-sm">{t('Web Executors (global)')}</p>
+          <Badge tone={globalOn ? 'success' : 'neutral'} size="sm">{globalOn ? 'enabled' : 'off'}</Badge>
+        </div>
+        <p class="text-[11px] text-text-subtle mt-1">
+          {t(
+            'Global gate for every web-session executor. The dashboard switch is stored and survives restarts; ENABLE_WEB_EXECUTORS=true forces it on and =false is the operator kill-switch that always wins.'
+          )}
+        </p>
+      </div>
+      <Toggle
+        checked={globalOn}
+        size="sm"
+        disabled={!globalLoaded || globalSaving}
+        label={t('Enable web executors globally')}
+        onChange={(v) => toggleGlobal(v)}
       />
     </div>
   </Card>

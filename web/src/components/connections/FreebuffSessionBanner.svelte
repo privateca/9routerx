@@ -235,6 +235,11 @@
           'country_not_allowed'}. Only a short list of countries (US, CA, GB, and parts of the EU/APAC) gets Freebuff's
         full-access tier — elsewhere the account runs on limited access and some requests can be refused.
       </p>
+      <p class="mt-1 {tone.muted}">
+        To recover, route this connection through a proxy pool or edge relay whose egress IP is in an allowed
+        country (US, CA, GB, or parts of the EU/APAC), then start the session again. Switch accounts only after
+        the egress is correct and requests are still refused.
+      </p>
     {/if}
 
     {#if session?.accessTier || sessionsUsed || freebucksBalance !== null}

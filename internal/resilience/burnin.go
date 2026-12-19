@@ -41,12 +41,12 @@ type burninEntry struct {
 // BurninTracker manages per-connection burn-in state in memory. It is safe
 // for concurrent use. A nil tracker is a no-op.
 type BurninTracker struct {
-	mu      sync.Mutex
-	on      bool
-	heal    time.Duration
-	rescue  time.Duration
-	conns   map[string]*burninEntry
-	now     func() time.Time
+	mu     sync.Mutex
+	on     bool
+	heal   time.Duration
+	rescue time.Duration
+	conns  map[string]*burninEntry
+	now    func() time.Time
 }
 
 // NewBurninTracker creates a tracker from env config. BURNIN_ENABLED gates it.

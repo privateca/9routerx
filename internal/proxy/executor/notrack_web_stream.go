@@ -54,7 +54,6 @@ func notrackChunk(id, model string, created int64, delta map[string]any, finish 
 func notrackFrames(raw []byte, id, model string, created int64) string {
 	var out strings.Builder
 	roleEmitted, anyDelta := false, false
-	full := ""
 	emitRole := func() {
 		if roleEmitted {
 			return
@@ -70,14 +69,12 @@ func notrackFrames(raw []byte, id, model string, created int64) string {
 		case "delta":
 			if event.Chunk != "" {
 				anyDelta = true
-				full += event.Chunk
 				emitRole()
 				out.WriteString(notrackChunk(id, model, created, map[string]any{"content": event.Chunk}, ""))
 			}
 		case "message":
 			if event.Content != "" && !anyDelta {
 				anyDelta = true
-				full += event.Content
 				emitRole()
 				out.WriteString(notrackChunk(id, model, created, map[string]any{"content": event.Content}, ""))
 			}
@@ -110,14 +107,15 @@ func notrackEstimateTokens(text string) int {
 }
 
 func notrackCompletion(raw []byte, id, model string, created int64) ([]byte, error) {
-	content, fallback := "", ""
+	var content strings.Builder
+	fallback := ""
 	anyDelta := false
 	for _, event := range notrackEvents(raw) {
 		switch event.Type {
 		case "delta":
 			if event.Chunk != "" {
 				anyDelta = true
-				content += event.Chunk
+				content.WriteString(event.Chunk)
 			}
 		case "message":
 			if event.Content != "" {
@@ -126,25 +124,30 @@ func notrackCompletion(raw []byte, id, model string, created int64) ([]byte, err
 		}
 	}
 	if !anyDelta {
-		content = fallback
+		content.Reset()
+		content.WriteString(fallback)
 	}
-	clean, calls := notrackParseCalls(content)
+	text := content.String()
+	clean, calls := notrackParseCalls(text)
 	message := map[string]any{"role": "assistant", "content": clean}
 	finish := "stop"
 	if len(calls) > 0 {
 		message["tool_calls"] = calls
 		finish = "tool_calls"
 	}
-	completionTokens := notrackEstimateTokens(content)
-	promptTokens := notrackEstimateTokens(id)
+	completionTokens := notrackEstimateTokens(text)
+	// The prompt is not known from the response: id is the gateway's own
+	// chatcmpl id, and a non-zero prompt_tokens here would suppress logUsage's
+	// request-body fallback, billing a large prompt as the few tokens of the id.
+	// Report zero so the caller's prompt is counted instead.
 	completion := map[string]any{
 		"id": id, "object": "chat.completion", "created": created, "model": model,
 		"choices": []any{map[string]any{
 			"index": 0, "message": message, "finish_reason": finish,
 		}},
 		"usage": map[string]any{
-			"prompt_tokens": promptTokens, "completion_tokens": completionTokens,
-			"total_tokens": promptTokens + completionTokens,
+			"prompt_tokens": 0, "completion_tokens": completionTokens,
+			"total_tokens": completionTokens,
 		},
 	}
 	encoded, err := json.Marshal(completion)

@@ -17,13 +17,14 @@ import (
 // rejects. Asserting the floor here means the next bump that regresses fails
 // in unit tests instead of in production.
 func TestClientIdentitiesMeetUpstreamMinimums(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION_AUTO", "false")
 	tests := []struct {
 		name    string
 		version string
 		minimum string
 	}{
 		{name: "grok-cli", version: GrokCLIVersion, minimum: GrokCLIMinimumVersion},
-		{name: "codex", version: CodexCLIVersion, minimum: "0.155.0"},
+		{name: "codex", version: CodexCLIVersion(), minimum: "0.155.0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -69,13 +70,14 @@ func versionSegment(parts []string, i int) int {
 // still spells the version out would drift on the next bump, which is exactly
 // how two different versions ended up shipping in one build.
 func TestClientIdentityHeadersAreInternallyConsistent(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION_AUTO", "false")
 	tests := []struct {
 		name   string
 		header string
 		want   string
 	}{
-		{name: "codex user-agent", header: CodexCLIUserAgent, want: "codex_cli_rs/" + CodexCLIVersion},
-		{name: "codex version header", header: CodexCLIVersionHeader, want: CodexCLIVersion},
+		{name: "codex user-agent", header: CodexCLIUserAgent(), want: "codex_cli_rs/" + CodexCLIVersion()},
+		{name: "codex version header", header: CodexCLIVersionHeader(), want: CodexCLIVersion()},
 		{name: "grok user-agent", header: GrokCLIUserAgent, want: "grok-shell/" + GrokCLIVersion + " (linux; x86_64)"},
 		{name: "grok pager user-agent", header: GrokCLIPagerUserAgent, want: "grok-pager/" + GrokCLIVersion + " grok-shell/" + GrokCLIVersion + " (linux; x86_64)"},
 	}
@@ -84,7 +86,7 @@ func TestClientIdentityHeadersAreInternallyConsistent(t *testing.T) {
 			if tt.header != tt.want {
 				t.Errorf("header = %q, want %q", tt.header, tt.want)
 			}
-			if !strings.Contains(tt.header, GrokCLIVersion) && !strings.Contains(tt.header, CodexCLIVersion) {
+			if !strings.Contains(tt.header, GrokCLIVersion) && !strings.Contains(tt.header, CodexCLIVersion()) {
 				t.Errorf("header %q carries no version literal, so it will not move on the next bump", tt.header)
 			}
 		})
@@ -99,11 +101,11 @@ func TestCodexStaticHeadersCarryVersion(t *testing.T) {
 	if !ok {
 		t.Fatal("codex provider is missing from KnownProviders")
 	}
-	if got := cfg.StaticHeaders["User-Agent"]; got != CodexCLIUserAgent {
-		t.Errorf("codex User-Agent = %q, want %q", got, CodexCLIUserAgent)
+	if got := cfg.StaticHeaders["User-Agent"]; got != codexRegistryUserAgent() {
+		t.Errorf("codex User-Agent = %q, want %q", got, codexRegistryUserAgent())
 	}
-	if got := cfg.StaticHeaders["version"]; got != CodexCLIVersionHeader {
-		t.Errorf("codex version header = %q, want %q", got, CodexCLIVersionHeader)
+	if got := cfg.StaticHeaders["version"]; got != codexRegistryVersion() {
+		t.Errorf("codex version header = %q, want %q", got, codexRegistryVersion())
 	}
 	if cfg.StaticHeaders["originator"] != "codex_cli_rs" {
 		t.Errorf("codex originator = %q, want codex_cli_rs", cfg.StaticHeaders["originator"])

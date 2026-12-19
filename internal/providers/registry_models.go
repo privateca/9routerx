@@ -12,10 +12,20 @@ const CodexAutoPingModel = "gpt-5.6-terra"
 // with a ChatGPT account"); gpt-5.6-terra is accepted (upstream b08f12d5).
 const CodexImagesMainModel = "gpt-5.6-terra"
 
+// FreeMilk publishes display names before sign-in. These are discovery IDs
+// only. A chat request still needs an exact match in the account catalog.
+var freeMilkSeeds = []string{
+	"claude-opus-5.5-promo", "kimi-k3.1-pro-promo", "glm-5.3-flash",
+	"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214", "gpt-6-luna",
+}
+
 // ProviderModels maps provider aliases/IDs to their supported models in 9router.
 // Ported verbatim from open-sse/providers/registry (registry/{id}.js models arrays,
 // keyed by uiAlias/alias and by provider id so both lookups resolve).
 var ProviderModels = map[string][]string{
+	"freemilk": freeMilkSeeds,
+	"fm":       freeMilkSeeds,
+
 	"moonshot":               {"kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6"},
 	"replicate":              {"meta/meta-llama-3-70b-instruct", "mistralai/mistral-7b-instruct-v0.2"},
 	"ghe-copilot":            gheCopilotModels,
@@ -180,6 +190,7 @@ var ProviderModels = map[string][]string{
 	"speechify":           {},
 	"sail":                {"openai/gpt-oss-120b"},
 	"jamai":               {},
+	"jetbrains":           {"gpt-6-luna"},
 	"deeprelay":           {"deepseek-v4.1-flash", "deepseek-v4-pro", "kimi-k3.1-pro", "glm-5.3", "qwen3.8-max", "minimax-m3.1-flash"},
 	"opendesign-go":       {"deepseek-v4.1-flash", "deepseek-v4-pro", "glm-5.3-flashx", "claude-haiku-5.5"},
 	"qwencloud":           {"auto", "qwen4-max", "qwen3.8-flash", "glm-5.3", "deepseek-v4-pro"},
@@ -365,7 +376,8 @@ var ProviderModels = map[string][]string{
 	"minimax-code-global":  {"MiniMax-M3.1-Flash-Preview", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed"},
 	"mistral":              {"mistral-large-latest", "codestral-latest", "mistral-medium-latest", "mistral-embed"},
 	"muse":                 {"muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-spark-1.3-contributor", "muse-spark-1.2-contributor"},
-	"muse-web":             {"ernie-4.0", "ernie-3.5", "muse-spark", "auto"},
+	"yiyan-web":            {"ernie-4.0", "ernie-3.5", "muse-spark", "auto"},
+	"musat-web":            {"muse-chat", "muse-image", "muse-video"},
 	"meta-web":             {"muse-spark", "muse-spark-thinking", "muse-spark-contemplating"},
 	"mmf":                  {"mimo-auto"},
 	"morph":                {"morph-v3-large", "morph-v3-fast", "morph-qwen35-397b", "morph-minimax27-230b", "morph-qwen36-27b", "morph-dsv4flash"},
@@ -443,6 +455,7 @@ var ProviderModels = map[string][]string{
 	// model_config; they stay listed so the picker still offers them.
 	"qoder":                {"ultimate", "auto", "performance", "efficient", "lite", "qmodel_38max", "qmodel_latest", "qmodel", "qfmodel", "kmodel_latest", "kmodel", "gmodel", "gfmodel", "dmodel", "dfmodel", "mmodel", "smodel", "cmodel"},
 	"qoder-cn":             {"ultimate", "auto", "performance", "efficient", "lite", "qmodel_38max", "qmodel_latest", "qmodel", "qfmodel", "kmodel_latest", "kmodel", "gmodel", "gfmodel", "dmodel", "dfmodel", "mmodel", "smodel", "cmodel"},
+	"qoder-team":           {"ultimate", "auto", "performance", "efficient", "lite", "qmodel_38max", "qmodel_latest", "qmodel", "qfmodel", "kmodel_latest", "kmodel", "gmodel", "gfmodel", "dmodel", "dfmodel", "mmodel", "smodel", "cmodel"},
 	"recraft":              {"recraftv3", "recraftv2"},
 	"runway":               {"gen4_image", "gen4_image_turbo", "gen4_turbo", "gen3a_turbo"},
 	"runwayml":             {"gen4_image", "gen4_image_turbo", "gen4_turbo", "gen3a_turbo"},
@@ -484,6 +497,11 @@ var ProviderModelKinds = map[string]map[string]string{
 	"grok-web": {
 		"grok-image": "image",
 		"grok-video": "video",
+	},
+	"musat-web": {
+		"muse-chat":  "llm",
+		"muse-image": "image",
+		"muse-video": "video",
 	},
 	"aai": {
 		"best":            "stt",
@@ -1004,6 +1022,9 @@ func IsFreeTierModel(modelID string) bool {
 
 // GetProviderModels returns the list of models for a provider or alias.
 func GetProviderModels(aliasOrID string) []string {
+	if isCommandCodeGoatProvider(aliasOrID) {
+		return CommandcodeGoatModels()
+	}
 	if models, ok := ProviderModels[aliasOrID]; ok {
 		return models
 	}

@@ -69,7 +69,7 @@ def benchmark_run(binary_path, title, capture_profile=False, profile_out=None):
     tmpdir = tempfile.mkdtemp()
     setup_db(tmpdir)
 
-    mock_proc = subprocess.Popen(["go", "run", "benchmark/mock_upstream.go"],
+    mock_proc = subprocess.Popen(["go", "run", "./benchmark", "mock"],
                                  env=dict(os.environ, MOCK_PORT=str(MOCK_PORT)),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not wait_for_url(f"http://127.0.0.1:{MOCK_PORT}/v1/chat/completions"):

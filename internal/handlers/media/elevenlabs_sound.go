@@ -55,6 +55,11 @@ func (h *MediaHandler) HandleAudioSoundGeneration(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing required field: text")
 		return
 	}
+	// The body's model picks the provider below, so it must pass the calling
+	// key's allowlist before any connection is selected.
+	if !h.ChatH.EnforceModelAccess(w, r, req.Model) {
+		return
+	}
 
 	provider := "elevenlabs"
 	if req.Model != "" {
@@ -135,7 +140,7 @@ func (h *MediaHandler) HandleAudioSoundGeneration(w http.ResponseWriter, r *http
 		log.Warn("media", "copy sound-generation response failed", "error", err)
 	}
 
-	_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+	_ = h.Repo.RecordConnectionSuccess(conn)
 	latencyMs := time.Since(start).Milliseconds()
 	logInfo := &shared.UsageLogInfo{
 		Provider:     provider,

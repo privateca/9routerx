@@ -30,10 +30,10 @@ type TokenSaverConfig struct {
 	cavemanPreserveKeywords string
 	ponytailEnabled         bool
 	ponytailLevel           string
-		adhdEnabled             bool
-		adhdLevel               string
-		antislopLevel           string
-		systemPromptEnabled     bool
+	adhdEnabled             bool
+	adhdLevel               string
+	antislopLevel           string
+	systemPromptEnabled     bool
 	systemPromptPrefix      string
 	systemPromptSuffix      string
 	injectionGuardEnabled   bool
@@ -402,14 +402,14 @@ func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	if s.PonytailLevel != "" {
 		c.ponytailLevel = s.PonytailLevel
 	}
-		c.adhdEnabled = s.ADHDEnabled
-		if s.ADHDLevel != "" {
-			c.adhdLevel = s.ADHDLevel
-		}
-		if s.AntislopLevel != "" {
-			c.antislopLevel = s.AntislopLevel
-		}
-		c.systemPromptEnabled = s.SystemPromptEnabled
+	c.adhdEnabled = s.ADHDEnabled
+	if s.ADHDLevel != "" {
+		c.adhdLevel = s.ADHDLevel
+	}
+	if s.AntislopLevel != "" {
+		c.antislopLevel = s.AntislopLevel
+	}
+	c.systemPromptEnabled = s.SystemPromptEnabled
 	c.systemPromptPrefix = s.SystemPromptPrefix
 	c.systemPromptSuffix = s.SystemPromptSuffix
 	c.semanticCacheEnabled = s.SemanticCacheEnabled

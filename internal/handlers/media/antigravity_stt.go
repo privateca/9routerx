@@ -123,7 +123,7 @@ func (h *MediaHandler) handleAntigravitySTT(w http.ResponseWriter, r *http.Reque
 		}
 		if attemptErr := h.tryAntigravitySTTConn(w, r, body, fileBytes, filename, model, language, prompt, responseFormat, conn, connData); attemptErr == nil {
 			return nil
-		} else {
+		} else if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
 			lastErr = attemptErr
 		}
 		if usePinned {
@@ -136,6 +136,7 @@ func (h *MediaHandler) handleAntigravitySTT(w http.ResponseWriter, r *http.Reque
 func (h *MediaHandler) tryAntigravitySTTConn(w http.ResponseWriter, r *http.Request, body, fileBytes []byte, filename, model, language, prompt, responseFormat string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return fmt.Errorf("no API key found for antigravity connection %s", conn.ID)
 	}
 
@@ -244,9 +245,12 @@ func (h *MediaHandler) tryAntigravitySTTConn(w http.ResponseWriter, r *http.Requ
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, antigravityMaxResponseBytes+1))
 	if err != nil {
 		return fmt.Errorf("read response: %w", err)
+	}
+	if len(respBody) > antigravityMaxResponseBytes {
+		return fmt.Errorf("antigravity stt response exceeds %d bytes", antigravityMaxResponseBytes)
 	}
 	if resp.StatusCode != http.StatusOK {
 		errText := string(respBody[:min(500, len(respBody))])
@@ -296,7 +300,7 @@ func (h *MediaHandler) tryAntigravitySTTConn(w http.ResponseWriter, r *http.Requ
 	}
 
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		// Probes read production state; they never clear it (see
 		// tts_forward.go for the same reasoning on the failure path).
 		if !handlerutil.IsProbeContext(r.Context()) {

@@ -446,3 +446,62 @@ func TestApplyClaudeThinkingDisplayDialectKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestSanitizeClaudeThinking(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    string
+		changed bool
+	}{
+		{
+			name:    "disabled drops display",
+			body:    `{"thinking":{"type":"disabled","display":"summarized"}}`,
+			want:    `{"thinking":{"type":"disabled"}}`,
+			changed: true,
+		},
+		{
+			name:    "adaptive clamps an experimental display",
+			body:    `{"thinking":{"type":"adaptive","display":"updates"}}`,
+			want:    `{"thinking":{"display":"summarized","type":"adaptive"}}`,
+			changed: true,
+		},
+		{
+			name:    "adaptive maps off to omitted",
+			body:    `{"thinking":{"type":"adaptive","display":"off"}}`,
+			want:    `{"thinking":{"display":"omitted","type":"adaptive"}}`,
+			changed: true,
+		},
+		{
+			name:    "non-adaptive clamps highlights",
+			body:    `{"thinking":{"type":"enabled","display":"highlights","budget_tokens":2048}}`,
+			want:    `{"thinking":{"budget_tokens":2048,"display":"summarized","type":"enabled"}}`,
+			changed: true,
+		},
+		{
+			name: "valid display untouched",
+			body: `{"thinking":{"type":"adaptive","display":"summarized"}}`,
+			want: `{"thinking":{"type":"adaptive","display":"summarized"}}`,
+		},
+		{
+			name: "no thinking untouched",
+			body: `{"model":"m","messages":[]}`,
+			want: `{"model":"m","messages":[]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := SanitizeClaudeThinkingBody([]byte(tt.body))
+			if string(got) != tt.want {
+				t.Errorf("SanitizeClaudeThinkingBody = %s, want %s", got, tt.want)
+			}
+			var reqMap map[string]any
+			if err := json.Unmarshal([]byte(tt.body), &reqMap); err != nil {
+				t.Fatal(err)
+			}
+			if changed := SanitizeClaudeThinking(reqMap); changed != tt.changed {
+				t.Errorf("SanitizeClaudeThinking = %v, want %v", changed, tt.changed)
+			}
+		})
+	}
+}

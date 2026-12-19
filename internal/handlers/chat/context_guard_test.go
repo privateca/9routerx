@@ -4,6 +4,8 @@ package chat
 import (
 	"strings"
 	"testing"
+
+	"9routerx/proxy/internal/providers"
 )
 
 func resetContextGuard(t *testing.T) {
@@ -24,21 +26,48 @@ func bigPromptBody(n int) []byte {
 func TestContextGuardSkipOverWindow(t *testing.T) {
 	resetContextGuard(t)
 	small := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
-	if _, action, reason := contextGuardDecision("skip", "gpt-4o", 1, small); action != "pass" {
+	if _, action, reason := contextGuardDecision("skip", "", "gpt-4o", 1, small); action != "pass" {
 		t.Errorf("small prompt action = %q (%s), want pass", action, reason)
 	}
 
 	over := bigPromptBody(200_000) // ~50k tokens > 90% of no small window — use a tiny window model
 	// A 128k-window model needs a >115k-window prompt: 200k chars = 50k
 	// tokens fits 128k, so drive the comparison directly instead.
-	window, fits := providerContextFits("gpt-4o", 200_000) // 200k TOKENS
+	window, fits := providerContextFits("", "gpt-4o", 200_000) // 200k TOKENS
 	if fits {
 		t.Errorf("200k tokens must not fit a %d window at 90%%", window)
 	}
-	if _, action, _ := contextGuardDecision("skip", "gpt-4o", 1, bigPromptBody(1_200_000)); action != "skip" {
+	if _, action, _ := contextGuardDecision("skip", "", "gpt-4o", 1, bigPromptBody(1_200_000)); action != "skip" {
 		t.Error("a 300k-token prompt against a 128k window must be skipped")
 	}
 	_ = over
+}
+
+// TestProviderContextFitsHonorsCustomLimit pins the operator-saved custom
+// context window: the guard resolves it before the static model-name table,
+// so a custom 300k window admits a prompt the provider-blind 128k row for
+// gpt-4o would refuse. Without the custom row the same prompt is skipped.
+func TestProviderContextFitsHonorsCustomLimit(t *testing.T) {
+	providers.ClearCustomModelCaps()
+	t.Cleanup(providers.ClearCustomModelCaps)
+
+	const provider, model = "guardcustom", "gpt-4o"
+	// 250k tokens sits above 90% of the static 128k row, below 90% of 300k.
+	if window, fits := providerContextFits(provider, model, 250_000); fits || window != 128_000 {
+		t.Fatalf("baseline: window=%d fits=%v, want the static 128k row to refuse", window, fits)
+	}
+
+	providers.SetCustomModelCaps(provider, model, providers.Capabilities{ContextWindow: 300_000})
+	window, fits := providerContextFits(provider, model, 250_000)
+	if window != 300_000 {
+		t.Errorf("window = %d, want the custom 300k row to win over the static table", window)
+	}
+	if !fits {
+		t.Error("250k tokens must fit 90% of a custom 300k window")
+	}
+	if _, fits := providerContextFits(provider, model, 280_000); fits {
+		t.Error("280k tokens must not fit 90% of a 300k window")
+	}
 }
 
 // TestContextGuardOffIsPassthrough pins "off": even an absurd prompt passes
@@ -47,7 +76,7 @@ func TestContextGuardOffIsPassthrough(t *testing.T) {
 	resetContextGuard(t)
 	SetContextGuardMode("off")
 	body := bigPromptBody(1_200_000)
-	newBody, action, _ := contextGuardDecision("off", "gpt-4o", 1, body)
+	newBody, action, _ := contextGuardDecision("off", "", "gpt-4o", 1, body)
 	if action != "pass" {
 		t.Errorf("off mode action = %q, want pass", action)
 	}
@@ -71,7 +100,7 @@ func TestContextGuardTruncateSingleCandidate(t *testing.T) {
 	b.WriteString(`,{"role":"user","content":"TAIL-KEEP-ME"}]}`)
 	body := []byte(b.String())
 
-	newBody, action, _ := contextGuardDecision("truncate", "gpt-4o", 1, body)
+	newBody, action, _ := contextGuardDecision("truncate", "", "gpt-4o", 1, body)
 	if action != "truncate" {
 		t.Fatalf("action = %q, want truncate", action)
 	}
@@ -95,7 +124,7 @@ func TestContextGuardTruncateMultiCandidateSkips(t *testing.T) {
 	resetContextGuard(t)
 	SetContextGuardMode("truncate")
 	body := bigPromptBody(1_200_000)
-	_, action, _ := contextGuardDecision("truncate", "gpt-4o", 3, body)
+	_, action, _ := contextGuardDecision("truncate", "", "gpt-4o", 3, body)
 	if action != "skip" {
 		t.Errorf("multi-candidate truncate action = %q, want skip", action)
 	}

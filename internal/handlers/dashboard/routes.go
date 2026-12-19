@@ -11,6 +11,7 @@ import (
 	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/modelhealth"
 	"9routerx/proxy/internal/observ"
+	"9routerx/proxy/internal/proxyprobe"
 	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/semanticcache"
 	"9routerx/proxy/internal/webexec"
@@ -19,8 +20,8 @@ import (
 
 // Default probe URLs for proxy pool health checks.
 const (
-	DefaultPrimaryProbeURL   = "https://www.google.com/generate_204"
-	DefaultSecondaryProbeURL = "https://cloudflare.com/cdn-cgi/trace"
+	DefaultPrimaryProbeURL   = proxyprobe.DefaultPrimaryProbeURL
+	DefaultSecondaryProbeURL = proxyprobe.DefaultSecondaryProbeURL
 )
 
 // DashboardHandler handles dashboard REST API endpoints.
@@ -275,6 +276,8 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Settings
 		r.Get("/settings", h.HandleGetSettings)
 		r.Put("/settings", h.HandleUpdateSettings)
+		r.Patch("/settings", h.HandleUpdateSettings)
+		r.Put("/settings/freemilk-toggle", h.HandleToggleFreeMilk)
 		// Update check (banner) — mirrors the real-server mount in
 		// SetupDashboardRoutes so a route added in one place cannot 404 in the other.
 		r.Get("/update/check", h.HandleUpdateCheck)

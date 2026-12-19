@@ -60,6 +60,18 @@ const geminiWebUploadFallbackPath = "/upload/"
 // bridge puts on a fetched remote image.
 const geminiWebMaxImageBytes = 20 << 20
 
+// geminiWebMaxImages and geminiWebMaxTotalImageBytes bound one request.
+//
+// Every image is resolved before any of them is uploaded, so the per-image
+// cap alone would let one request hold as many 20 MB images as its body can
+// name. The aggregate budget is one maximum image: the upload path only ever
+// needs one image at a time, and a conversation that legitimately carries
+// more than that is already unusual.
+const (
+	geminiWebMaxImages          = 16
+	geminiWebMaxTotalImageBytes = geminiWebMaxImageBytes
+)
+
 // geminiWebAttachment is one uploaded image, in the shape slot 0 expects.
 type geminiWebAttachment struct {
 	// Path is what content-push returned: an opaque path such as
@@ -104,15 +116,26 @@ type geminiWebImageSource struct {
 // that sends a link expects the image, not the link.
 func geminiWebCollectImages(ctx context.Context, messages []deepSeekMessage) ([]geminiWebImage, error) {
 	var images []geminiWebImage
+	total := 0
 	for _, message := range messages {
 		for _, source := range geminiWebImageSources(message.Content) {
+			if len(images) >= geminiWebMaxImages {
+				return nil, geminiWebFailure(http.StatusRequestEntityTooLarge,
+					fmt.Sprintf("gemini-web: more than %d images are not accepted", geminiWebMaxImages))
+			}
 			image, err := geminiWebResolveImage(ctx, source)
 			if err != nil {
 				return nil, err
 			}
-			if image != nil {
-				images = append(images, *image)
+			if image == nil {
+				continue
 			}
+			total += len(image.Data)
+			if total > geminiWebMaxTotalImageBytes {
+				return nil, geminiWebFailure(http.StatusRequestEntityTooLarge,
+					fmt.Sprintf("gemini-web: images larger than %d bytes in total are not accepted", geminiWebMaxTotalImageBytes))
+			}
+			images = append(images, *image)
 		}
 	}
 	return images, nil
@@ -400,8 +423,11 @@ func geminiWebUploadAttachments(ctx context.Context, session *geminiWebSession, 
 		return nil, nil
 	}
 	attachments := make([]geminiWebAttachment, 0, len(images))
-	for _, image := range images {
-		attachment, err := session.uploadImage(ctx, image)
+	for i := range images {
+		attachment, err := session.uploadImage(ctx, images[i])
+		// The bytes are only needed by the upload; dropping them here keeps the
+		// peak at one image instead of every image of the turn.
+		images[i] = geminiWebImage{}
 		if err != nil {
 			return nil, err
 		}
@@ -435,6 +461,11 @@ func (s *geminiWebSession) uploadResumable(ctx context.Context, image geminiWebI
 	uploadURL := response.Header.Get("x-goog-upload-url")
 	if uploadURL == "" {
 		return geminiWebAttachment{}, fmt.Errorf("gemini-web: the resumable upload returned no target URL")
+	}
+	// The URL is named by the server, and the session's cookies are copied to
+	// its host and the image posted to it: judge it before either happens.
+	if err := geminiWebAssertServerURLAllowed(uploadURL); err != nil {
+		return geminiWebAttachment{}, err
 	}
 	putHeaders := map[string]string{
 		"content-type":          "application/x-www-form-urlencoded;charset=UTF-8",

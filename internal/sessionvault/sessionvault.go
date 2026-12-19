@@ -1,6 +1,6 @@
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
 // Package sessionvault persists the browser-session credentials the
-// web-session executors (deepseek-web, gemini-web, chatgpt-web, muse-web)
+// web-session executors (deepseek-web, gemini-web, chatgpt-web, yiyan-web)
 // replay against their providers, sealed with the same credential vault the
 // connection secrets use.
 //

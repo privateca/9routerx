@@ -4,6 +4,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -226,11 +227,11 @@ func TestGenerate(t *testing.T) {
 		t.Error("absolute link was rewritten")
 	}
 
-	// The hero renders the stats it was handed — and nothing else. These are
-	// the fixture's numbers, proving the strip comes from data, not markup.
-	for _, want := range []string{"<dd>123</dd>", "<dd>7</dd>", "<dd>v9.9.9</dd>"} {
+	// The page renders the stats it was handed — and nothing else. These are
+	// the fixture's numbers, proving the figures come from data, not markup.
+	for _, want := range []string{"<dd>123</dd>", "7 pages, grouped by task", ">v9.9.9</a>"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("index.html is missing the hero stat %q", want)
+			t.Errorf("index.html is missing the stat %q", want)
 		}
 	}
 }
@@ -410,12 +411,12 @@ func TestPageTemplateChrome(t *testing.T) {
 	// The anchors are verified against the built page in the S7 checks; here
 	// the template contract is the order and the menu chrome.
 	navOrder := []string{
-		`href="#features-title"`,
-		`href="#catalog"`,
 		`href="#flow"`,
+		`href="#catalog"`,
+		`href="#token-saver"`,
 		`href="#quickstart-title"`,
 		`href="#faq-title"`,
-		`href="installation.html">Wiki</a>`,
+		`href="docs.html">Docs</a>`,
 		`href="readme.html">README</a>`,
 	}
 	last := -1
@@ -451,15 +452,14 @@ func TestPageTemplateChrome(t *testing.T) {
 		}
 	}
 
-	// Hero contracts. The headline decode, the copy button, and the
-	// reduced-motion stand-down are behaviour pages.yml cannot see from
-	// static output — they live only in the template, so the template is what
-	// the assertions guard.
+	// Hero contracts. The copy button and the reduced-motion stand-down are
+	// behaviour pages.yml cannot see from static output — they live only in
+	// the template, so the template is what the assertions guard.
 	for _, want := range []string{
-		`id="hero-title"`,        // the decode target
+		`id="hero-title"`,        // the H1
 		`prefers-reduced-motion`, // every effect stands down
 		`id="copy-install"`,      // the install block's copy button
-		`id="install-cmd"`,       // the typed command
+		`id="install-cmd"`,       // the copied command
 		`class="hero-chips"`,     // the feature chip strip
 		`class="hero-stats"`,     // the live-numbers strip
 		`class="hero-shot"`,      // the framed dashboard screenshot
@@ -497,21 +497,24 @@ func TestPageTemplateChrome(t *testing.T) {
 	// The hero numbers come from build-time data, never from markup: every
 	// stat the template renders is guarded by an `if` on the Stats field, so
 	// a build that cannot compute a number omits it instead of inventing one.
-	for _, want := range []string{`{{ if .Stats.Providers }}`, `{{ if .Stats.WikiPages }}`, `{{ if .Stats.Version }}`} {
+	for _, want := range []string{`{{ if .Stats.Providers }}`, `{{ if .Stats.FreeModels }}`, `{{ if .Stats.Keyless }}`, `{{ if .Stats.ComboStrategies }}`, `{{ if .Stats.WikiPages }}`, `{{ if .Stats.Version }}`} {
 		if !strings.Contains(pageTemplate, want) {
 			t.Errorf("the hero stats are not guarded by %q — the hero could render a number the build did not compute", want)
 		}
 	}
-	if strings.Contains(pageTemplate, "<dd>140</dd>") || strings.Contains(pageTemplate, "<dd>20</dd>") {
-		t.Error("the template hardcodes a provider or wiki count in the markup")
+	if regexp.MustCompile(`<dd>\d`).MatchString(pageTemplate) || strings.Contains(pageTemplate, "400 providers") {
+		t.Error("the template hardcodes a catalog count in the markup")
+	}
+	if regexp.MustCompile(`\d+\s+providers`).MatchString(colophon) {
+		t.Error("the shared footer states a provider count; counts belong to counts.json")
 	}
 }
 
-// The hero's provider count is a line scan over the generated registry, so it
-// is tested against a fixture with known contents — including the traps the
-// scan must not fall into (nested string arrays, the HiddenKinds field, the
-// last entry being hidden).
-func TestCountProvidersIn(t *testing.T) {
+// The landing's provider examples are read from the generated registry by a
+// line scan, so the scan is tested against a fixture with known contents —
+// including the traps it must not fall into (nested string arrays, the
+// HiddenKinds field, the last entry being hidden, Name on the ID line).
+func TestParseRegistry(t *testing.T) {
 	// Interpreted string literal on purpose: the scan depends on real tab
 	// indentation, which a raw literal would not carry.
 	fixture := "package providers\n" +
@@ -535,21 +538,46 @@ func TestCountProvidersIn(t *testing.T) {
 		"\t\tCategory:     CategoryAPIKey,\n" +
 		"\t\tServiceKinds: []string{\"stt\"},\n" +
 		"\t},\n" +
+		"\t\"moonshot\": {\n" +
+		"\t\tID: \"moonshot\", Name: \"Kimi\", Alias: \"moonshot\",\n" +
+		"\t\tCategory: CategoryAPIKey, AuthType: \"apikey\",\n" +
+		"\t\tHidden: true,\n" +
+		"\t},\n" +
 		"}\n"
-	if got := countProvidersIn([]byte(fixture)); got != 2 {
-		t.Errorf("countProvidersIn = %d, want 2 (3 entries, 1 hidden)", got)
+	reg := parseRegistry([]byte(fixture))
+	if len(reg) != 4 {
+		t.Fatalf("parseRegistry found %d entries, want 4: %+v", len(reg), reg)
+	}
+	tests := []struct {
+		id       string
+		name     string
+		category string
+		hidden   bool
+	}{
+		{"agnes", "Agnes", "CategoryAPIKey", false},
+		{"gitlab", "GitLab", "CategoryAPIKey", true},
+		{"selfhosted-stt", "Self-Hosted STT", "CategoryAPIKey", false},
+		{"moonshot", "Kimi", "CategoryAPIKey", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			got := reg[tt.id]
+			if got.Name != tt.name || got.Category != tt.category || got.Hidden != tt.hidden {
+				t.Errorf("entry = %+v, want name %q category %s hidden %v", got, tt.name, tt.category, tt.hidden)
+			}
+		})
 	}
 }
 
 // countWikiPages must mirror generateWiki's published set exactly: every
-// wiki/*.md except index.md, whose slug belongs to the README homepage.
+// wiki/*.md, index.md included (it publishes as docs.html).
 func TestCountWikiPages(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"installation.md", "cli.md", "index.md", "team.md"} {
 		writeFixture(t, filepath.Join(root, name), "# x")
 	}
-	if got := countWikiPages(root); got != 3 {
-		t.Errorf("countWikiPages = %d, want 3 (4 files, index.md unpublished)", got)
+	if got := countWikiPages(root); got != 4 {
+		t.Errorf("countWikiPages = %d, want 4 (index.md publishes as docs.html)", got)
 	}
 	if got := countWikiPages(filepath.Join(root, "missing")); got != 0 {
 		t.Errorf("countWikiPages on a missing dir = %d, want 0", got)

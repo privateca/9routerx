@@ -162,3 +162,53 @@ func TestOffModeCostsNothing(t *testing.T) {
 		t.Error("off mode returned a detokenizer")
 	}
 }
+
+// TestTokenizeBoundsSessionKeysAndValues pins the byte bound on what the vault
+// retains. The session and entry counts were capped, but a client-supplied
+// session id and a matched original value had no length limit, so a handful of
+// sessions could hold gigabytes.
+func TestTokenizeBoundsSessionKeysAndValues(t *testing.T) {
+	vaultTestSetup(t)
+	const maxLen = 256
+
+	Tokenize(strings.Repeat("s", 1<<20), []byte("a@b.io"))
+	Tokenize("sess-long", []byte(strings.Repeat("a", 4096)+"@example.com"))
+
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	for id, sess := range sessions {
+		if len(id) > maxLen {
+			t.Errorf("session key is %d bytes; keys must be capped", len(id))
+		}
+		for tok, value := range sess.entries {
+			if len(value) > maxLen {
+				t.Errorf("stored value for %q is %d bytes; values must be capped", tok, len(value))
+			}
+		}
+	}
+}
+
+// TestTokenizeHandlesFindingsOutOfTextOrder proves a detector that matches
+// earlier in the body is not dropped because a later detector is listed first
+// (F-abb5c87024).
+//
+// ScanPIIText returns findings grouped by detector, not sorted by text
+// position. An IBAN at the start and an email later arrive email-first; the
+// unsorted loop copies the IBAN raw while skipping to the email, and then
+// discards the IBAN finding as overlapping.
+func TestTokenizeHandlesFindingsOutOfTextOrder(t *testing.T) {
+	vaultTestSetup(t)
+	const iban = "GB82WEST12345698765432"
+	body := []byte(iban + " then mail bob@corp.io")
+
+	tokenized, changed := Tokenize("sess-order", body)
+	if !changed {
+		t.Fatal("body with PII was not tokenized")
+	}
+	if strings.Contains(string(tokenized), iban) {
+		t.Errorf("the earlier IBAN was left raw: %s", tokenized)
+	}
+	if strings.Contains(string(tokenized), "bob@corp.io") {
+		t.Errorf("the email was left raw: %s", tokenized)
+	}
+}

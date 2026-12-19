@@ -75,10 +75,11 @@ var webLoginConfigs = map[string]WebLoginConfig{
 		},
 		PersistentProfile: true,
 	},
-	"muse-web": {
-		// 9RouterX's muse-web is Baidu Yiyan (yiyan.baidu.com, BDUSS) — not
-		// muse.ai, and not the upstream's Meta AI muse entry.
-		ProviderID:   "muse-web",
+	"yiyan-web": {
+		// 9RouterX's yiyan-web is Baidu Yiyan (yiyan.baidu.com, BDUSS) — not
+		// muse.ai, and not the upstream's Meta AI muse entry. muse-web is the
+		// pre-rename id and still resolves here through ConfigFor.
+		ProviderID:   "yiyan-web",
 		LoginURL:     "https://yiyan.baidu.com/",
 		CookieDomain: "baidu.com",
 		TokenSources: []TokenSource{
@@ -191,14 +192,19 @@ var webLoginConfigs = map[string]WebLoginConfig{
 }
 
 // ConfigFor returns the provider's web-login config and whether one exists.
+// The pre-rename muse-web id resolves to the yiyan-web config so old links and
+// stored provider ids keep working.
 func ConfigFor(providerID string) (WebLoginConfig, bool) {
+	if providerID == "muse-web" {
+		providerID = "yiyan-web"
+	}
 	cfg, ok := webLoginConfigs[providerID]
 	return cfg, ok
 }
 
 // HasWebLoginConfig reports whether the provider can run a generic flow.
 func HasWebLoginConfig(providerID string) bool {
-	_, ok := webLoginConfigs[providerID]
+	_, ok := ConfigFor(providerID)
 	return ok
 }
 

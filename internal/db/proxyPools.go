@@ -26,7 +26,11 @@ type ProxyPool struct {
 	Type        string   `json:"type"`     // "http", "vercel", "cloudflare", "deno", "netlify"
 	NoProxy     string   `json:"noProxy"`
 	StrictProxy bool     `json:"strictProxy"`
-	index       uint64   // atomic counter for round-robin
+	// DisabledURLs is data.health's `disabled` flag per URL: the health
+	// sweeper keeps a manually managed URL in the pool but takes it out of
+	// rotation after repeated failures. Never persisted as a struct field.
+	DisabledURLs map[string]bool `json:"-"`
+	index        uint64          // atomic counter for round-robin
 }
 
 // IsEdgeRelay reports whether a pool is an edge relay (vercel/cloudflare/deno/
@@ -133,6 +137,18 @@ func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
 	if sp, ok := raw["strictProxy"].(bool); ok {
 		pool.StrictProxy = sp
 	}
+	if health, ok := raw["health"].(map[string]any); ok {
+		for u, entry := range health {
+			if m, ok := entry.(map[string]any); ok {
+				if disabled, _ := m["disabled"].(bool); disabled {
+					if pool.DisabledURLs == nil {
+						pool.DisabledURLs = make(map[string]bool)
+					}
+					pool.DisabledURLs[u] = true
+				}
+			}
+		}
+	}
 
 	if pool.Strategy == "" {
 		pool.Strategy = "round-robin"
@@ -168,6 +184,39 @@ func (p *ProxyPool) NextURL() string {
 	}
 	idx := atomic.AddUint64(&p.index, 1)
 	return p.URLs[idx%uint64(len(p.URLs))]
+}
+
+// UsableURLs returns the pool's URLs minus the ones the health sweeper
+// disabled after repeated probe failures.
+func (p *ProxyPool) UsableURLs() []string {
+	if p == nil {
+		return nil
+	}
+	out := make([]string, 0, len(p.URLs))
+	for _, u := range p.URLs {
+		if !p.DisabledURLs[u] {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// NextUsableURL rotates over UsableURLs with NextURL's strategy semantics. It
+// exists beside NextURL instead of changing it: callers that have nothing
+// disabled keep the exact old path (and its tests), while rotation never hands
+// out a URL the sweeper parked. ponytail: the filtered path is round-robin
+// only; a random-strategy pool with disabled URLs loses randomness, upgrade by
+// mirroring the rand branch when that matters.
+func (p *ProxyPool) NextUsableURL() string {
+	usable := p.UsableURLs()
+	if len(usable) == 0 {
+		return ""
+	}
+	if len(usable) == len(p.URLs) {
+		return p.NextURL()
+	}
+	idx := atomic.AddUint64(&p.index, 1)
+	return usable[idx%uint64(len(usable))]
 }
 
 // ProxyPoolData is the JSON payload stored in the proxyPools.data column for

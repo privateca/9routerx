@@ -2,6 +2,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte'
   import { notifications } from '../lib/notifications'
+  import { DEFAULT_CONNECTION_STRATEGY, DEFAULT_STICKY_LIMIT, stickyLimitOf } from '../lib/providerStrategy'
   import {
     Check,
     Download,
@@ -155,8 +156,18 @@
     '[CRITICAL CODE INTEGRITY & ANTI-POISONING RULE]\n' +
     'Never substitute, rename, or alias technical provider names (e.g. opencode, opencode-zen, opencode-go, antigravity, codex, cline). Always preserve their exact original identifiers in all code, tests, and documentation.'
 
-  // Routing Strategy State
-  let fallbackStrategy = $state('failover')
+  // Only save routing choices the operator changed. Other profile edits must
+  // leave inherited defaults and existing wire values (such as fill-first) intact.
+  let fallbackStrategy = $state<string>(DEFAULT_CONNECTION_STRATEGY)
+  let stickyRoundRobinLimit = $state<number>(DEFAULT_STICKY_LIMIT)
+  let routingEdited = false
+
+  function hydrateRouting(s: Settings) {
+    if (routingEdited) return
+    fallbackStrategy = s.fallbackStrategy === 'fill-first' ? 'failover' : s.fallbackStrategy || DEFAULT_CONNECTION_STRATEGY
+    stickyRoundRobinLimit = stickyLimitOf(undefined, s.stickyRoundRobinLimit)
+  }
+
   // Unit abbreviation is a localStorage-only preference (compactUnits key);
   // there is no server-side setting for it.
   // Provider card on/off switch visibility (providerTogglePersistent,
@@ -275,7 +286,6 @@
     apply()
     markUnsaved()
   }
-  let stickyRoundRobinLimit = $state(3)
   let comboStrategy = $state('first-model')
   let forceFallback = $state(false)
 
@@ -336,6 +346,11 @@
   let dbPassword = $state('')
   let dbAuthOpen = $state(false)
   let pendingImportFile: File | null = $state(null)
+  // A restore can leave credentials sealed with another machine's key, or
+  // plaintext when this install has no vault. Surface that once, after the
+  // reload, then forget it: sessionStorage survives the reload but not the tab.
+  const VAULT_RESTORE_NOTICE_KEY = '9routerx.vaultRestoreNotice'
+  let vaultRestoreNotice = $state<{ needsSourceKey: boolean; plaintextCount?: number } | null>(null)
 
   $effect(() => {
     if (settings) {
@@ -354,8 +369,7 @@
         usageHistoryRetentionDays = settings.usageHistoryRetentionDays
       }
       if (typeof settings.sessionTimeout === 'string') sessionTimeout = settings.sessionTimeout
-      if (typeof settings.fallbackStrategy === 'string') fallbackStrategy = settings.fallbackStrategy
-      if (typeof settings.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = settings.stickyRoundRobinLimit
+      hydrateRouting(settings)
       if (typeof settings.comboStrategy === 'string') comboStrategy = settings.comboStrategy
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
 
@@ -395,8 +409,7 @@
         if (typeof s.proxyHarvestTarget === 'number' && s.proxyHarvestTarget > 0) proxyHarvestTarget = s.proxyHarvestTarget
         if (typeof s.proxyHarvestLoopMinutes === 'number' && s.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = s.proxyHarvestLoopMinutes
         if (s.sessionTimeout) sessionTimeout = String(s.sessionTimeout)
-        if (s.fallbackStrategy) fallbackStrategy = String(s.fallbackStrategy)
-        if (typeof s.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = s.stickyRoundRobinLimit
+        hydrateRouting(s)
         // Feature Visibility
         hiddenNav = orderHiddenNav(s.navVisibility)
         navOrder = normalizeNavOrder(s.navVisibility)
@@ -431,6 +444,15 @@
     // button that is not on the page yet in order to see the page.
     loadDbStats()
     loadDashboardTokens()
+    try {
+      const raw = sessionStorage.getItem(VAULT_RESTORE_NOTICE_KEY)
+      if (raw) {
+        sessionStorage.removeItem(VAULT_RESTORE_NOTICE_KEY)
+        vaultRestoreNotice = JSON.parse(raw) as { needsSourceKey: boolean; plaintextCount?: number }
+      }
+    } catch {
+      // A blocked or malformed sessionStorage entry must not take settings down.
+    }
   })
 
   /** Fills the suffix with the code-integrity rule. The prefix keeps whatever the operator wrote:
@@ -553,9 +575,8 @@
         observabilityMode,
         retentionDays,
         maxRequestRecords,
-        fallbackStrategy,
+        ...(routingEdited ? { fallbackStrategy, stickyRoundRobinLimit } : {}),
         usageHistoryRetentionDays,
-        stickyRoundRobinLimit,
         comboStrategy,
         forceFallback,
         systemPromptEnabled: enableSystemPrompt,
@@ -577,6 +598,7 @@
       // the settings it was edited alongside have been kept.
       if (usagePanelsDirty()) saveUsagePanels()
       if (loginRevision === requireLoginRevision) requireLoginEdited = false
+      routingEdited = false
       saveSuccess = true
       showSaveHint = false
       if (saveHintTimer) clearTimeout(saveHintTimer)
@@ -714,6 +736,23 @@
       }
       if (!res.ok) {
         throw new Error(await responseErrorMessage(res, 'Failed to import database'))
+      }
+      const result = (await res.json().catch(() => null)) as
+        | { vaultRestore?: { fromBackup?: boolean; needsSourceKey?: boolean; plaintextCount?: number } }
+        | null
+      const vaultRestore = result?.vaultRestore
+      if (vaultRestore?.fromBackup && (vaultRestore.needsSourceKey || (vaultRestore.plaintextCount ?? 0) > 0)) {
+        try {
+          sessionStorage.setItem(
+            VAULT_RESTORE_NOTICE_KEY,
+            JSON.stringify({
+              needsSourceKey: !!vaultRestore.needsSourceKey,
+              plaintextCount: vaultRestore.plaintextCount,
+            })
+          )
+        } catch {
+          // The import already succeeded; a blocked storage API only loses the banner.
+        }
       }
       notifications.success('Database backup imported successfully! Reloading page...')
       window.location.reload()
@@ -900,6 +939,7 @@
           <div class="text-[11px] text-text-muted pt-1">{t('The Go server opens the configured SQLite database in WAL mode. DB_PATH or DATA_DIR may select a different location.')}</div>
           <div class="text-[11px] text-text-subtle pt-1">{t('The native server does not run upstream\'s versioned schema migration. A new empty database must be initialized with a compatible upstream schema before use.')}</div>
           <div class="text-[11px] text-text-subtle pt-1">{t('Backups are dashboard-data payloads, not a byte-for-byte copy of the live SQLite file.')}</div>
+          <div class="text-[11px] text-text-subtle pt-1">{t('Backups now include provider credentials in encrypted form. Restoring them needs the source machine key (set as ROUTER_MASTER_KEY_PREVIOUS) or a matching destination key.')}</div>
         </div>
 
         <div class="flex items-center gap-2 pt-1">
@@ -932,6 +972,28 @@
             <span>{t('Import Backup')}</span>
           </button>
         </div>
+
+        {#if vaultRestoreNotice}
+          <div
+            role="alert"
+            class="flex items-start gap-2 p-3 rounded-xl bg-warning/10 border border-warning/30 text-[11px] text-text-main"
+          >
+            <Shield class="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" />
+            <div class="flex-1 space-y-1">
+              {#if vaultRestoreNotice.needsSourceKey}
+                <p>{t("Some credentials are still encrypted with another machine's key. Set that machine's ROUTER_MASTER_KEY, restore again, then re-seal from the vault page.")}</p>
+              {:else}
+                <p>{t('Credentials are currently plaintext. Set ROUTER_MASTER_KEY, then re-seal from the vault page.')}</p>
+              {/if}
+            </div>
+            <button
+              type="button"
+              onclick={() => (vaultRestoreNotice = null)}
+              class="text-text-muted hover:text-text-main cursor-pointer"
+              aria-label={t('Dismiss')}
+            >✕</button>
+          </div>
+        {/if}
       </div>
     </Card>
 
@@ -1242,6 +1304,7 @@
           <select
             id="fallback-strat"
             bind:value={fallbackStrategy}
+            onchange={() => (routingEdited = true)}
             class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
           >
             <option value="failover">{t('Failover (Try next on error/rate-limit)')}</option>
@@ -1250,13 +1313,14 @@
           </select>
         </div>
 
-        {#if fallbackStrategy === 'sticky-round-robin'}
+        {#if fallbackStrategy === DEFAULT_CONNECTION_STRATEGY || fallbackStrategy === 'sticky-round-robin'}
           <div class="space-y-1">
             <label for="sticky-limit" class="block font-semibold text-text-main">{t('Sticky Request Limit')}</label>
             <input
               id="sticky-limit"
               type="number"
               bind:value={stickyRoundRobinLimit}
+              oninput={() => (routingEdited = true)}
               min="1"
               max="100"
               class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"

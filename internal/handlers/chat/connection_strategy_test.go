@@ -21,7 +21,7 @@ func TestApplyConnectionStrategy_RoundRobin(t *testing.T) {
 	c3 := &models.ProviderConnection{ID: "conn-3"}
 	conns := []*models.ProviderConnection{c1, c2, c3}
 
-	strat := db.ProviderStrategy{RotateStrategy: "round-robin"}
+	strat := db.ProviderStrategy{RotateStrategy: "round-robin", StickyLimit: 1}
 
 	// 1st request -> c1
 	r1 := h.ApplyConnectionStrategy(conns, strat)
@@ -104,6 +104,7 @@ func TestGetBestConnection_WithRoundRobinStrategy(t *testing.T) {
 	// Set round-robin strategy for antigravity
 	if err := repo.SetProviderStrategy("antigravity", db.ProviderStrategy{
 		RotateStrategy: "round-robin",
+		StickyLimit:    1,
 	}); err != nil {
 		t.Fatalf("SetProviderStrategy: %v", err)
 	}
@@ -163,6 +164,7 @@ func TestHandleAccountFallback_RotatesUpstreamRequests(t *testing.T) {
 	// Enable round-robin strategy on deepseek
 	if err := repo.SetProviderStrategy("deepseek", db.ProviderStrategy{
 		RotateStrategy: "round-robin",
+		StickyLimit:    1,
 	}); err != nil {
 		t.Fatalf("SetProviderStrategy: %v", err)
 	}
@@ -185,6 +187,57 @@ func TestHandleAccountFallback_RotatesUpstreamRequests(t *testing.T) {
 	}
 	if hits1.Load() != 1 || hits2.Load() != 1 {
 		t.Errorf("after req 2: hits1=%d, hits2=%d (want 1, 1)", hits1.Load(), hits2.Load())
+	}
+}
+
+func TestGetBestConnection_RotationDefaults(t *testing.T) {
+	const custom = "openai-compatible-chat-example"
+	tests := []struct {
+		name, provider, settings, want string
+	}{
+		{"built-in default", "openai", `{}`, "aaaaab"},
+		{"custom default", custom, `{}`, "aaaaab"},
+		{"empty strategies", custom, `{"fallbackStrategy":"","providerStrategies":{"openai-compatible-chat-example":{"fallbackStrategy":""}}}`, "aaaaab"},
+		{"global off", custom, `{"fallbackStrategy":"fill-first"}`, "aaaaaa"},
+		{"custom off overrides stale rotation", custom, `{"providerStrategies":{"openai-compatible-chat-example":{"rotateStrategy":"round-robin","fallbackStrategy":"fill-first"}}}`, "aaaaaa"},
+		{"provider off", "openai", `{"fallbackStrategy":"round-robin","providerStrategies":{"openai":{"fallbackStrategy":"fill-first"}}}`, "aaaaaa"},
+		{"provider on", "openai", `{"fallbackStrategy":"fill-first","providerStrategies":{"openai":{"fallbackStrategy":"round-robin"}}}`, "aaaaab"},
+		{"global limit only", custom, `{"stickyRoundRobinLimit":2}`, "aabbaa"},
+		{"provider inherits limit", "openai", `{"stickyRoundRobinLimit":2,"providerStrategies":{"openai":{"fallbackStrategy":"round-robin"}}}`, "aabbaa"},
+		{"provider limit wins", "openai", `{"fallbackStrategy":"round-robin","stickyRoundRobinLimit":2,"providerStrategies":{"openai":{"stickyLimit":3}}}`, "aaabbb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, cleanup := setupChatTestDB(t)
+			t.Cleanup(cleanup)
+			repo := db.NewRepo(database)
+			if tt.provider == custom {
+				if _, err := repo.CreateProviderNode(custom, "openai-compatible", "Example", `{"prefix":"example","apiType":"chat"}`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seedConnDB(t, database, tt.provider, "a", "first", "http://127.0.0.1:1")
+			seedConnDB(t, database, tt.provider, "b", "second", "http://127.0.0.1:1")
+			if _, err := database.Exec(`UPDATE providerConnections SET priority = 2 WHERE id = 'b'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := database.Exec(`INSERT OR REPLACE INTO settings (id, data) VALUES (1, ?)`, tt.settings); err != nil {
+				t.Fatal(err)
+			}
+
+			h := NewChatHandler(repo)
+			var got string
+			for range tt.want {
+				conn, _, err := h.GetBestConnection(tt.provider, "", nil, "model")
+				if err != nil {
+					t.Fatal(err)
+				}
+				got += connID(conn)
+			}
+			if got != tt.want {
+				t.Errorf("picked %s, want %s", got, tt.want)
+			}
+		})
 	}
 }
 

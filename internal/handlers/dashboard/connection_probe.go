@@ -38,7 +38,6 @@ const (
 	// connectionProxyProbeTimeout mirrors the proxy pool test timeout.
 	connectionProxyProbeTimeout = 5 * time.Second
 
-	codexCLIVersion          = providers.CodexCLIVersion
 	grokCLIProbeURL          = "https://cli-chat-proxy.grok.com/v1/user"
 	grokCLIProbeUA           = providers.GrokCLIPagerUserAgent
 	kimchiProbeURL           = "https://api.cast.ai/v1/llm/openai/supported-providers"
@@ -66,7 +65,6 @@ const (
 	miniMaxCodeCatalogURL       = "https://agent.minimax.cn/mavis/api/v1/models?region=cn&buildEnv=prod"
 	miniMaxCodeGlobalCatalogURL = "https://agent.minimax.io/mavis/api/v1/models?region=en&buildEnv=prod"
 	// Upstream accepts any non-401/403 answer as proof the credentials work.
-	connectionBrowserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 )
 
 // AnthropicValidationModel is the model an Anthropic-compatible endpoint is
@@ -116,11 +114,9 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 	if err != nil {
 		return 0, nil, err
 	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
+	setProbeHeaders(req, headers)
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultProbeClient
 	}
 	resp, err := client.Do(req)
 	if isProxyFailure(err, resp) {
@@ -132,9 +128,7 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 			directReader = bytes.NewReader(body)
 		}
 		if directReq, dErr := http.NewRequestWithContext(ctx, method, rawURL, directReader); dErr == nil {
-			for k, v := range headers {
-				directReq.Header.Set(k, v)
-			}
+			setProbeHeaders(directReq, headers)
 			if directResp, dErr2 := directProbeClient.Do(directReq); dErr2 == nil {
 				resp = directResp
 				err = nil
@@ -174,7 +168,7 @@ var oauthProbeConfigs = map[string]oauthProbeConfig{
 		method:         http.MethodPost,
 		authHeader:     "Authorization",
 		authPrefix:     "Bearer ",
-		extraHeaders:   map[string]string{"Content-Type": "application/json", "originator": "codex_cli_rs", "User-Agent": providers.CodexCLIUserAgent, "version": providers.CodexCLIVersionHeader},
+		extraHeaders:   map[string]string{"Content-Type": "application/json", "originator": "codex_cli_rs", "User-Agent": "codex_cli_rs/" + providers.CodexCLIVersionDefault, "version": providers.CodexCLIVersionDefault},
 		body:           `{"model":"gpt-5.3-codex","input":[],"stream":false,"store":false}`,
 		acceptStatuses: []int{http.StatusBadRequest},
 		refreshable:    true,
@@ -192,6 +186,15 @@ var oauthProbeConfigs = map[string]oauthProbeConfig{
 		authHeader: "Authorization", authPrefix: "Bearer ",
 		extraHeaders: map[string]string{"User-Agent": "9Router", "Accept": "application/vnd.github+json"},
 	},
+	// JetBrains' models endpoint is the licence check: the Grazie JWT rides in
+	// a custom header (no bearer prefix) and 401/403 means it expired or was
+	// revoked. The probe swaps in the stored grazieJwt for the OAuth token.
+	"jetbrains": {
+		url: providers.JetBrainsModelsURL, method: http.MethodGet,
+		authHeader:   "Grazie-Authenticate-JWT",
+		extraHeaders: map[string]string{"Grazie-Agent": `{"name":"Pulse","version":"1"}`, "Accept": "application/json"},
+		refreshable:  true,
+	},
 	"iflow": {
 		buildURL: func(token string) string {
 			return "https://iflow.cn/api/oauth/getUserInfo?accessToken=" + url.QueryEscape(token)
@@ -201,6 +204,7 @@ var oauthProbeConfigs = map[string]oauthProbeConfig{
 	"kiro":        {checkExpiry: true, refreshable: true},
 	"qoder":       {url: "https://openapi.qoder.sh/api/v1/userinfo", method: http.MethodGet, authHeader: "Authorization", authPrefix: "Bearer "},
 	"qoder-cn":    {url: "https://openapi.qoder.com.cn/api/v1/userinfo", method: http.MethodGet, authHeader: "Authorization", authPrefix: "Bearer "},
+	"qoder-team":  {url: "https://openapi.qoder.com.cn/api/v1/userinfo", method: http.MethodGet, authHeader: "Authorization", authPrefix: "Bearer "},
 	"kimi":        {checkExpiry: true, refreshable: true},
 	"kimi-coding": {checkExpiry: true, refreshable: true},
 	// MiniMax Code publishes its own catalogue on the agent gateway, so the
@@ -308,7 +312,14 @@ func (h *DashboardHandler) HandleTestConnection(w http.ResponseWriter, r *http.R
 	}
 	data := parseConnectionProbeData(raw)
 
-	out := h.testSingleConnection(r.Context(), conn, data, raw)
+	// A probe started from the gateway's own machine may target a service on
+	// it (a local ollama or LM Studio behind a custom node); the guarded
+	// probe client otherwise refuses loopback. Remote callers get no marker.
+	probeCtx := r.Context()
+	if nodeRequestIsLocal(r) {
+		probeCtx = proxy.WithAllowLoopback(probeCtx)
+	}
+	out := h.testSingleConnection(probeCtx, conn, data, raw)
 	h.persistProbeResult(conn, raw, out)
 
 	payload := map[string]any{
@@ -409,8 +420,9 @@ func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[str
 	tr := proxy.NewSafeTransport()
 	tr.Proxy = http.ProxyURL(parsed)
 	return &http.Client{
-		Transport: tr,
-		Timeout:   connectionProbeTimeout,
+		Transport:     tr,
+		Timeout:       connectionProbeTimeout,
+		CheckRedirect: probeRedirectPolicy,
 	}, proxyURLStr
 }
 
@@ -624,6 +636,9 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 		}
 		return probeOutcome{message: "No access token"}
 	}
+	if provider == "nous" {
+		return h.probeNousOAuth(ctx, conn.ID, cfg, data, client)
+	}
 	if data.AccessToken == "" && data.APIKey != "" {
 		data.AccessToken = data.APIKey
 	}
@@ -634,9 +649,6 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 		return probeOutcome{valid: true}
 	}
 	accessToken := data.AccessToken
-	if provider == "nous" && data.APIKey != "" {
-		accessToken = data.APIKey
-	}
 	refreshed := false
 	var tokens *oauth.TokenResult
 
@@ -647,10 +659,16 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 			return probeOutcome{message: "Token expired and refresh failed"}
 		}
 		accessToken = tokens.AccessToken
-		if provider == "nous" && tokens.APIKey != "" {
-			accessToken = tokens.APIKey
-		}
+		mergeProbeProviderData(&data, tokens)
 		refreshed = true
+	}
+
+	if provider == "jetbrains" {
+		// Inference authenticates with the Grazie license JWT, not the OAuth
+		// access token, so the probe must present the same credential.
+		if jwt, _ := data.ProviderSpecificData["grazieJwt"].(string); jwt != "" {
+			accessToken = jwt
+		}
 	}
 
 	if cfg.checkExpiry {
@@ -701,18 +719,34 @@ func (h *DashboardHandler) probeOAuthEndpoint(ctx context.Context, connectionID,
 	if attempt.status == http.StatusUnauthorized && cfg.refreshable && !refreshed && data.RefreshToken != "" {
 		retryTokens := h.refreshConnectionToken(ctx, connectionID, provider, data, client)
 		if retryTokens != nil {
+			retryData := data
+			mergeProbeProviderData(&retryData, retryTokens)
 			retryToken := retryTokens.AccessToken
-			if provider == "nous" && retryTokens.APIKey != "" {
-				retryToken = retryTokens.APIKey
+			if provider == "jetbrains" {
+				if jwt, _ := retryData.ProviderSpecificData["grazieJwt"].(string); jwt != "" {
+					retryToken = jwt
+				}
 			}
-			retry := runOAuthProbe(ctx, cfg, client, retryToken, data)
-			if retry.valid {
-				return probeOutcome{valid: true, message: retry.message, refreshed: true, tokens: retryTokens}
-			}
+			retry := runOAuthProbe(ctx, cfg, client, retryToken, retryData)
+			return probeOutcome{valid: retry.valid, message: retry.message, refreshed: true, tokens: retryTokens}
 		}
 		return probeOutcome{message: "Token invalid or revoked"}
 	}
 	return probeOutcome{message: attempt.message, refreshed: refreshed, tokens: tokens}
+}
+
+// mergeProbeProviderData keeps the probe request in sync with provider fields
+// minted during a token refresh (JetBrains rotates its Grazie license JWT).
+func mergeProbeProviderData(data *connectionProbeData, tokens *oauth.TokenResult) {
+	if data == nil || tokens == nil || len(tokens.ProviderSpecificData) == 0 {
+		return
+	}
+	if data.ProviderSpecificData == nil {
+		data.ProviderSpecificData = map[string]any{}
+	}
+	for k, v := range tokens.ProviderSpecificData {
+		data.ProviderSpecificData[k] = v
+	}
 }
 
 // probeCline ports the cline branch: probe users/me, refresh on 401, retry.
@@ -867,11 +901,17 @@ func runOAuthProbe(ctx context.Context, cfg oauthProbeConfig, client *http.Clien
 	if cfg.body != "" {
 		body = []byte(cfg.body)
 	}
-	status, _, err := connectionProbeDo(ctx, client, cfg.method, target, headers, body)
+	status, response, err := connectionProbeDo(ctx, client, cfg.method, target, headers, body)
 	if err != nil {
 		return oauthProbeAttempt{message: err.Error()}
 	}
-	return classifyOAuthProbe(status, cfg)
+	attempt := classifyOAuthProbe(status, cfg)
+	if !attempt.valid {
+		if detail := providerErrorDetail(response, accessToken, data.APIKey, data.AccessToken, data.RefreshToken); detail != "" {
+			attempt.message = detail
+		}
+	}
+	return attempt
 }
 
 // classifyOAuthProbe ports classifyOAuthProbeResult.
@@ -931,16 +971,8 @@ func probeProviderErrorMessage(body []byte, fallback string) string {
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal(body, &parsed); err == nil {
-		if errObj, ok := parsed["error"].(map[string]any); ok {
-			if message, ok := errObj["message"].(string); ok && strings.TrimSpace(message) != "" {
-				return strings.TrimSpace(message)
-			}
-		}
-		if message, ok := parsed["message"].(string); ok && strings.TrimSpace(message) != "" {
-			return strings.TrimSpace(message)
-		}
-		if message, ok := parsed["error"].(string); ok && strings.TrimSpace(message) != "" {
-			return strings.TrimSpace(message)
+		if message := providerErrorMessage(parsed); message != "" {
+			return message
 		}
 	}
 	if trimmed := strings.TrimSpace(string(body)); trimmed != "" {
@@ -1042,6 +1074,7 @@ func (h *DashboardHandler) persistProbeResult(conn *models.ProviderConnection, r
 			raw["expiresIn"] = out.tokens.ExpiresIn
 			raw["expiresAt"] = time.Now().Add(time.Duration(out.tokens.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
 		}
+		oauth.MergeProviderSpecificData(raw, out.tokens.ProviderSpecificData)
 	}
 
 	encoded, err := json.Marshal(raw)

@@ -5,6 +5,7 @@
   import { notifications } from '../../lib/notifications'
   import {
     api,
+    formatApiError,
     normalizeLastError,
     type ConnectionUsageResponse,
     type CreateConnectionPayload,
@@ -31,11 +32,14 @@
     writeCallback,
   } from '../../lib/oauth-handoff'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+  import { DEFAULT_STICKY_LIMIT } from '../../lib/providerStrategy'
+  import { createProviderStrategy } from '../../lib/providerStrategyState.svelte'
   import { copyToClipboard } from '../../lib/clipboard'
   import { parseModelIds } from '../../lib/bulk-models'
   import {
     importCustomModelsBestEffort,
     notifyCustomModelsChanged,
+    parseDisabledModelsMap,
     type CustomModelImportOutcome,
     type CustomModelWrite,
   } from '../../lib/customModels'
@@ -46,6 +50,7 @@
   import MenuItem from '../../lib/ui/MenuItem.svelte'
   import {
     buildAvailableModels,
+    compareLiveModels,
     fetchProviderModelsData,
     fetchSuggestedModels,
     getIconPath,
@@ -97,6 +102,7 @@
   import ExportKeysModal from './ExportKeysModal.svelte'
   import ShareProviderModal from './ShareProviderModal.svelte'
   import FreebuffSessionBanner from './FreebuffSessionBanner.svelte'
+  import FreeMilkLogin from './FreeMilkLogin.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
 
   interface Props {
@@ -142,7 +148,7 @@
   let providerNoticeApiKeyUrl = $derived(selectedCatalogItem?.notice?.apiKeyUrl || '')
   let isOAuth = $derived(selectedCatalogItem?.category === 'oauth')
   let isClineOAuth = $derived(providerId === 'cline' || providerId === 'clinepass')
-  let isPKCEOAuth = $derived(providerId === 'claude' || providerId === 'codex' || providerId === 'xai' || providerId === 'gitlab' || providerId === 'openference')
+  let isPKCEOAuth = $derived(providerId === 'claude' || providerId === 'codex' || providerId === 'chatgpt' || providerId === 'xai' || providerId === 'gitlab' || providerId === 'openference' || providerId === 'jetbrains')
   let isAuthCodeOAuth = $derived(providerId === 'gemini-cli' || providerId === 'iflow')
   let isCustomOAuth = $derived(providerId === 'trae' || providerId === 'windsurf' || providerId === 'zed')
   // Upstream parity: providers with authModes ["apikey","oauth"] offer both an
@@ -181,11 +187,6 @@
   let isNoAuth = $derived(selectedCatalogItem?.noAuth === true)
   let hasRiskNotice = $derived(providerId === 'antigravity' || Boolean(selectedCatalogItem?.notice?.text?.includes('RISK_NOTICE')))
 
-  // Free provider proxy & rotation state
-  let freeProxyPoolId = $state('none')
-  let freeRotateStrategy = $state<'none' | 'round-robin' | 'random'>('none')
-  let isSavingFreeProxy = $state(false)
-  let savedFreeProxy = $state(false)
   // Quota & Cooldown tracking state
   let connectionQuotas = $state<Record<string, ConnectionUsageResponse>>({})
   let currentTime = $state(Date.now())
@@ -359,8 +360,8 @@
         // from /v1/models (see models_list.go appendConnectionModels); this
         // flag is what makes them selectable and filterable in the UI.
         disabled: disabledModelIds.includes(r.id),
-        testStatus: compatibleTestResults[r.id],
-        latencyMs: compatibleTestLatency[r.id],
+        testStatus: modelTestStatuses[r.id],
+        latencyMs: modelTestLatency[r.id],
         addedAt: r.addedAt,
       }
     })
@@ -445,25 +446,18 @@
   // Compatible nodes (upstream CompatibleModelsSection): rows = custom models
   // + legacy aliases, both keyed by the node row id; display = node prefix.
   let modelAliases = $state<Record<string, string>>({})
-  let newCompatibleModel = $state('')
-  let isAddingCompatibleModel = $state(false)
   let isImportingCompatibleModels = $state(false)
   let isImportingLiveCatalogModels = $state(false)
-  let compatibleTesting = $state<Record<string, boolean>>({})
-  let compatibleTestResults = $state<Record<string, ModelTestStatus>>({})
-  let compatibleTestErrors = $state<Record<string, string | null>>({})
-  let compatibleTestLatency = $state<Record<string, number>>({})
-  let compatibleTestAllRunning = $state(false)
   let isRemovingCompatibleModels = $state(false)
   let canImportCompatible = $derived(providerConnections.some((c) => c.isActive !== 0))
 
   // Settings & Strategies
   let settings = $state<Settings | null>(null)
-  let isRoundRobin = $state(false)
-  // Upstream defaults the connection round-robin sticky limit to 3
-  // (auth.js:159); 1 would pin a single account per request.
-  let stickyLimit = $state('3')
   let thinkingLevel = $state('auto')
+  const strategy = createProviderStrategy(() => selectedCatalogItem ?? { id: providerId }, (data) => {
+    settings = data
+    thinkingLevel = (data as any).providerThinking?.[providerId]?.mode || 'auto'
+  })
 
   // Proxy Pools
   let proxyPools = $state<ProxyPool[]>([])
@@ -502,7 +496,7 @@
   // absent rather than default to 0.
   let modelTestLatency = $state<Record<string, number | undefined>>({})
   let activeModelTestError = $state<string | null>(null)
-  let checkAllSummary = $state<CheckAllSummary | null>(null)
+  let modelTestSeverity = $state<CheckAllSummary['severity']>(null)
 
   // Modals state
   let showRiskNoticeModal = $state(false)
@@ -590,6 +584,9 @@
     }
     const pending = matchPending(pendings, providerId, cb.state)
     if (!pending || pending.provider !== providerId) return false
+    // The callback's state must be the pending session's own; an empty state
+    // is only accepted for flows that never echo it.
+    if (cb.state && pending.state !== cb.state) return false
     // Restore session values saved at authorize time.
     if (pending.verifier) {
       if (isClineOAuth) clineCodeVerifier = pending.verifier
@@ -712,6 +709,9 @@
   let applyProxyDone = $state(0)
   let applyProxyAbort = $state(false)
   let proxyPoolSearch = $state('')
+  // Ordered pools picked in the Apply Proxy modal for the multi-pool binding.
+  // Order is the rotation order, so it is kept as a list, not a set.
+  let multiPoolSelection = $state<string[]>([])
 
   let filteredProxyPools = $derived.by(() => {
     const q = proxyPoolSearch.trim().toLowerCase()
@@ -866,7 +866,7 @@
       showOAuthModal = true
 
       if (typeof window !== 'undefined' && init.loginUrl) {
-        window.open(init.loginUrl, '_blank')
+        window.open(init.loginUrl, '_blank', 'noopener')
       }
 
       if (freebuffPollTimer) clearInterval(freebuffPollTimer)
@@ -902,12 +902,12 @@
     }
   }
 
-  // Load models, settings, proxy pools
+  // Load models and proxy pools independently of the settings controls.
   async function loadData() {
+    const pid = providerId
     try {
-      const [modelsData, settingsData, poolsData, aliasesData, capsData] = await Promise.all([
+      const [modelsData, poolsData, aliasesData, capsData] = await Promise.all([
         fetchProviderModelsData(providerId, storageAlias),
-        api.getSettings().catch(() => ({})),
         api.getProxyPools().catch(() => []),
         api.getModelAliases().catch(() => ({ aliases: {} })),
         // The caps endpoint answers for compatible nodes too: a node with
@@ -926,6 +926,7 @@
           ? api.getModelCaps(providerId).catch(() => ({ caps: {} as Record<string, ModelCaps> }))
           : Promise.resolve({ caps: {} as Record<string, ModelCaps> }),
       ])
+      if (pid !== providerId) return
       const capsById = capsData?.caps || {}
       // Same guard as the call above: an alias equal to the id would spend a
       // second round trip on a map we already have.
@@ -934,6 +935,7 @@
         const aliasCaps = await api
           .getModelCaps(storageAlias)
           .catch(() => ({ caps: {} as Record<string, ModelCaps> }))
+        if (pid !== providerId) return
         const aliasMap = aliasCaps?.caps || {}
         for (const [id, entry] of Object.entries(aliasMap)) {
           if (!capsMerged[id]) capsMerged[id] = entry
@@ -942,7 +944,6 @@
       customModels = modelsData.customModels
       disabledModelIds = modelsData.disabledModelIds
       modelAliases = aliasesData?.aliases || {}
-      settings = settingsData
       proxyPools = poolsData
       modelCaps = capsMerged
 
@@ -956,19 +957,6 @@
         suggestedModels = []
       }
 
-      // Extract Round Robin strategy
-      const strategy = settingsData?.providerStrategies?.[providerId]
-      isRoundRobin = strategy?.fallbackStrategy === 'round-robin'
-      stickyLimit = String(strategy?.stickyRoundRobinLimit ?? 3)
-
-      // Extract Thinking Level
-      const thinking = (settingsData as any)?.providerThinking?.[providerId]
-      thinkingLevel = thinking?.mode || 'auto'
-      // Extract free provider proxy & rotation settings
-      if (strategy && !isSavingFreeProxy) {
-        freeProxyPoolId = strategy.proxyPoolId || 'none'
-        freeRotateStrategy = (strategy.rotateStrategy as 'none' | 'round-robin' | 'random') || 'none'
-      }
       // Fetch quota info for each connection
       for (const c of providerConnections) {
         api.getConnectionUsage(c.id).then((usage) => {
@@ -985,38 +973,6 @@
     }
   }
 
-  async function handleFreeProxyChange(newPool: string, newRotate: 'none' | 'round-robin' | 'random') {
-    freeProxyPoolId = newPool
-    freeRotateStrategy = newRotate
-    isSavingFreeProxy = true
-    try {
-      const currentStrategies = { ...(settings?.providerStrategies || {}) }
-      const currentStrat = { ...(currentStrategies[providerId] || {}) }
-      if (newPool === 'none' || !newPool) {
-        delete currentStrat.proxyPoolId
-      } else {
-        currentStrat.proxyPoolId = newPool
-      }
-      if (newRotate === 'none' || !newRotate) {
-        delete currentStrat.rotateStrategy
-      } else {
-        currentStrat.rotateStrategy = newRotate
-      }
-      if (Object.keys(currentStrat).length === 0) {
-        delete currentStrategies[providerId]
-      } else {
-        currentStrategies[providerId] = currentStrat
-      }
-      await api.updateSettings({ providerStrategies: currentStrategies })
-      if (settings) settings.providerStrategies = currentStrategies
-      savedFreeProxy = true
-      setTimeout(() => (savedFreeProxy = false), 1500)
-    } catch (err) {
-      console.error('Failed to save proxy config:', err)
-    } finally {
-      isSavingFreeProxy = false
-    }
-  }
   function getCooldownInfo(conn: ProviderConnection): { label: string; title: string; isExhausted: boolean; isLock?: boolean } | null {
     // 1. Check modelLock_* and rateLimitedUntil across conn, conn.data, and providerSpecificData (matching upstream ⏱ {timeLeft})
     const dataObj = conn.providerSpecificData as Record<string, unknown> | undefined
@@ -1139,53 +1095,6 @@
       })
     }
   })
-
-  // Strategy saves
-  async function saveProviderStrategy(fallback: 'round-robin' | null, sticky: string) {
-    try {
-      const current = settings?.providerStrategies || {}
-      const updated = { ...current }
-      if (fallback === 'round-robin') {
-        // Upstream saves `Number(sticky) || 3`; the entry is merged (not
-        // replaced) so the proxy/rotate keys saved by the free-provider card
-        // survive a round-robin toggle.
-        updated[providerId] = {
-          ...(updated[providerId] || {}),
-          fallbackStrategy: 'round-robin',
-          stickyRoundRobinLimit: Number(sticky) || 3
-        }
-      } else {
-        // Keep the entry: it also carries the proxy pool / rotation keys saved
-        // by the free-provider card. Only remove what this toggle owns.
-        const entry = { ...(updated[providerId] || {}) }
-        delete entry.fallbackStrategy
-        delete entry.stickyRoundRobinLimit
-        if (Object.keys(entry).length === 0) {
-          delete updated[providerId]
-        } else {
-          updated[providerId] = entry
-        }
-      }
-      if (settings) settings.providerStrategies = updated
-      await api.updateSettings({ providerStrategies: updated })
-    } catch (err) {
-      console.error('Error saving provider strategy:', err)
-    }
-  }
-
-  async function toggleRoundRobin() {
-    isRoundRobin = !isRoundRobin
-    if (isRoundRobin && !stickyLimit) {
-      stickyLimit = '3'
-    }
-    await saveProviderStrategy(isRoundRobin ? 'round-robin' : null, stickyLimit)
-  }
-
-  async function handleStickyLimitChange() {
-    if (isRoundRobin) {
-      await saveProviderStrategy('round-robin', stickyLimit)
-    }
-  }
 
   async function handleThinkingChange(event: Event) {
     const val = (event.target as HTMLSelectElement).value
@@ -1413,11 +1322,12 @@
   // Proxy assignment
   // The payload carries the binding in both places: upstream stores it under
   // providerSpecificData.proxyPoolId, while this backend's proxy resolver reads
-  // the top-level field.
-  function proxyAssignmentPayload(poolId: string | null) {
+  // the top-level field. The ordered multi-pool list rides along in
+  // providerSpecificData.proxyPoolIds; an empty list clears it.
+  function proxyAssignmentPayload(poolId: string | null, poolIds: string[] = []) {
     return {
       proxyPoolId: poolId,
-      providerSpecificData: { proxyPoolId: poolId }
+      providerSpecificData: { proxyPoolId: poolId, proxyPoolIds: poolIds }
     }
   }
 
@@ -1442,7 +1352,9 @@
   // running counter is shown in the modal: with 100+ connections a sequential
   // loop is slow enough that the previous label-less "Applying..." read as a
   // hang.
-  async function applyProxyAssignments(assignments: Array<{ id: string; poolId: string | null }>) {
+  async function applyProxyAssignments(
+    assignments: Array<{ id: string; poolId: string | null; poolIds?: string[] }>
+  ) {
     isApplyingProxy = true
     applyProxyAbort = false
     applyProxyDone = 0
@@ -1451,7 +1363,10 @@
       for (const assignment of assignments) {
         if (applyProxyAbort) break
         try {
-          await api.updateConnection(assignment.id, proxyAssignmentPayload(assignment.poolId))
+          await api.updateConnection(
+            assignment.id,
+            proxyAssignmentPayload(assignment.poolId, assignment.poolIds ?? [])
+          )
         } catch {
           failed++
         }
@@ -1495,6 +1410,40 @@
         id: c.id,
         poolId: activeProxyPools[i % activeProxyPools.length].id
       }))
+    )
+  }
+
+  // Round-robin (all active pools): one click binds every connection to the
+  // full ordered list of active pools; the backend rotates across them.
+  async function handleApplyProxyRoundRobinAll() {
+    if (activeProxyPools.length === 0) {
+      notifications.success('No active proxy pools available.')
+      return
+    }
+    const ids = activeProxyPools.map((p) => p.id)
+    await applyProxyAssignments(
+      providerConnections.map((c) => ({ id: c.id, poolId: null, poolIds: ids }))
+    )
+  }
+
+  function toggleMultiPool(poolId: string) {
+    if (multiPoolSelection.includes(poolId)) {
+      multiPoolSelection = multiPoolSelection.filter((id) => id !== poolId)
+    } else if (multiPoolSelection.length < 16) {
+      multiPoolSelection = [...multiPoolSelection, poolId]
+    }
+  }
+
+  // Multi-pool: every connection gets the same ordered list. The backend then
+  // rotates across the pools per request and each pool rotates inside itself.
+  async function handleApplyProxyMulti() {
+    const ids = multiPoolSelection.filter((id) => activeProxyPools.some((p) => p.id === id))
+    if (ids.length === 0) {
+      notifications.success('Select at least one active proxy pool.')
+      return
+    }
+    await applyProxyAssignments(
+      providerConnections.map((c) => ({ id: c.id, poolId: null, poolIds: ids }))
     )
   }
 
@@ -1586,7 +1535,7 @@
       }
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -1600,7 +1549,13 @@
     try {
       // Codex cannot use the dashboard callback: OpenAI only accepts the
       // redirect URI registered for the Codex CLI client.
-      const cb = providerId === 'codex' ? CODEX_REDIRECT_URI : providerId === 'openference' ? 'http://127.0.0.1:56123/callback' : dashboardCallback()
+      const cb = providerId === 'codex'
+        ? CODEX_REDIRECT_URI
+        : providerId === 'chatgpt'
+          ? 'http://127.0.0.1:1455/auth/callback'
+          : providerId === 'openference'
+            ? 'http://127.0.0.1:56123/callback'
+            : dashboardCallback()
       const res = await api.pkceAuthorize(
         providerId,
         providerId === 'gitlab'
@@ -1615,7 +1570,7 @@
       pkceCodeVerifier = res.codeVerifier || ''
       pkceState = res.state || ''
       pkceRedirectUri = res.redirectUri || cb
-      if (providerId === 'codex') {
+      if (providerId === 'codex' || providerId === 'chatgpt') {
         await startCodexLoopback()
       } else if (providerId === 'openference') {
         const proxy = await api.openferenceStartProxy({ appPort: window.location.port || (window.location.protocol === 'https:' ? '443' : '80'), state: pkceState, codeVerifier: pkceCodeVerifier, redirectUri: pkceRedirectUri })
@@ -1624,6 +1579,16 @@
           codexPollTimer = setInterval(pollOpenferenceStatus, 1500)
         } else {
           oauthError = 'The local login listener could not start. After signing in, paste the callback URL here to complete authorization.'
+        }
+      } else if (providerId === 'jetbrains') {
+        const proxy = await api.jetbrainsStartProxy({ appPort: window.location.port || (window.location.protocol === 'https:' ? '443' : '80'), state: pkceState, codeVerifier: pkceCodeVerifier, redirectUri: pkceRedirectUri })
+        if (proxy.success) {
+          stopCodexPoll()
+          codexPollTimer = setInterval(pollJetBrainsStatus, 1500)
+        } else {
+          oauthError = proxy.reason === 'port_busy'
+            ? 'Port 62345 is in use; close the conflicting process or paste the callback URL here.'
+            : 'The local login listener could not start. After signing in, paste the callback URL here to complete authorization.'
         }
       }
       rememberPending({
@@ -1639,23 +1604,24 @@
       })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
-  // Codex redirects the browser to a fixed loopback port, so the server needs
-  // that listener running before the popup opens — otherwise the callback dies
-  // on a closed port and the login can never complete.
+  // Codex and the ChatGPT plan redirect the browser to a fixed loopback port,
+  // so the server needs that listener running before the popup opens —
+  // otherwise the callback dies on a closed port and the login can never
+  // complete.
   async function startCodexLoopback() {
     stopCodexPoll()
     const proxy = await api.codexStartProxy({
       appPort: window.location.port || (window.location.protocol === 'https:' ? '443' : '80'),
       state: pkceState,
       codeVerifier: pkceCodeVerifier,
-      redirectUri: CODEX_REDIRECT_URI,
+      redirectUri: pkceRedirectUri,
     })
     if (!proxy.success) {
       throw new Error(
@@ -1706,6 +1672,22 @@
     }
   }
 
+  async function pollJetBrainsStatus() {
+    try {
+      const res = await api.jetbrainsPollStatus(pkceState)
+      if (res.status === 'done') {
+        stopCodexPoll()
+        showOAuthModal = false
+        onRefresh()
+      } else if (res.status === 'error' || res.status === 'unknown') {
+        stopCodexPoll()
+        oauthError = res.error || 'The local listener is unavailable. Paste the callback URL to complete authorization.'
+      }
+    } catch {
+      // A transient network failure leaves manual callback exchange available.
+    }
+  }
+
   async function startDevinBrowserLogin() {
     oauthError = null
     try {
@@ -1722,7 +1704,7 @@
       } else {
         oauthError = 'Port 59653 is unavailable. After signing in, paste the full callback URL here.'
       }
-      window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+      window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
     } catch (err) { oauthError = err instanceof Error ? err.message : String(err) }
   }
 
@@ -1747,10 +1729,12 @@
     showOAuthModal = false
     stopDevicePoll()
     stopCodexPoll()
-    if (providerId === 'codex') {
+    if (providerId === 'codex' || providerId === 'chatgpt') {
       void api.codexStopProxy().catch(() => {})
     } else if (providerId === 'openference') {
       void api.openferenceStopProxy().catch(() => {})
+    } else if (providerId === 'jetbrains') {
+      void api.jetbrainsStopProxy(pkceState).catch(() => {})
     } else if (providerId === 'devin-desktop') {
       void api.devinStopProxy(pkceState).catch(() => {})
     }
@@ -1769,7 +1753,7 @@
       rememberPending({ state: pkceState, redirectUri: pkceRedirectUri, extra: { state: pkceState } })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -1795,7 +1779,7 @@
       })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -1840,7 +1824,7 @@
       deviceSession = res.session || {}
       deviceInterval = res.interval && res.interval > 0 ? res.interval : 5
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank')
+        window.open(oauthAuthUrl, '_blank', 'noopener')
       }
       pollDeviceOnce()
       devicePollTimer = setInterval(pollDeviceOnce, deviceInterval * 1000)
@@ -1934,7 +1918,7 @@
       const res = await api.kiroSocialAuthorize(provider)
       kiroSocialAuthUrl = res.authUrl || res.url || ''
       if (typeof window !== 'undefined' && kiroSocialAuthUrl) {
-        window.open(kiroSocialAuthUrl, '_blank', 'width=600,height=700')
+        window.open(kiroSocialAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       oauthError = err instanceof Error ? err.message : String(err)
@@ -2015,7 +1999,7 @@
       deviceInterval = res.interval && res.interval > 0 ? res.interval : 5
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank')
+        window.open(oauthAuthUrl, '_blank', 'noopener')
       }
       devicePollTimer = setInterval(pollDeviceOnce, deviceInterval * 1000)
     } catch (err) {
@@ -2092,7 +2076,7 @@
       })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank')
+        window.open(oauthAuthUrl, '_blank', 'noopener')
       }
     } catch (err) {
       oauthError = err instanceof Error ? err.message : String(err)
@@ -2147,7 +2131,7 @@
       rememberPending({ state: res.state || '', verifier: clineCodeVerifier, redirectUri: clineRedirectUri })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -2229,11 +2213,13 @@
       if (!raw) return
       let code = raw.trim()
       let redirectUri: string | undefined
+      let callbackClientId: string | undefined
       if (code.includes('code=')) {
         try {
           const u = new URL(code)
           code = u.searchParams.get('code') || code
           redirectUri = `${u.origin}${u.pathname}`
+          if (providerId === 'chatgpt') callbackClientId = u.searchParams.get('client_id') || undefined
         } catch {
           const match = code.match(/code=([^&]+)/)
           if (match) code = decodeURIComponent(match[1])
@@ -2279,7 +2265,7 @@
             redirectUri: redirectUri || pkceRedirectUri || undefined,
             state: pkceState || undefined,
             baseUrl: providerId === 'gitlab' ? gitlabBaseUrl.trim() || undefined : undefined,
-            clientId: providerId === 'gitlab' ? gitlabClientId.trim() || undefined : undefined,
+            clientId: providerId === 'gitlab' ? gitlabClientId.trim() || undefined : providerId === 'chatgpt' ? callbackClientId : undefined,
             clientSecret: providerId === 'gitlab' ? gitlabClientSecret.trim() || undefined : undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
@@ -2445,21 +2431,21 @@
   }
 
   async function testModel(modelId: string, silent = false) {
-    // Probes take seconds; if the panel switches provider mid-flight the
-    // verdict belongs to the old provider and must not be written here.
-    const pid = providerId
+    if (!silent && modelActionsBusy) return
+    const { signal } = modelChecks
     // The probe endpoint is chosen by `kind`: a System One model answers on
     // /v1/systemone and rejects a chat probe with its own 500, a media model
     // answers on /v1/images etc. Omitting it sent every registered model down
     // /v1/chat/completions, so systemone/media rows always errored. The row's
     // kind is already on ModelItem; look it up so every caller is correct.
-    const kind = allAvailableModels.find((m) => m.id === modelId)?.kind
+    const kind = isCompatibleNode ? undefined : allAvailableModels.find((m) => m.id === modelId)?.kind
     modelTestStatuses[modelId] = 'testing'
     modelTestErrors[modelId] = null
+    modelTestLatency[modelId] = undefined
     if (!silent) activeModelTestError = null
     try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`, kind)
-      if (pid !== providerId) return
+      const res = await api.testModel(`${storageAlias}/${modelId}`, kind, signal)
+      if (signal.aborted) return
       const verdict = parseModelTestVerdict(res)
       modelTestStatuses[modelId] = verdict.status
       modelTestErrors[modelId] = verdict.error
@@ -2470,15 +2456,19 @@
       // measurement is cleared rather than left stale.
       modelTestLatency[modelId] = res.latencyMs
       if (!silent && verdict.error) {
+        modelTestSeverity = verdict.status === 'error' ? 'error' : verdict.status === 'blocked' ? 'blocked' : 'warning'
         activeModelTestError = `${modelId}: ${verdict.error}`
       }
     } catch (err) {
-      if (pid !== providerId) return
-      modelTestStatuses[modelId] = 'error'
-      modelTestLatency[modelId] = undefined
-      const msg = err instanceof Error ? err.message : 'Model test failed'
+      if (signal.aborted) return
+      // A failed dashboard request gives us no verdict from the model.
+      modelTestStatuses[modelId] = 'skipped'
+      const msg = `Unverified — ${formatApiError(err, 'Model test failed')}`
       modelTestErrors[modelId] = msg
-      if (!silent) activeModelTestError = `${modelId}: ${msg}`
+      if (!silent) {
+        modelTestSeverity = 'warning'
+        activeModelTestError = `${modelId}: ${msg}`
+      }
     }
   }
 
@@ -2493,12 +2483,15 @@
   }
 
   async function handleEnableModel(modelId: string) {
+    const pid = providerId
     const updated = disabledModelIds.filter((id) => id !== modelId)
-    disabledModelIds = updated
     try {
       await api.saveDisabledModels(storageAlias, updated)
+      if (pid !== providerId) return
+      disabledModelIds = updated
+      notifyCustomModelsChanged()
     } catch (err) {
-      console.error('Failed to enable model:', err)
+      notifications.error(`Failed to enable model: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -2540,9 +2533,7 @@
         ...(thinkingFormat ? { thinkingFormat } : {}),
       })
       showAddCustomModelModal = false
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
-      customModels = modelsData.customModels
-      notifyCustomModelsChanged()
+      await handleModelsSaved()
     } catch (err) {
       notifications.error(`Failed to add custom model: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -2553,10 +2544,16 @@
    * the same one a single add does — the modal cannot do it, because the model
    * list belongs to this view.
    */
-  async function handleBulkModelsSaved() {
+  async function handleModelsSaved() {
+    const alias = storageAlias
     try {
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
+      const [modelsData, capsData] = await Promise.all([
+        fetchProviderModelsData(providerId, alias),
+        api.getModelCaps(alias).catch(() => null),
+      ])
+      if (alias !== storageAlias) return
       customModels = modelsData.customModels
+      if (capsData) modelCaps = { ...modelCaps, ...capsData.caps }
       notifyCustomModelsChanged()
     } catch (err) {
       notifications.error(`Models were saved but the list could not be reloaded: ${err instanceof Error ? err.message : String(err)}`)
@@ -2659,70 +2656,6 @@
     }
   }
 
-  // The Model ID field above is where an operator actually pastes a provider's model
-  // list, so it takes one id or a whole list. Splitting happens on the same separators
-  // the Add Model dialog uses (spaces, commas, semicolons, newlines), because "paste
-  // three ids and get one model whose id contains the spaces" is what this field did
-  // before — a row nothing can address without reproducing them exactly.
-  let newCompatibleModelsPlan = $derived(parseModelIds(newCompatibleModel, storageAlias))
-
-  async function handleAddCompatibleModel() {
-    const plan = parseModelIds(newCompatibleModel.trim(), storageAlias)
-    if (plan.ids.length === 0 || isAddingCompatibleModel) return
-    if (plan.ids.length === 1) {
-      await addOneCompatibleModel(plan.ids[0])
-      return
-    }
-    isAddingCompatibleModel = true
-    try {
-      // One request for the list, so a refused line cannot stop the ones after it, and
-      // the response says which lines landed instead of leaving it to the refresh.
-      const out = await api.saveCustomModelsBulk({
-        providerAlias: storageAlias,
-        models: plan.ids.map((id) => ({ id, type: 'llm' })),
-      })
-      newCompatibleModel = ''
-      await refreshCompatibleModels()
-      notifyCustomModelsChanged()
-      if (out.skipped.length > 0) {
-        notifications.info(
-          `Added ${out.added.length} of ${plan.ids.length}.\n\nNot added:\n` +
-            out.skipped.map((skip) => `${skip.id} — ${skip.reason}`).join('\n'),
-        )
-      }
-    } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Failed to add models')
-      console.error('Error adding models:', err)
-    } finally {
-      isAddingCompatibleModel = false
-    }
-  }
-
-  async function addOneCompatibleModel(modelId: string) {
-    if (compatibleRows.some((r) => r.id === modelId)) {
-      notifications.success('Model already exists for this provider.')
-      return
-    }
-    isAddingCompatibleModel = true
-    try {
-      await api.saveCustomModel(`${storageAlias}|${modelId}|llm`, {
-        id: modelId,
-        providerAlias: storageAlias,
-        type: 'llm',
-      })
-      newCompatibleModel = ''
-      await refreshCompatibleModels()
-      notifyCustomModelsChanged()
-    } catch (err) {
-      // A refusal (the id cannot be an address, or it already means something else) has
-      // to reach the user, like the other import paths on this page.
-      notifications.error(err instanceof Error ? err.message : 'Failed to add model')
-      console.error('Error adding model:', err)
-    } finally {
-      isAddingCompatibleModel = false
-    }
-  }
-
   async function handleDeleteCompatibleModel(row: { id: string; source: string; alias?: string }) {
     try {
       if (row.source === 'custom') {
@@ -2737,35 +2670,12 @@
     }
   }
 
-  async function handleTestCompatibleModel(modelId: string) {
-    if (compatibleTesting[modelId]) return
-    const pid = providerId
-    compatibleTesting[modelId] = true
-    compatibleTestErrors[modelId] = null
-    try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`)
-      if (pid !== providerId) return
-      // Kept absent when the server reports nothing, so the latency sort
-      // treats it as unmeasured rather than as the fastest model on the list.
-      if (res.latencyMs !== undefined) compatibleTestLatency[modelId] = res.latencyMs
-      const verdict = parseModelTestVerdict(res)
-      compatibleTestResults[modelId] = verdict.status
-      compatibleTestErrors[modelId] = verdict.error
-    } catch (err) {
-      if (pid !== providerId) return
-      compatibleTestResults[modelId] = 'error'
-      compatibleTestErrors[modelId] = err instanceof Error ? err.message : 'Model test failed'
-    } finally {
-      compatibleTesting[modelId] = false
-    }
-  }
-
   // Bulk removal for a node whose list came from an import. The single-row
   // delete beside each model is the same operation repeated, so this only adds
   // the one-request path; the rows it removes are exactly the ones the import
   // wrote (custom models + the aliases pointing at them), never the catalog.
   async function handleRemoveAllCompatibleModels() {
-    if (isRemovingCompatibleModels || compatibleTestAllRunning) return
+    if (modelActionsBusy) return
     const total = compatibleRows.length
     if (total === 0) return
     if (
@@ -2777,9 +2687,9 @@
     isRemovingCompatibleModels = true
     try {
       const res = await api.deleteProviderModels(storageAlias)
-      compatibleTestResults = {}
-      compatibleTestErrors = {}
-      compatibleTestLatency = {}
+      modelTestStatuses = {}
+      modelTestErrors = {}
+      modelTestLatency = {}
       await refreshCompatibleModels()
       notifyCustomModelsChanged()
       if (!res || res.count === 0) {
@@ -2791,37 +2701,6 @@
       isRemovingCompatibleModels = false
     }
   }
-
-  // Each probe is a real completion that consumes account quota, so Test all
-  // runs at most 2 at once; a lower ceiling than the registry sweep's 6.
-  const COMPATIBLE_TEST_CONCURRENCY = 2
-
-  // Bounded pool: see COMPATIBLE_TEST_CONCURRENCY above. Guarded the way
-  // runModelSweep is: a run that outlives its panel stops writing, because
-  // storageAlias may already belong to the next provider by then.
-  async function handleTestAllCompatibleModels() {
-    if (compatibleTestAllRunning) return
-    const pid = providerId
-    const ids = compatibleRows.map((r) => r.id)
-    if (ids.length === 0) return
-    compatibleTestAllRunning = true
-    compatibleTestResults = {}
-    compatibleTestErrors = {}
-    compatibleTestLatency = {}
-    try {
-      let cursor = 0
-      const workers = Array.from({ length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) }, async () => {
-        while (cursor < ids.length && pid === providerId) {
-          await handleTestCompatibleModel(ids[cursor++])
-        }
-      })
-      await Promise.allSettled(workers)
-    } finally {
-      if (pid === providerId) compatibleTestAllRunning = false
-    }
-  }
-
-  let compatibleTestSummary = $derived(formatCheckAllSummary(compatibleTestResults))
 
   function copyCompatibleModel(modelId: string) {
     copyToClipboard(`${displayAlias()}/${modelId}`)
@@ -2875,7 +2754,7 @@
       else if (outcome.refused.length === 0 && freeOnly) notifications.info('No free models found in /models.')
       reportImportRefusals(outcome)
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Failed to import models')
+      notifications.error(formatApiError(err, 'Failed to import models'))
     } finally {
       isImportingCompatibleModels = false
     }
@@ -2959,7 +2838,7 @@
       if (outcome.imported > 0) notifyCustomModelsChanged()
       reportImportRefusals(outcome)
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Failed to import models')
+      notifications.error(formatApiError(err, 'Failed to import models'))
     } finally {
       isImportingLiveCatalogModels = false
     }
@@ -2967,11 +2846,30 @@
 
   // --- Feature: check latest models / accessibility / prune unusable ----------
 
-  let latestModels = $state<Array<{ id: string; name?: string }>>([])
+  let latestCatalog = $state.raw<Awaited<ReturnType<typeof api.getConnectionModels>>['models'] | null>(null)
+  let latestDiff = $derived(latestCatalog && compareLiveModels(latestCatalog, allAvailableModels))
+  let syncAddsModels = $derived(!!selectedCatalogItem?.passthroughModels)
+  let catalogConnectionId = $derived(providerConnections.find(c => c.isActive !== 0)?.id)
   let isCheckingLatest = $state(false)
   let latestError = $state<string | null>(null)
+  let modelChecks: AbortController
   let isCheckingAll = $state(false)
+  let isDisablingDead = $state(false)
+  let modelActionsBusy = $derived(
+    isCheckingAll || isDisablingDead || isRemovingCompatibleModels || Object.values(modelTestStatuses).includes('testing')
+  )
+  let deadModelIds = $derived(
+    toolbarRows.filter((row) => !row.disabled && isDeadProbeStatus(row.testStatus)).map((row) => row.id)
+  )
   let checkAllProgress = $state({ done: 0, total: 0 })
+
+  // Changing account priority or disabling a key can change which catalog we see.
+  $effect.pre(() => {
+    void catalogConnectionId
+    latestCatalog = null
+    latestError = null
+    isCheckingLatest = false
+  })
 
   // ConnectionsView renders this panel without a {#key providerId}, so the
   // instance survives a provider switch. Everything computed for the old
@@ -2980,28 +2878,24 @@
   // provider A into provider B's store.
   $effect.pre(() => {
     if (!providerId) return
-    latestModels = []
-    latestError = null
-    isCheckingLatest = false
+    isSyncingModels = false
     isCheckingAll = false
     checkAllProgress = { done: 0, total: 0 }
     modelTestStatuses = {}
     modelTestErrors = {}
-    checkAllSummary = null
+    modelTestSeverity = null
     activeModelTestError = null
-    // The compatible-model probes share this panel's lifetime too: without
-    // these, a provider switch shows the previous provider's verdicts and
-    // latencies against the new provider's model list.
-    compatibleTesting = {}
-    compatibleTestResults = {}
-    compatibleTestErrors = {}
-    compatibleTestLatency = {}
-    compatibleTestAllRunning = false
+    modelTestLatency = {}
+    isDisablingDead = false
+    showAddCustomModelModal = false
+    const checks = new AbortController()
+    modelChecks = checks
     // The toolbar's filter and selection describe the previous provider's
     // rows; carrying them over would select ids that do not exist here and
     // hide the new provider's models behind a stale chip set.
     modelListFilter = { ...EMPTY_MODEL_LIST_FILTER }
     selectedModelIds = new Set()
+    return () => checks.abort()
   })
 
   // canListLiveModels comes from the backend's own capability flag
@@ -3017,44 +2911,27 @@
   )
 
   async function handleCheckLatestModels() {
-    if (isCheckingLatest) return
+    if (isCheckingLatest || isSyncingModels || !catalogConnectionId) return
     // Captured up front: a provider switch mid-fetch invalidates the response.
     const pid = providerId
-    const active = providerConnections.find((c) => c.isActive !== 0)
-    if (!active) {
-      notifications.success('Add an active connection first to fetch models.')
-      return
-    }
+    const connectionId = catalogConnectionId
     isCheckingLatest = true
     latestError = null
-    latestModels = []
+    latestCatalog = null
     try {
-      const res = await api.getConnectionModels(active.id)
-      if (pid !== providerId) return
-      const known = new Set<string>([
-        ...builtInModels.map((m) => m.id),
-        ...providerCustomModels.map((m) => m.id),
-      ])
-      for (const m of res.models || []) {
-        const item = typeof m === 'string'
-          ? { id: m }
-          : { id: (m.id || m.model || m.name || '') as string, name: (m.name || '') as string | undefined }
-        if (!item.id || known.has(item.id)) continue
-        latestModels.push(item)
-      }
-      latestModels.sort((a, b) => a.id.localeCompare(b.id))
-      if (latestModels.length === 0) {
-        latestError = 'Catalog is up to date — no new models found.'
-      }
+      const res = await api.getConnectionModels(connectionId)
+      if (pid !== providerId || connectionId !== catalogConnectionId) return
+      latestCatalog = res.models || []
     } catch (err) {
-      if (pid !== providerId) return
-      latestError = err instanceof Error ? err.message : 'Failed to fetch models'
+      if (pid !== providerId || connectionId !== catalogConnectionId) return
+      latestError = formatApiError(err, 'Failed to fetch models')
     } finally {
-      if (pid === providerId) isCheckingLatest = false
+      if (pid === providerId && connectionId === catalogConnectionId) isCheckingLatest = false
     }
   }
 
   async function handleAddLatestModel(id: string, name?: string) {
+    const pid = providerId
     try {
       await api.saveCustomModel(`${storageAlias}|${id}|llm`, {
         id,
@@ -3062,12 +2939,13 @@
         type: 'llm',
         ...(name ? { name } : {}),
       })
-      latestModels = latestModels.filter((m) => m.id !== id)
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
+      if (pid !== providerId) return
+      const modelsData = await fetchProviderModelsData(pid, storageAlias)
+      if (pid !== providerId) return
       customModels = modelsData.customModels
       notifyCustomModelsChanged()
     } catch (err) {
-      notifications.error(`Failed to add model: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`Failed to add model: ${formatApiError(err)}`)
     }
   }
 
@@ -3075,6 +2953,7 @@
   // take seconds, so running all of them at once would hammer the provider and
   // the browser (a ~30-model provider fires 30 simultaneous fetches).
   const TEST_CONCURRENCY = 6
+  const COMPATIBLE_TEST_CONCURRENCY = 2
 
   // A small pause between model probes. Each probe is a real completion, so a
   // tight burst across 30+ models trips per-minute quota refusals on any
@@ -3086,44 +2965,47 @@
   // run that outlives its provider panel publishes nothing: the verdicts it
   // produced belong to a provider this panel no longer shows.
   async function runModelSweep(ids: string[]) {
-    const pid = providerId
+    if (modelActionsBusy || !ids.length) return
+    const { signal } = modelChecks
+    const limit = selectedNode?.limits?.concurrency || COMPATIBLE_TEST_CONCURRENCY
+    const concurrency = isCompatibleNode ? Math.min(COMPATIBLE_TEST_CONCURRENCY, limit) : TEST_CONCURRENCY
     isCheckingAll = true
     checkAllProgress = { done: 0, total: ids.length }
     try {
       let cursor = 0
-      const workers = Array.from({ length: Math.min(TEST_CONCURRENCY, ids.length) }, async () => {
-        while (cursor < ids.length && pid === providerId) {
+      const workers = Array.from({ length: Math.min(concurrency, ids.length) }, async () => {
+        while (cursor < ids.length && !signal.aborted) {
           const i = cursor++
           await testModel(ids[i], true)
-          if (pid !== providerId) return
+          if (signal.aborted) return
           checkAllProgress = { ...checkAllProgress, done: checkAllProgress.done + 1 }
-          await new Promise((r) => setTimeout(r, MODEL_SWEEP_DELAY_MS))
+          if (cursor < ids.length) await new Promise((r) => setTimeout(r, MODEL_SWEEP_DELAY_MS))
         }
       })
       await Promise.allSettled(workers)
-      if (pid !== providerId) return
+      if (signal.aborted) return
       modelTestStatuses = finalizeSweepStatuses(modelTestStatuses, ids)
       checkAllProgress = { done: ids.length, total: ids.length }
       const summary = formatCheckAllSummary(modelTestStatuses)
-      checkAllSummary = summary
+      modelTestSeverity = summary.severity
       activeModelTestError = summary.message
     } finally {
-      if (pid === providerId) isCheckingAll = false
+      if (!signal.aborted) isCheckingAll = false
     }
   }
 
   async function handleCheckAllModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     // Reset previous verdicts so the run is not confused with stale ones.
     // Only the full sweep clears them — a retry must keep the passed and
     // failed verdicts it is not re-testing.
     modelTestStatuses = {}
     modelTestErrors = {}
-    checkAllSummary = null
-    // visibleModels, not allAvailableModels: the table below renders exactly
-    // this list, so probing a disabled model produced a verdict no row could
-    // show and spent an upstream request on a model the operator switched off.
-    await runModelSweep(visibleModels.map((m) => m.id))
+    modelTestSeverity = null
+    modelTestLatency = {}
+    activeModelTestError = null
+    // The unfiltered rows include compatible aliases and disabled models.
+    await runModelSweep(toolbarRows.map((row) => row.id))
   }
 
   // A blocked model was never asked anything, so re-testing only those is
@@ -3131,7 +3013,7 @@
   // button looking hung for as long as the cooldown, which is exactly the
   // wait the operator is sitting through.
   async function handleRetryBlockedModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     const blockedIds = getBlockedModelIds(modelTestStatuses)
     if (blockedIds.length === 0) return
     await runModelSweep(blockedIds)
@@ -3158,32 +3040,10 @@
     selectedModelIds = new Set()
   }
 
-  // Compatible nodes probe at concurrency 2 (each probe is a real
-  // completion that spends account quota), so the batch reuses that
-  // ceiling rather than the registry sweep's 6.
-  async function handleTestSelectedCompatibleModels() {
-    if (compatibleTestAllRunning) return
-    const pid = providerId
-    const ids = selectedVisibleIds(selectedModelIds, filteredRows)
-    if (ids.length === 0) return
-    compatibleTestAllRunning = true
-    try {
-      let cursor = 0
-      const workers = Array.from({ length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) }, async () => {
-        while (cursor < ids.length && pid === providerId) {
-          await handleTestCompatibleModel(ids[cursor++])
-        }
-      })
-      await Promise.allSettled(workers)
-    } finally {
-      if (pid === providerId) compatibleTestAllRunning = false
-    }
-  }
-
   // Test selected reuses the same bounded sweep as Check All, so the
-  // concurrency ceiling and the pid guard are the ones already reviewed.
+  // concurrency ceiling and cancellation apply to both actions.
   async function handleTestSelectedModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     const ids = selectedVisibleIds(selectedModelIds, filteredRows)
     if (ids.length === 0) return
     await runModelSweep(ids)
@@ -3236,41 +3096,35 @@
    * probed is not included — nobody has evidence about it.
    */
   async function handleAutoDisableDeadModels() {
-    const pid = providerId
-    const deadIds = isCompatibleNode
-      ? compatibleRows
-          .filter((r) => isDeadProbeStatus(compatibleTestResults[r.id]))
-          .map((r) => r.id)
-      : allAvailableModels
-          .filter((m) => isDeadProbeStatus(modelTestStatuses[m.id]))
-          .map((m) => m.id)
-    if (deadIds.length === 0) {
-      notifications.error('No dead models — every model that was probed either passed or has not been tested yet.')
-      return
-    }
-    const preview = await api
-      .autoDisableModels(storageAlias, deadIds, true)
-      .catch(() => null)
-    const alreadyOff = preview?.alreadyDisabled.length ?? 0
-    const willDisable = preview?.disabled.length ?? deadIds.length
-    const parts = [`Disable ${willDisable} dead model(s)?`]
-    if (alreadyOff > 0) parts.push(`${alreadyOff} already disabled.`)
-    parts.push('They stop appearing in /v1/models and every model picker, and leave the combos they were in.')
-    if (!confirm(parts.join(' '))) return
-
+    if (modelActionsBusy || !deadModelIds.length) return
+    const { signal } = modelChecks
+    const alias = storageAlias
+    isDisablingDead = true
     try {
-      const res = await api.autoDisableModels(storageAlias, deadIds)
-      if (pid !== providerId) return
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
-      disabledModelIds = modelsData.disabledModelIds
-      customModels = modelsData.customModels
-      notifyCustomModelsChanged()
+      const preview = await api.autoDisableModels(alias, deadModelIds, true)
+      if (signal.aborted) return
+      const failed = new Set(deadModelIds)
+      const ids = preview.disabled.filter((id) => failed.has(id))
+      if (ids.length) {
+        const list = ids.slice(0, 10).join(', ') + (ids.length > 10 ? '…' : '')
+        const message = `Disable ${ids.length} dead model(s) on ${providerName}?\n\n${list}\n\n` +
+          'They will be hidden from /v1/models and pickers, and removed from smart combos. You can enable them again here.'
+        if (!confirm(message)) return
+        const result = await api.autoDisableModels(alias, ids)
+        if (signal.aborted) return
+        notifications.success(`${result.disabled.length} model(s) disabled.`)
+      }
+      // Keep the confirmed change visible even if the subsequent refresh fails.
+      disabledModelIds = [...new Set([...disabledModelIds, ...preview.alreadyDisabled, ...ids])]
       selectedModelIds = new Set()
-      const summary = [`${res.disabled.length} disabled`]
-      if (res.alreadyDisabled.length > 0) summary.push(`${res.alreadyDisabled.length} already off`)
-      notifications.success(`${summary.join(', ')}.`)
+      notifyCustomModelsChanged()
+      const stored = await api.getDisabledModels().catch(() => null)
+      if (signal.aborted) return
+      if (stored) disabledModelIds = parseDisabledModelsMap(stored)[alias] ?? disabledModelIds
     } catch (err) {
-      notifications.error(`Auto-disable failed: ${err instanceof Error ? err.message : String(err)}`)
+      if (!signal.aborted) notifications.error(`Auto-disable failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      if (!signal.aborted) isDisablingDead = false
     }
   }
 
@@ -3281,7 +3135,7 @@
    * the whole batch — the per-row confirm would be N dialogs.
    */
   async function handleDeleteSelectedModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     const pid = providerId
     const rows = filteredRows.filter((r) => selectedModelIds.has(r.id))
     if (rows.length === 0) return
@@ -3357,24 +3211,26 @@
   }
 
   /**
-   * Re-reads the provider's live catalogue and clears the badge from any model
-   * it still serves. Only revival is decided here: a model missing from the
-   * catalogue is not badged on that evidence, because catalogues are routinely
-   * partial and a healthy model would be blacklisted with it.
+   * Refresh badges and import new models on providers without a built-in list.
+   * A partial catalogue never removes or disables an existing model.
    */
   async function handleSyncModelDeprecations() {
-    if (isSyncingModels) return
+    if (isSyncingModels || isCheckingLatest || !catalogConnectionId) return
     const pid = providerId
     isSyncingModels = true
     try {
-      const res = await api.syncProviderModels(providerId)
+      const res = await api.syncProviderModels(pid)
       if (pid !== providerId) return
+      latestError = null
+      latestCatalog = null
       await refreshDeprecations()
+      if (pid !== providerId) return
       // The sync may have CREATED custom-model rows (a PassthroughModels
       // provider like WorkBuddy has no built-in list), and the Available
       // Models panel reads from that list — so it has to be refetched or the
       // panel stays empty even though the sync succeeded (W-5b).
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias).catch(() => null)
+      const modelsData = await fetchProviderModelsData(pid, storageAlias).catch(() => null)
+      if (pid !== providerId) return
       if (modelsData) {
         customModels = modelsData.customModels
         notifyCustomModelsChanged()
@@ -3382,28 +3238,31 @@
       const added = res.added ?? 0
       const synced = res.synced ?? 0
       const skipped = res.skipped ?? 0
-      if (added > 0) {
-        await reloadDeprecations()
+      await reloadDeprecations()
+      if (pid !== providerId) return
+      if (res.failed > 0) {
+        notifications.error(`Sync added ${added} model(s). ${res.failed} connection(s) failed. ${formatApiError(res.lastError, '')}`)
+      } else if (added > 0) {
         notifications.success(`Sync complete — ${added} model(s) added to Available Models.`)
       } else if (res.revived > 0) {
-        await reloadDeprecations()
         notifications.success(`Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`)
       } else if (synced === 0) {
         // Nothing was read from upstream: say why instead of a success toast
         // over a no-op (a web-cookie provider has no listable catalogue).
-        await reloadDeprecations()
         notifications.info(
           res.message ||
             (skipped > 0
               ? 'Nothing synced: this provider has no listable model catalog.'
               : 'The catalogue returned no models to sync.')
         )
+      } else if (syncAddsModels) {
+        notifications.success('Sync complete. No new models to add.')
       } else {
-        await reloadDeprecations()
         notifications.success('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
       }
     } catch (err) {
-      notifications.error(`Model sync failed: ${err instanceof Error ? err.message : String(err)}`)
+      if (pid !== providerId) return
+      notifications.error(`Model sync failed: ${formatApiError(err)}`)
     } finally {
       if (pid === providerId) isSyncingModels = false
     }
@@ -3586,7 +3445,7 @@
           <p class="text-sm font-medium text-text-main">{t('No authentication required')}</p>
           <p class="text-xs text-text-muted mt-0.5">{t('This provider is ready to use. Optionally route requests through a proxy pool to bypass IP-based limits.')}</p>
         </div>
-        {#if savedFreeProxy}
+        {#if strategy.state.saved}
           <span class="px-2 py-0.5 rounded text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">{t('Saved')}</span>
         {/if}
       </div>
@@ -3596,9 +3455,9 @@
         <label for="free-proxy-pool" class="text-sm font-medium text-text-main">{t('Proxy Pool')}</label>
         <select
           id="free-proxy-pool"
-          value={freeProxyPoolId}
-          onchange={(e) => handleFreeProxyChange(e.currentTarget.value, freeRotateStrategy)}
-          disabled={isSavingFreeProxy || freeRotateStrategy !== 'none'}
+          bind:value={strategy.state.pool}
+          onchange={(e) => strategy.changePool(e.currentTarget.value)}
+          disabled={strategy.state.busy || strategy.state.rotation !== 'none'}
           class="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-sm text-text-main focus:outline-none focus:border-primary disabled:opacity-50 cursor-pointer"
         >
           <option value="none">{t('None (direct)')}</option>
@@ -3606,7 +3465,7 @@
             <option value={pool.id}>{pool.name}</option>
           {/each}
         </select>
-        {#if freeRotateStrategy !== 'none'}
+        {#if strategy.state.rotation !== 'none'}
           <p class="text-xs text-text-muted">{t('Pool selector is ignored when rotation is active — all active pools are used.')}</p>
         {/if}
       </div>
@@ -3617,24 +3476,25 @@
         <div class="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'none')}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {freeRotateStrategy === 'none'
+            onclick={() => strategy.changeRotation('none')}
+            disabled={strategy.state.busy}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {strategy.state.rotation === 'none'
               ? 'bg-primary text-white border-primary'
               : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
           >{t('None (single pool)')}</button>
           <button
             type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'round-robin')}
-            disabled={activeProxyPools.length < 2}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'round-robin'
+            onclick={() => strategy.changeRotation('round-robin')}
+            disabled={strategy.state.busy || activeProxyPools.length < 2}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {strategy.state.rotation === 'round-robin'
               ? 'bg-primary text-white border-primary'
               : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
           >{t('Round-robin')}</button>
           <button
             type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'random')}
-            disabled={activeProxyPools.length < 2}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'random'
+            onclick={() => strategy.changeRotation('random')}
+            disabled={strategy.state.busy || activeProxyPools.length < 2}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {strategy.state.rotation === 'random'
               ? 'bg-primary text-white border-primary'
               : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
           >{t('Random')}</button>
@@ -3699,25 +3559,27 @@
             type="button"
             role="switch"
             aria-label={t('Toggle Round Robin')}
-            aria-checked={isRoundRobin}
-            onclick={toggleRoundRobin}
-            class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin
+            aria-checked={strategy.state.roundRobin}
+            onclick={strategy.toggle}
+            disabled={strategy.state.busy}
+            class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {strategy.state.roundRobin
               ? 'border-transparent bg-brand-500 shadow-[inset_0_1px_3px_rgba(0,0,0,0.25)]'
               : 'border-border-subtle bg-surface-3 shadow-[var(--9x-inset-rest)]'} w-11 h-6"
           >
             <span
-              class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {isRoundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"
+              class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {strategy.state.roundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"
             ></span>
           </button>
-          {#if isRoundRobin}
+          {#if strategy.state.roundRobin}
             <div class="flex items-center gap-1.5">
               <span class="text-xs text-text-muted">{t('Sticky:')}</span>
               <input
                 type="number"
                 min="1"
-                bind:value={stickyLimit}
-                onchange={handleStickyLimitChange}
-                placeholder="1"
+                bind:value={strategy.state.sticky}
+                disabled={strategy.state.busy}
+                onchange={(e) => strategy.changeSticky(e.currentTarget.valueAsNumber)}
+                placeholder={String(DEFAULT_STICKY_LIMIT)}
                 class="w-14 px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
               />
             </div>
@@ -3780,7 +3642,7 @@
     {/if}
 
     <!-- Connections List -->
-      {#if providerConnections.length === 0}
+      {#if providerConnections.length === 0 && providerId !== 'freemilk'}
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-3">
           <div class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
@@ -4217,6 +4079,9 @@
 
     <!-- Bottom Add Button (upstream: compatible nodes add keys only via the details card) -->
     {#if !isCompatibleNode}
+    {#if providerId === 'freemilk'}
+      <FreeMilkLogin {onRefresh} />
+    {/if}
     <div class="mt-4 grid grid-cols-1 gap-2 sm:flex">
       {#if providerId === 'freebuff'}
         <button
@@ -4252,7 +4117,7 @@
           <span class="material-symbols-outlined text-[18px]">key</span>
           {apiKeyButtonLabel}
         </button>
-      {:else}
+      {:else if providerId !== 'freemilk'}
         <button
           type="button"
           onclick={handleAddConnectionClick}
@@ -4279,6 +4144,36 @@
   </div>
   {/if}
 
+  {#if activeModelTestError}
+    {@const isBlockedSeverity = modelTestSeverity === 'blocked'}
+    {@const isCautionSeverity = isBlockedSeverity || modelTestSeverity === 'warning'}
+    {@const blockedCount = getBlockedModelIds(modelTestStatuses).length}
+    <div class="mb-3 flex items-start gap-2.5 rounded-lg border {isCautionSeverity ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'} p-3 text-xs">
+      <span class="material-symbols-outlined shrink-0 text-base">{isBlockedSeverity ? 'schedule' : isCautionSeverity ? 'info' : 'error'}</span>
+      <div class="flex-1 font-medium leading-relaxed flex items-center justify-between gap-2 flex-wrap">
+        <span>{activeModelTestError}</span>
+        {#if blockedCount > 0}
+          <button
+            type="button"
+            onclick={handleRetryBlockedModels}
+            disabled={modelActionsBusy}
+            class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold text-xs cursor-pointer disabled:opacity-50"
+          >
+            Retry blocked ({blockedCount})
+          </button>
+        {/if}
+      </div>
+      <button
+        type="button"
+        onclick={() => { activeModelTestError = null; modelTestSeverity = null; }}
+        class="hover:opacity-75 cursor-pointer shrink-0"
+        title={t('Dismiss')}
+      >
+        <span class="material-symbols-outlined text-sm">close</span>
+      </button>
+    </div>
+  {/if}
+
   <!-- 4. Models Card: compatible nodes use upstream CompatibleModelsSection layout -->
   {#if isCompatibleNode}
   <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
@@ -4294,37 +4189,16 @@
            work, and hiding them behind a hover means an operator meets the
            consequence only after clicking. -->
       <div class="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-2/40 p-2.5">
-        <div class="flex flex-wrap items-end gap-2">
-          <div class="min-w-[200px] flex-1">
-            <label for="new-compatible-model-input" class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">{t('Model ID')}</label>
-            <input
-              id="new-compatible-model-input"
-              type="text"
-              bind:value={newCompatibleModel}
-              onkeydown={(e) => { if (e.key === 'Enter') handleAddCompatibleModel() }}
-              placeholder={isAnthropicCompatibleNode ? 'claude-3-opus-20240229' : 'gpt-4o — paste a list for several'}
-              class="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:border-primary"
-            />
-            {#if newCompatibleModelsPlan.ids.length > 1 || newCompatibleModelsPlan.invalid.length > 0}
-              <p class="mt-1 text-xs text-text-muted">
-                {newCompatibleModelsPlan.ids.length} id{newCompatibleModelsPlan.ids.length === 1 ? '' : 's'} to add
-                {#if newCompatibleModelsPlan.duplicates.length > 0}
-                  · {newCompatibleModelsPlan.duplicates.length} repeated
-                {/if}
-                {#if newCompatibleModelsPlan.invalid.length > 0}
-                  · {newCompatibleModelsPlan.invalid.length} rejected (no slash, pipe or quotes in an id)
-                {/if}
-              </p>
-            {/if}
-          </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Same add surface as a registered provider: the shared modal
+               carries Capabilities, Thinking and Token limits, and its paste
+               path goes through the same bulk endpoint this section uses. -->
           <button
             type="button"
-            onclick={handleAddCompatibleModel}
-            disabled={!newCompatibleModel.trim() || isAddingCompatibleModel}
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] bg-brand-500 px-3 text-xs font-semibold text-white shadow-sm transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-brand-600 active:scale-[0.97] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+            onclick={() => (showAddCustomModelModal = true)}
+            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-dashed border-primary/40 px-3 text-xs font-medium text-primary transition-colors hover:border-primary hover:bg-primary/5 cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[16px]">add</span>
-            {isAddingCompatibleModel ? 'Adding...' : 'Add'}
+            <span class="material-symbols-outlined text-[16px]">add</span>{t('Add Model')}
           </button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -4348,18 +4222,19 @@
             <span class="material-symbols-outlined text-[16px]">savings</span>{t('Import free only')}</button>
           <button
             type="button"
-            onclick={handleTestAllCompatibleModels}
-            disabled={compatibleRows.length === 0 || compatibleTestAllRunning}
+            onclick={handleCheckAllModels}
+            disabled={compatibleRows.length === 0 || modelActionsBusy}
+            aria-live="polite"
             title={t('Test all sends a real completion per model and consumes account quota')}
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[16px]">{compatibleTestAllRunning ? 'progress_activity' : 'science'}</span>
-            {compatibleTestAllRunning ? `Testing ${compatibleTestSummary.total}/${compatibleRows.length}...` : 'Test all models'}
+            <span class="material-symbols-outlined text-[16px]">{isCheckingAll ? 'progress_activity' : 'science'}</span>
+            {isCheckingAll ? `Checking ${checkAllProgress.done}/${checkAllProgress.total}...` : `Check All Models (${compatibleRows.length})`}
           </button>
           <button
             type="button"
             onclick={handleRemoveAllCompatibleModels}
-            disabled={compatibleRows.length === 0 || isRemovingCompatibleModels || compatibleTestAllRunning}
+            disabled={compatibleRows.length === 0 || modelActionsBusy}
             title={t('Remove all deletes this node\'s imported models and the aliases pointing at them; models that ship with the build stay')}
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-500 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
@@ -4369,11 +4244,11 @@
           <button
             type="button"
             onclick={handleAutoDisableDeadModels}
-            disabled={compatibleRows.length === 0}
+            disabled={modelActionsBusy || !deadModelIds.length}
             title={t('Disable every model whose last probe failed. Models in cooldown are left alone; disabled models stop appearing in /v1/models and every model picker, and leave the combos they were in.')}
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-medium text-amber-600 transition-colors hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed dark:text-amber-400"
           >
-            <span class="material-symbols-outlined text-[16px]">heart_broken</span>{t('Disable dead models')}</button>
+            <span class="material-symbols-outlined text-[16px]">heart_broken</span><span class="capitalize">{t('Disable dead models')}</span></button>
         </div>
         <p class="text-xs text-text-muted">{t('Test all sends a real completion per model and consumes account quota.')}</p>
         <p class="text-xs text-text-muted">{t('Remove all deletes this node\'s imported models and the aliases pointing at them; models that ship with the build stay.')}</p>
@@ -4393,11 +4268,11 @@
         />
         <ModelBatchBar
           selection={currentSelection}
-          busy={compatibleTestAllRunning}
+          busy={modelActionsBusy}
           canDisable
           canDelete={selectedRowsHaveCustom}
           onToggleAll={handleToolbarToggleAll}
-          onTest={handleTestSelectedCompatibleModels}
+          onTest={handleTestSelectedModels}
           onDisable={handleDisableSelectedModels}
           onEnable={handleEnableSelectedModels}
           onDelete={handleDeleteSelectedModels}
@@ -4410,10 +4285,10 @@
       {#if compatibleRows.length > 0}
         <div class="flex flex-col gap-3">
           {#each filteredRows as row (row.id)}
-            {@const tStatus = compatibleTestResults[row.id]}
-            {@const tError = compatibleTestErrors[row.id]}
-            {@const isTestingRow = compatibleTesting[row.id]}
-            <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
+            {@const tStatus = modelTestStatuses[row.id]}
+            {@const tError = modelTestErrors[row.id]}
+            {@const isTestingRow = tStatus === 'testing'}
+            <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' || tStatus === 'skipped' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
               <input
                 type="checkbox"
                 checked={selectedModelIds.has(row.id)}
@@ -4423,9 +4298,9 @@
               />
               <span
                 class="material-symbols-outlined text-base text-text-muted mt-0.5"
-                style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined}
+                style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' || tStatus === 'skipped' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined}
               >
-                {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
+                {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'skipped' ? 'help' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
               </span>
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium truncate">{row.id}</p>
@@ -4470,8 +4345,8 @@
                     <div class="relative group/btn">
                       <button
                         type="button"
-                        onclick={() => handleTestCompatibleModel(row.id)}
-                        disabled={isTestingRow}
+                        onclick={() => testModel(row.id)}
+                        disabled={modelActionsBusy}
                         aria-label={t('Test compatible model')}
                         class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors cursor-pointer"
                       >
@@ -4484,8 +4359,8 @@
                       </span>
                     </div>
                   {/if}
-                  {#if tStatus && compatibleTestLatency[row.id] !== undefined}
-                    <span class="text-xs text-text-muted font-mono">{compatibleTestLatency[row.id]} ms</span>
+                  {#if tStatus && modelTestLatency[row.id] !== undefined}
+                    <span class="text-xs text-text-muted font-mono">{modelTestLatency[row.id]} ms</span>
                   {/if}
                   <!-- Enable/disable this one row. A disabled row stops being
                        published by /v1/models and disappears from the pickers,
@@ -4495,6 +4370,7 @@
                   <div class="relative group/btn">
                     <button
                       type="button"
+                      disabled={isDisablingDead}
                       onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
                       class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
                       title={row.disabled ? 'Enable this model — it returns to /v1/models and the pickers' : 'Disable this model — it stops appearing in /v1/models and the pickers'}
@@ -4513,14 +4389,16 @@
                   </div>
                 {/if}
                 {#if tError}
-                  <div class="mt-2 flex items-start gap-1.5 text-xs text-red-500 bg-red-500/10 px-2.5 py-1.5 rounded-md border border-red-500/20">
-                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
+                  <div class="mt-2 flex items-start gap-1.5 text-xs px-2.5 py-1.5 rounded-md border {tStatus === 'error' ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20'}">
+                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">{tStatus === 'error' ? 'error' : 'info'}</span>
+                    {#if tStatus === 'skipped'}<strong>Skipped</strong>{/if}
                     <span class="break-words font-medium leading-relaxed">{tError}</span>
                   </div>
                 {/if}
               </div>
               <button
                 type="button"
+                disabled={modelActionsBusy}
                 onclick={() => handleDeleteCompatibleModel(row)}
                 class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
                 title={t('Remove model')}
@@ -4565,6 +4443,7 @@
       <div class="flex gap-2">
         <button
           type="button"
+          disabled={isDisablingDead}
           onclick={handleToggleAllModels}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
         >
@@ -4574,34 +4453,6 @@
       </div>
     </div>
 
-    {#if activeModelTestError}
-      {@const isBlockedSeverity = checkAllSummary?.severity === 'blocked'}
-      {@const blockedCount = getBlockedModelIds(modelTestStatuses).length}
-      <div class="mb-3 flex items-start gap-2.5 rounded-lg border {isBlockedSeverity ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'} p-3 text-xs">
-        <span class="material-symbols-outlined shrink-0 text-base">{isBlockedSeverity ? 'schedule' : 'error'}</span>
-        <div class="flex-1 font-medium leading-relaxed flex items-center justify-between gap-2 flex-wrap">
-          <span>{activeModelTestError}</span>
-          {#if blockedCount > 0}
-            <button
-              type="button"
-              onclick={handleRetryBlockedModels}
-              disabled={isCheckingAll}
-              class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold text-xs cursor-pointer disabled:opacity-50"
-            >
-              Retry blocked ({blockedCount})
-            </button>
-          {/if}
-        </div>
-        <button
-          type="button"
-          onclick={() => { activeModelTestError = null; checkAllSummary = null; }}
-          class="hover:opacity-75 cursor-pointer shrink-0"
-          title={t('Dismiss')}
-        >
-          <span class="material-symbols-outlined text-sm">close</span>
-        </button>
-      </div>
-    {/if}
     {#if isFreebuff}
       <div class="mb-4">
         <FreebuffSessionBanner
@@ -4635,7 +4486,7 @@
       <ModelFilterChips filter={modelListFilter} onChange={(f) => (modelListFilter = f)} {availableCaps} />
       <ModelBatchBar
         selection={currentSelection}
-        busy={isCheckingAll}
+        busy={modelActionsBusy}
         canDisable
         canDelete={selectedRowsHaveCustom}
         onToggleAll={handleToolbarToggleAll}
@@ -4659,7 +4510,7 @@
         {@const isTestingThis = testStatus === 'testing'}
         {@const isSessionActive = checkIsActiveSession(model.id)}
         <div
-          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
+          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' || testStatus === 'skipped' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
         >
           <div class="flex min-w-0 items-start gap-2 sm:items-center">
             <input
@@ -4669,7 +4520,7 @@
               class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
               aria-label="Select {model.id}"
             />
-            <span class="material-symbols-outlined shrink-0 text-base text-text-muted">smart_toy</span>
+            <span class="material-symbols-outlined shrink-0 text-base {testStatus === 'ok' ? 'text-green-500' : testStatus === 'blocked' || testStatus === 'skipped' ? 'text-amber-500' : testStatus === 'error' ? 'text-red-500' : 'text-text-muted'}">{testStatus === 'ok' ? 'check_circle' : testStatus === 'blocked' ? 'schedule' : testStatus === 'skipped' ? 'help' : testStatus === 'error' ? 'cancel' : 'smart_toy'}</span>
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <code class="max-w-[72vw] truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px]">
@@ -4708,8 +4559,9 @@
                 </span>
               </span>
             </div>
+              {#if testStatus === 'skipped'}<span class="text-xs text-amber-600 dark:text-amber-400">Skipped</span>{/if}
               {#if modelTestErrors[model.id]}
-                <span class="text-[9px] {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
+                <span class="text-[9px] {testStatus === 'error' ? 'text-red-500 dark:text-red-400' : 'text-amber-500 dark:text-amber-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
                   {modelTestErrors[model.id]}
                 </span>
               {/if}
@@ -4719,9 +4571,9 @@
               <button
                 type="button"
                 onclick={() => testModel(model.id)}
-                disabled={isTestingThis}
+                disabled={modelActionsBusy}
                 class="rounded p-0.5 text-text-muted transition-opacity hover:bg-sidebar hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
+                title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : testStatus === 'skipped' ? 'Test was inconclusive' : 'Test')}
               >
                 {#if isTestingThis}
                   <span class="material-symbols-outlined text-sm animate-spin text-primary">progress_activity</span>
@@ -4729,6 +4581,8 @@
                   <span class="material-symbols-outlined text-sm text-green-500">check</span>
                 {:else if testStatus === 'blocked'}
                   <span class="material-symbols-outlined text-sm text-amber-500">schedule</span>
+                {:else if testStatus === 'skipped'}
+                  <span class="material-symbols-outlined text-sm text-amber-500">help</span>
                 {:else if testStatus === 'error'}
                   <span class="material-symbols-outlined text-sm text-red-500">error</span>
                 {:else}
@@ -4742,6 +4596,8 @@
                   Passed
                 {:else if testStatus === 'blocked'}
                   {modelTestErrors[model.id] || 'Blocked — account in cooldown'}
+                {:else if testStatus === 'skipped'}
+                  {modelTestErrors[model.id] || 'Skipped — unverified'}
                 {:else if testStatus === 'error'}
                   {modelTestErrors[model.id] || 'Failed'}
                 {:else}
@@ -4768,6 +4624,7 @@
             <!-- Disable button -->
             <button
               type="button"
+              disabled={isDisablingDead}
               onclick={() => handleDisableModel(model.id)}
               class="ml-auto rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
               title={t('Disable this model')}
@@ -4780,6 +4637,7 @@
                    disabled instead (the closest equivalent). -->
               <button
                 type="button"
+                disabled={modelActionsBusy}
                 onclick={() => handleDeleteModel(model.id)}
                 class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                 title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
@@ -4817,77 +4675,93 @@
         </button>
       {/if}
 
-      {#if visibleModels.length > 0}
+      {#if allAvailableModels.length > 0}
         <button
           type="button"
           onclick={handleCheckAllModels}
-          disabled={isCheckingAll}
+          disabled={modelActionsBusy}
+          aria-live="polite"
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title={t('Send a minimal request to every model and mark the ones that fail')}
+          title={t('Test all sends a real completion per model and consumes account quota')}
         >
           <span class="material-symbols-outlined text-sm">{isCheckingAll ? 'progress_activity' : 'troubleshoot'}</span>
           {isCheckingAll
             ? `Checking ${checkAllProgress.done}/${checkAllProgress.total}...`
-            : `Check All Models (${visibleModels.length})`}
+            : `Check All Models (${allAvailableModels.length})`}
         </button>
         <button
           type="button"
           onclick={handleAutoDisableDeadModels}
-          disabled={isCheckingAll}
+          disabled={modelActionsBusy || !deadModelIds.length}
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 text-xs text-amber-600 transition-colors sm:w-auto cursor-pointer disabled:opacity-50 dark:text-amber-400"
           title={t('Disable every model whose last probe failed. Models in cooldown are left alone; disabled models stop appearing in /v1/models and every model picker, and leave the combos they were in.')}
         >
-          <span class="material-symbols-outlined text-sm">heart_broken</span>{t('Disable dead models')}</button>
+          <span class="material-symbols-outlined text-sm">heart_broken</span><span class="capitalize">{t('Disable dead models')}</span></button>
       {/if}
 
-      {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
+      {#if canListLiveModels && catalogConnectionId}
         <button
           type="button"
           onclick={handleCheckLatestModels}
-          disabled={isCheckingLatest}
+          disabled={isCheckingLatest || isSyncingModels}
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title={t('Fetch the provider\'s live catalog and list models you have not added yet')}
+          title={t('Compare local models with the first active connection’s catalog')}
         >
           <span class="material-symbols-outlined text-sm">{isCheckingLatest ? 'progress_activity' : 'cached'}</span>
           {isCheckingLatest ? 'Checking...' : 'Check Latest Models'}
         </button>
-      {/if}
-
-      {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
         <button
           type="button"
           onclick={handleSyncModelDeprecations}
-          disabled={isSyncingModels}
+          disabled={isCheckingLatest || isSyncingModels}
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title={t('Re-read the provider\'s live catalog and clear the Deprecated badge from any model it still serves')}
+          title={syncAddsModels
+            ? t('Add new models from all active connections and keep existing models')
+            : t('Re-read the provider\'s live catalog and clear the Deprecated badge from any model it still serves')}
         >
           <span class="material-symbols-outlined text-sm {isSyncingModels ? 'animate-spin' : ''}">
             {isSyncingModels ? 'progress_activity' : 'sync'}
           </span>
           {isSyncingModels ? 'Syncing...' : 'Sync Models'}
         </button>
+      {:else if canListLiveModels && syncAddsModels}
+        <p class="self-center text-xs text-text-muted">{t('Add or enable a connection to check and sync models.')}</p>
       {/if}
     </div>
 
-    {#if latestModels.length > 0 || latestError}
-      <div class="w-full mt-2 rounded-lg border border-border bg-surface-2 p-3">
-        {#if latestModels.length > 0}
-          <p class="text-xs text-text-muted mb-2">{latestModels.length} new model(s) not yet added:</p>
-          <div class="flex flex-col gap-1.5">
-            {#each latestModels as m (m.id)}
+    {#if catalogConnectionId && latestError}
+      <p role="alert" class="mt-2 text-xs text-red-600 dark:text-red-400">{latestError}</p>
+    {:else if catalogConnectionId && latestDiff}
+      <div class="w-full mt-2 space-y-2 rounded-lg border border-border bg-surface-2 p-3 text-xs" aria-live="polite">
+        {#if latestDiff.added.length > 0}
+          <p class="font-medium">{t('New models')} ({latestDiff.added.length})</p>
+          <div class="flex max-h-64 flex-col gap-1.5 overflow-y-auto">
+            {#each latestDiff.added as m (m.id)}
               <div class="flex items-center gap-2">
-                <code class="flex-1 truncate text-xs font-mono bg-sidebar px-1.5 py-1 rounded">{m.id}</code>
+                <code class="flex-1 break-all font-mono bg-sidebar px-1.5 py-1 rounded">{m.id}</code>
                 <button
                   type="button"
                   onclick={() => handleAddLatestModel(m.id, m.name)}
+                  disabled={isSyncingModels}
                   class="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-primary hover:bg-primary/10 border border-primary/40 cursor-pointer"
                 >
                   <span class="material-symbols-outlined text-[13px]">add</span>{t('Add')}</button>
               </div>
             {/each}
           </div>
+        {:else if !latestCatalog?.length}
+          <p class="text-text-muted">{t('This connection returned no models.')}</p>
         {:else}
-          <p class="text-xs text-text-muted">{latestError}</p>
+          <p class="text-text-muted">{t('No new models found.')}</p>
+        {/if}
+        {#if latestDiff.missing.length > 0}
+          <p class="font-medium">{t('Missing from this connection')} ({latestDiff.missing.length})</p>
+          <p class="text-text-muted">{t('Sync keeps these models. This connection may only list part of the catalog.')}</p>
+          <div class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+            {#each latestDiff.missing as id (id)}
+              <code class="break-all rounded bg-sidebar px-1.5 py-1">{id}</code>
+            {/each}
+          </div>
         {/if}
       </div>
     {/if}
@@ -4916,14 +4790,20 @@
       <div class="w-full mt-4">
         <p class="text-xs text-text-muted mb-2">Disabled models ({disabledModelIds.length}):</p>
         <div class="flex flex-wrap gap-2">
-          {#each disabledModelIds as dId}
+          {#each disabledModelIds as dId (dId)}
+            {@const status = modelTestStatuses[dId]}
             <button
               type="button"
+              disabled={isDisablingDead}
+              title={`Enable ${dId}${modelTestErrors[dId] ? ' — ' + modelTestErrors[dId] : ''}`}
               onclick={() => handleEnableModel(dId)}
               class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
             >
               <span class="material-symbols-outlined text-[13px]">add</span>
               {dId.split('/').pop()}
+              {#if status || modelTestErrors[dId]}
+                <span class="text-text-muted">{status === 'testing' ? 'Testing…' : status === 'error' ? 'Failed' : status === 'blocked' ? 'Blocked' : status === 'skipped' ? 'Skipped' : modelTestErrors[dId] ? 'See details' : 'Passed'}</span>
+              {/if}
             </button>
           {/each}
         </div>
@@ -5103,7 +4983,7 @@
             <p class="text-xs text-text-muted">{t('Open this URL, log in, then paste the callback URL (kiro://…) below:')}</p>
             <div class="flex gap-2">
               <input readonly value={kiroSocialAuthUrl} class="flex-1 px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-muted select-all font-mono" />
-              <button type="button" onclick={() => window.open(kiroSocialAuthUrl, '_blank')} class="px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 cursor-pointer">{t('Open')}</button>
+              <button type="button" onclick={() => window.open(kiroSocialAuthUrl, '_blank', 'noopener')} class="px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 cursor-pointer">{t('Open')}</button>
             </div>
           {/if}
           <input bind:value={kiroSocialCallback} placeholder={t('kiro://kiro.kiroAgent/authenticate-success?code=…')} class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono" />
@@ -5206,7 +5086,7 @@
             />
             <button
               type="button"
-              onclick={() => window.open(oauthAuthUrl, '_blank')}
+              onclick={() => window.open(oauthAuthUrl, '_blank', 'noopener')}
               class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
             >
               <span class="material-symbols-outlined text-sm">open_in_new</span>{t('Open')}</button>
@@ -5342,6 +5222,35 @@
            unbounded list grew this centred panel past the viewport, which
            clipped the title and every action above the fold. -->
       <div class="min-h-0 flex-1 space-y-2 overflow-y-auto custom-scrollbar px-6 py-4">
+        <div class="rounded-lg border border-border px-3 py-2.5 space-y-2">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-primary text-lg">layers</span>
+            <div class="text-xs font-medium text-text-main">{t('Multi-pool (rotate across pools)')}</div>
+          </div>
+          <div class="max-h-32 space-y-1 overflow-y-auto custom-scrollbar">
+            {#each filteredProxyPools.filter((p) => p.isActive) as pool (pool.id)}
+              <label class="flex items-center gap-2 text-[11px] text-text-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={multiPoolSelection.includes(pool.id)}
+                  onchange={() => toggleMultiPool(pool.id)}
+                  disabled={isApplyingProxy}
+                />
+                <span class="truncate">{pool.name}</span>
+              </label>
+            {/each}
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-text-muted">{multiPoolSelection.length} / 16</span>
+            <button
+              type="button"
+              onclick={handleApplyProxyMulti}
+              disabled={isApplyingProxy || multiPoolSelection.length === 0}
+              class="px-3 py-1 text-[11px] font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >{t('Apply to all')}</button>
+          </div>
+        </div>
+
         <button
           type="button"
           onclick={handleApplyProxyRotate}
@@ -5352,6 +5261,19 @@
           <div>
             <div class="text-xs font-medium text-text-main">{t('One-to-one (rotate)')}</div>
             <div class="text-[11px] text-text-muted">{t('Distribute active proxy pools round-robin')}</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onclick={handleApplyProxyRoundRobinAll}
+          disabled={isApplyingProxy || activeProxyPools.length === 0}
+          class="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left border border-border hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
+        >
+          <span class="material-symbols-outlined text-primary text-lg">layers</span>
+          <div>
+            <div class="text-xs font-medium text-text-main">{t('Round-robin (all active pools)')}</div>
+            <div class="text-[11px] text-text-muted">{t('Rotate across every active proxy pool per request')}</div>
           </div>
         </button>
 
@@ -5429,16 +5351,15 @@
   />
 {/if}
 
-<!-- 5. Add Custom Model Modal -->
-{#if !isCompatibleNode}
+<!-- 5. Add Custom Model Modal (both registered providers and compatible nodes:
+     one add surface, with Capabilities, Thinking and Token limits) -->
 <AddCustomModelModal
   isOpen={showAddCustomModelModal}
   providerAlias={storageAlias}
   onClose={() => (showAddCustomModelModal = false)}
   onSave={submitAddCustomModel}
-  onBulkSaved={handleBulkModelsSaved}
+  onBulkSaved={handleModelsSaved}
 />
-{/if}
 
 <!-- 5a. Per-provider header overrides (upstream CustomConfigCard parity) -->
 <ProviderHeaderOverridesModal

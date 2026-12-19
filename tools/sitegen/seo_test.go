@@ -10,11 +10,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestCrawlFiles(t *testing.T) {
 	out := t.TempDir()
-	for _, path := range []string{"index.html", "providers.html", "security.html", "tg/index.html"} {
+	for _, path := range []string{"index.html", "providers.html", "security.html", "tg/index.html", "404.html"} {
 		if err := writeFile(filepath.Join(out, filepath.FromSlash(path)), []byte("<h1>Test</h1>")); err != nil {
 			t.Fatal(err)
 		}
@@ -31,15 +32,30 @@ func TestCrawlFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(doc.Entries) != 5 {
-		t.Fatalf("sitemap entries = %d, want 5 (tg/index.html is noindex and must be excluded)", len(doc.Entries))
+		t.Fatalf("sitemap entries = %d, want 5 (tg/index.html and 404.html are noindex and must be excluded)", len(doc.Entries))
 	}
+	root := false
 	for _, entry := range doc.Entries {
 		if !strings.HasPrefix(entry.Location, siteBaseURL) || entry.Lastmod != "2026-11-09" {
 			t.Fatalf("invalid sitemap entry: %+v", entry)
 		}
-		if strings.Contains(entry.Location, "/tg") {
-			t.Errorf("noindex tg page must not be in the sitemap: %s", entry.Location)
+		if strings.Contains(entry.Location, "/tg") || strings.HasSuffix(entry.Location, "404.html") {
+			t.Errorf("noindex page must not be in the sitemap: %s", entry.Location)
 		}
+		// The landing is listed at the root URL its canonical names, never
+		// as the /index.html duplicate.
+		if strings.HasSuffix(entry.Location, "index.html") {
+			t.Errorf("sitemap lists the landing as %s, want the site root", entry.Location)
+		}
+		if entry.Location == siteBaseURL {
+			root = true
+			if entry.Priority != "1.0" {
+				t.Errorf("site root priority = %s, want 1.0", entry.Priority)
+			}
+		}
+	}
+	if !root {
+		t.Errorf("sitemap does not list the site root %s", siteBaseURL)
 	}
 	robots, err := os.ReadFile(filepath.Join(out, "robots.txt"))
 	if err != nil {
@@ -113,34 +129,78 @@ func TestCorpusInlineCode(t *testing.T) {
 	}
 }
 
+func TestTruncateWordsKeepsValidUTF8(t *testing.T) {
+	// No space to cut on: the byte budget lands inside a two-byte rune.
+	got := truncateWords(strings.Repeat("é", 150), 101)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncateWords returned invalid UTF-8: %q", got)
+	}
+	if want := strings.Repeat("é", 50) + "…"; got != want {
+		t.Fatalf("truncateWords = %q, want %q", got, want)
+	}
+}
+
+// The landing carries one JSON-LD @graph: WebSite, Organization and
+// SoftwareApplication always, and a FAQPage only when the page shows FAQ
+// entries — built from those same entries, never from the README.
 func TestStructuredData(t *testing.T) {
-	body := []byte(`<h1 id="readme">Readme</h1><h2>Frequently Asked Questions (FAQ)</h2><details><summary>Can I use &quot;quotes&quot;?</summary><p>Yes, with &lt;/script&gt; escaped.</p></details><h2>Other</h2><details><summary>Not an FAQ</summary><p>Exclude this answer.</p></details>`)
-	for _, version := range []string{"9.9.9", ""} {
-		output, err := renderPage(body, "yanstd888/9routerx", heroStats{Version: version})
+	body := []byte(`<h1 id="readme">Readme</h1><h2>Frequently Asked Questions (FAQ)</h2><details><summary>README only</summary><p>Not on the landing.</p></details>`)
+	entries, err := parseFAQEntries("## 1. Can I use \"quotes\"?\nYes, with </script> escaped and `code`.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version string
+		faq     []faqEntry
+	}{{"9.9.9", entries}, {"", nil}} {
+		output, err := renderPage(body, "yanstd888/9routerx", heroStats{Version: tc.version, FAQ: tc.faq})
 		if err != nil {
 			t.Fatal(err)
 		}
 		blocks := regexp.MustCompile(`(?s)<script type="application/ld\+json">(.*?)</script>`).FindAllSubmatch(output, -1)
-		if len(blocks) != 2 {
-			t.Fatalf("JSON-LD blocks = %d, want 2", len(blocks))
+		if len(blocks) != 1 {
+			t.Fatalf("JSON-LD blocks = %d, want 1 @graph", len(blocks))
 		}
-		var software map[string]any
-		if err := json.Unmarshal(blocks[0][1], &software); err != nil {
-			t.Fatal(err)
+		var doc struct {
+			Graph []map[string]any `json:"@graph"`
 		}
-		if version == "" {
+		if err := json.Unmarshal(blocks[0][1], &doc); err != nil {
+			t.Fatalf("landing JSON-LD is not valid JSON: %v", err)
+		}
+		byType := map[string]map[string]any{}
+		for _, node := range doc.Graph {
+			byType[node["@type"].(string)] = node
+		}
+		for _, want := range []string{"WebSite", "Organization", "SoftwareApplication"} {
+			if byType[want] == nil {
+				t.Errorf("landing @graph has no %s node", want)
+			}
+		}
+		software := byType["SoftwareApplication"]
+		if tc.version == "" {
 			if _, ok := software["softwareVersion"]; ok {
 				t.Fatal("empty version was not omitted")
 			}
-		} else if software["softwareVersion"] != version {
-			t.Fatalf("version = %v, want %s", software["softwareVersion"], version)
+		} else if software["softwareVersion"] != tc.version {
+			t.Fatalf("version = %v, want %s", software["softwareVersion"], tc.version)
 		}
-		var faq map[string]any
-		if err := json.Unmarshal(blocks[1][1], &faq); err != nil {
-			t.Fatal(err)
+		for _, field := range []string{"name", "applicationCategory", "operatingSystem", "offers", "description", "url"} {
+			if _, ok := software[field]; !ok {
+				t.Errorf("SoftwareApplication lacks %q", field)
+			}
 		}
-		if faq["@type"] != "FAQPage" || len(faq["mainEntity"].([]any)) != 1 {
+		faq := byType["FAQPage"]
+		if tc.faq == nil {
+			if faq != nil {
+				t.Fatal("FAQPage emitted for a landing that shows no FAQ")
+			}
+			continue
+		}
+		if faq == nil || len(faq["mainEntity"].([]any)) != 1 {
 			t.Fatalf("invalid FAQ schema: %v", faq)
+		}
+		if strings.Contains(string(blocks[0][1]), "README only") {
+			t.Error("landing FAQPage carries a README question the landing does not show")
 		}
 	}
 }

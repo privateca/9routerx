@@ -80,9 +80,9 @@ func main() {
 	// and the Pages workflow's contract is that the project page is the site's
 	// own front door ("the README becomes index.html", see TestGenerate and
 	// the pages.yml entry-point assert). Generating in the other order let the
-	// wiki home silently replace it as the site's homepage. wiki/index.md is
-	// still unpublished (see generateWiki): its entry-point role moved to the
-	// landing and readme.html.
+	// wiki home silently replace it as the site's homepage. wiki/index.md now
+	// publishes as docs.html (see wikiSlug), so neither page can take the other's
+	// name.
 	if info, err := os.Stat(*wikiDir); err == nil && info.IsDir() {
 		if err := generateWiki(*wikiDir, *outDir, *repo); err != nil {
 			fmt.Fprintln(os.Stderr, "sitegen:", err)
@@ -90,7 +90,16 @@ func main() {
 		}
 	}
 
-	if err := generate(*readmePath, *assetsDir, *outDir, *repo, collectHeroStats(*wikiDir)); err != nil {
+	stats, err := collectHeroStats(*wikiDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "sitegen:", err)
+		os.Exit(1)
+	}
+	if err := generate(*readmePath, *assetsDir, *outDir, *repo, stats); err != nil {
+		fmt.Fprintln(os.Stderr, "sitegen:", err)
+		os.Exit(1)
+	}
+	if err := write404(*outDir); err != nil {
 		fmt.Fprintln(os.Stderr, "sitegen:", err)
 		os.Exit(1)
 	}
@@ -116,6 +125,17 @@ func generate(readmePath, assetsDir, outDir, repo string, stats heroStats) error
 
 	if err := copyFile(filepath.Join(assetsDir, "style.css"), filepath.Join(outDir, "style.css")); err != nil {
 		return err
+	}
+	// style.css loads these by relative path; a site without them silently
+	// falls back to system fonts on every page.
+	fonts, err := filepath.Glob(filepath.Join(assetsDir, "fonts", "*.woff2"))
+	if err != nil {
+		return err
+	}
+	for _, font := range fonts {
+		if err := copyFile(font, filepath.Join(outDir, "fonts", filepath.Base(font))); err != nil {
+			return err
+		}
 	}
 
 	// The masthead mark on every page: site/logo-9routerx-128.png, the 128px
@@ -188,6 +208,16 @@ func renderMarkdown(readmePath, outDir, repo string) ([]byte, error) {
 
 	images := map[string]struct{}{}
 	rewriteRelativeLinks(doc, repo, readmePath, images)
+	// Raw HTML <img> tags are opaque to the goldmark walk above, but the README
+	// ships its client logos that way. Copy their local sources too, or the
+	// published page renders a table of broken images.
+	for _, m := range regexp.MustCompile(`<img[^>]+src="([^"]+)"`).FindAllStringSubmatch(string(src), -1) {
+		rel := m[1]
+		if hasScheme(rel) || strings.HasPrefix(rel, "/") {
+			continue
+		}
+		images[rel] = struct{}{}
+	}
 
 	for rel := range images {
 		if err := copyFile(filepath.Join(filepath.Dir(readmePath), filepath.FromSlash(rel)), filepath.Join(outDir, filepath.FromSlash(rel))); err != nil {
@@ -332,9 +362,10 @@ func isAsset(dest []byte) bool {
 }
 
 // renderPage renders the homepage. readmeBody is not embedded — the landing is
-// pure design — but the README's own FAQ section still feeds the page's
-// FAQ JSON-LD, so the schema and the visible FAQ section stay one source.
-func renderPage(readmeBody []byte, repo string, stats heroStats) ([]byte, error) {
+// pure design — and no longer feeds the FAQ either: the landing's FAQPage is
+// built from stats.FAQ, the same entries the page shows, so the structured data
+// can only describe questions a reader can see.
+func renderPage(_ []byte, repo string, stats heroStats) ([]byte, error) {
 	tmpl, err := template.New("page").Funcs(template.FuncMap{
 		"blob": func(p string) string {
 			return fmt.Sprintf("https://github.com/%s/blob/main/%s", repo, p)
@@ -346,12 +377,12 @@ func renderPage(readmeBody []byte, repo string, stats heroStats) ([]byte, error)
 
 	var buf bytes.Buffer
 	data := struct {
-		Repo     string
-		Stats    heroStats
-		Software json.RawMessage
-		FAQ      json.RawMessage
-		Year     int
-	}{Repo: repo, Stats: stats, Software: softwareSchema(stats.Version), FAQ: faqSchema(string(readmeBody)), Year: time.Now().UTC().Year()}
+		Repo      string
+		Stats     heroStats
+		Canonical string
+		Graph     json.RawMessage
+		Year      int
+	}{Repo: repo, Stats: stats, Canonical: canonicalSentence, Graph: landingGraph(stats.Version, stats.FAQ), Year: time.Now().UTC().Year()}
 
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return nil, fmt.Errorf("execute template: %w", err)
@@ -362,6 +393,7 @@ func renderPage(readmeBody []byte, repo string, stats heroStats) ([]byte, error)
 // renderReadmePage renders readme.html: the README article in the shared
 // chrome. The README's first H1 stays an H1 — the page belongs to it, and the
 // landing no longer embeds the body, so there is no second H1 to collide with.
+// The README's own FAQ section, which this page shows, feeds its FAQPage.
 func renderReadmePage(body []byte, repo string) ([]byte, error) {
 	tmpl, err := template.New("readme").Funcs(template.FuncMap{
 		"blob": func(p string) string {
@@ -376,8 +408,9 @@ func renderReadmePage(body []byte, repo string) ([]byte, error) {
 	data := struct {
 		Body template.HTML
 		Repo string
+		FAQ  json.RawMessage
 		Year int
-	}{Body: template.HTML(body), Repo: repo, Year: time.Now().UTC().Year()}
+	}{Body: template.HTML(body), Repo: repo, FAQ: faqSchema(string(body)), Year: time.Now().UTC().Year()}
 
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return nil, fmt.Errorf("execute readme template: %w", err)

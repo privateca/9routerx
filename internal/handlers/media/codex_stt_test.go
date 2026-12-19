@@ -223,6 +223,7 @@ func buildCodexSTTRequest(t *testing.T, h *MediaHandler, fields map[string]strin
 }
 
 func TestHandleCodexSTTUpstreamContract(t *testing.T) {
+	t.Setenv("CODEX_CLIENT_VERSION_AUTO", "false")
 	var gotHeader http.Header
 	var gotBody []byte
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +250,7 @@ func TestHandleCodexSTTUpstreamContract(t *testing.T) {
 	if gotHeader.Get("ChatGPT-Account-Id") != "acc-test-123" {
 		t.Errorf("ChatGPT-Account-Id = %q", gotHeader.Get("ChatGPT-Account-Id"))
 	}
-	if gotHeader.Get("User-Agent") != providers.CodexCLIUserAgent {
+	if gotHeader.Get("User-Agent") != providers.CodexCLIUserAgent() {
 		t.Errorf("User-Agent = %q", gotHeader.Get("User-Agent"))
 	}
 	if !strings.Contains(gotHeader.Get("Content-Type"), "multipart/form-data") {

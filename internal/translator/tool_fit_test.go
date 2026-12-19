@@ -18,6 +18,95 @@ func TestFitToolNames_NoTools(t *testing.T) {
 	}
 }
 
+// History-only requests can carry long tool names in shapes that the quoted
+// declaration tokens never match. Each case must be fitted (name rewritten,
+// restore map returned) even though the fixture lacks "tools"/"tool_calls".
+// Reported in PR #287 review by yanstd888 and coderabbitai.
+func TestFitToolNames_HistoryOnlyLongNames(t *testing.T) {
+	const longName = "mcp__github_server__create_or_update_file_contents_with_commit_details_action" // 77 chars
+
+	messageName := func(t *testing.T, got map[string]any) string {
+		t.Helper()
+		msgs, _ := got["messages"].([]any)
+		if len(msgs) == 0 {
+			t.Fatalf("expected messages array in output")
+		}
+		m, _ := msgs[0].(map[string]any)
+		n, _ := m["name"].(string)
+		return n
+	}
+	inputName := func(t *testing.T, got map[string]any) string {
+		t.Helper()
+		items, _ := got["input"].([]any)
+		if len(items) == 0 {
+			t.Fatalf("expected input array in output")
+		}
+		m, _ := items[0].(map[string]any)
+		n, _ := m["name"].(string)
+		return n
+	}
+
+	cases := []struct {
+		name     string
+		body     string
+		noTokens []string // quoted tokens the fixture must not contain
+		extract  func(t *testing.T, got map[string]any) string
+	}{
+		{
+			name:     "tool result with tool_call_id, no declaration tokens",
+			body:     `{"model":"gpt-4","messages":[{"role":"tool","tool_call_id":"call_1","name":"` + longName + `","content":"ok"}]}`,
+			noTokens: []string{`"tools"`, `"tool_calls"`},
+			extract:  messageName,
+		},
+		{
+			name:     "legacy function result without tool_call_id",
+			body:     `{"model":"gpt-4","messages":[{"role":"function","name":"` + longName + `","content":"ok"}]}`,
+			noTokens: []string{`"tools"`, `"tool_calls"`, `"tool_call_id"`},
+			extract:  messageName,
+		},
+		{
+			name:     "unicode-escaped role tool",
+			body:     `{"model":"gpt-4","messages":[{"role":"\u0074ool","name":"` + longName + `","content":"ok"}]}`,
+			noTokens: []string{`"tools"`, `"tool_calls"`, `"tool"`},
+			extract:  messageName,
+		},
+		{
+			name:     "Responses custom_tool_call input item",
+			body:     `{"model":"gpt-4","input":[{"type":"custom_tool_call","call_id":"c1","name":"` + longName + `","input":"{}"}]}`,
+			noTokens: []string{`"tools"`, `"tool_calls"`},
+			extract:  inputName,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, tok := range tc.noTokens {
+				if strings.Contains(tc.body, tok) {
+					t.Fatalf("fixture must not contain %s", tok)
+				}
+			}
+			got, toolMap := FitToolNames([]byte(tc.body))
+			if len(toolMap) == 0 {
+				t.Fatalf("expected restore map for long tool name")
+			}
+			var out map[string]any
+			if err := json.Unmarshal(got, &out); err != nil {
+				t.Fatalf("output is not valid JSON: %v", err)
+			}
+			fitted := tc.extract(t, out)
+			if fitted == longName {
+				t.Errorf("name was left unfitted: %s", fitted)
+			}
+			if len(fitted) > MaxToolNameLength {
+				t.Errorf("fitted name exceeds %d bytes: %s", MaxToolNameLength, fitted)
+			}
+			if toolMap[fitted] != longName {
+				t.Errorf("restore map lost the original name: got %q, want %q", toolMap[fitted], longName)
+			}
+		})
+	}
+}
+
 func TestFitToolNames_ToolsUnder64(t *testing.T) {
 	body := []byte(`{
 		"model": "gpt-4",

@@ -21,8 +21,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/log"
 )
@@ -61,7 +61,6 @@ const (
 type MCPServer struct {
 	repo  *db.Repo
 	token string
-	mu    sync.Mutex
 }
 
 // NewMCPServer builds an MCP server over the given repo. The auth token is
@@ -177,10 +176,19 @@ func (s *MCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = r.Header.Get("X-MCP-Token")
 	}
+	// The bearer token is a shared secret with no session behind it, so failed
+	// attempts share the dashboard login bucket: without it the token could be
+	// guessed without limit while /api/auth/login stops after five failures.
+	ip := auth.LoginClientIP(r)
+	if locked, _ := auth.ReserveLoginAttempt(ip); locked {
+		http.Error(w, "Too many failed attempts", http.StatusTooManyRequests)
+		return
+	}
 	if !s.authorize(token) {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
+	auth.RecordLoginSuccess(ip)
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
 	if err != nil {
@@ -225,8 +233,8 @@ type toolParam struct {
 
 // toolDef is one tool definition in the tools/list response.
 type toolDef struct {
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 	InputSchema struct {
 		Type       string      `json:"type"`
 		Properties []toolParam `json:"properties"`
@@ -269,3 +277,7 @@ func toolDefinitions() []toolDef {
 		def("get_settings", "Current gateway settings"),
 	}
 }
+
+// ToolCount reports how many tools the MCP server exposes. Generated docs use
+// it as the single source for the "N MCP tools" claim.
+func ToolCount() int { return len(toolDefinitions()) }

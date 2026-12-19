@@ -21,16 +21,22 @@ list.
 | Aspect | 9RouterX | 9Router (decolua) |
 |---|---|---|
 | Runtime | Single native Go binary + embedded Svelte 5 dashboard | JavaScript / Node.js + Next.js |
-| Install | One binary (~48 MB linux-amd64), zero runtime deps | `npm i -g 9router` (needs Node.js) |
-| Providers | 395 built-in registry entries (categories, not auth-flow counts) | 40+ (per its README) |
-| Free models | 245 across 37 providers (24 keyless) | 100+ (per its README) |
+| Install | One binary (~56 MB linux-amd64), zero runtime deps | `npm i -g 9router` (needs Node.js) |
+| Providers | <!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> built-in registry entries (categories, not auth-flow counts) | <!-- GEN:COMP:9router:providers -->40+<!-- /GEN --> (per its README) |
+| Free models | <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless) | <!-- GEN:COMP:9router:models -->100+<!-- /GEN --> (per its README) |
 | Dashboard | Svelte 5 + Vite + Tailwind 4, embedded in the binary | Next.js React app |
 | Database | Embedded SQLite, drop-in schema-compatible | Same SQLite schema |
 | License | MIT | MIT |
 | Token saving | Token Saver suite + reversible compaction | RTK token compression (-40% claim) |
-→ Sources: 9Router README and repo metadata read live on 2026-12-08; 9RouterX
+| Measured footprint (2026-12-16) | 54 MB on disk, 993 ms startup, 6.6 MB idle RSS | 63 MB, 4675 ms, 6.1 MB |
+| Measured throughput (mock, c10 / c100) | 23.4 / 11.3 req/s (193 and 284 of 500 failed at c50 / c100) | 190 / 188.4 req/s (0 failed) |
+| Measured p50 latency (c1 / c100) | 81.3 / 4417.4 ms | 12.7 / 510.1 ms |
+
+→ Sources: 9Router README and repo metadata via gh; Last verified: <!-- GEN:COMP:9router:checked -->2026-12-15<!-- /GEN -->; 9RouterX
 counts from its own registry (`tools/sitegen/providercount`). Star counts move
-constantly and are deliberately omitted here.
+constantly and are deliberately omitted here. Performance rows are medians of 3
+runs on one Windows host against a mock upstream; method and full table in
+[Gateway benchmark](benchmark.html).
 ## When NOT to use 9RouterX
 - You need the exact JavaScript/Next.js stack for an existing deployment that
   already depends on it.

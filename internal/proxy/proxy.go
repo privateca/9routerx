@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 
 	"9routerx/proxy/internal/log"
 )
@@ -33,6 +34,11 @@ type UpstreamError struct {
 	// valid and callers branch on the status, so a read failure must not erase
 	// it — See doRequestOnce.
 	ReadErr error
+	// Marker names a gateway-side classification when this error was
+	// synthesized by a classifier rather than received from upstream (empty
+	// otherwise). Callers must key on it instead of matching words in Body:
+	// an upstream error body can contain the same words.
+	Marker string
 }
 
 func (e *UpstreamError) Error() string {
@@ -92,6 +98,19 @@ func strictTLSRequested() bool {
 	return v == "true" || v == "1"
 }
 
+// insecureTLSRetryRequested reports whether the operator opted into the
+// certificate-verification-disabled replay. It is off by default: that replay
+// hands a network-position attacker the Authorization header and the whole
+// conversation whenever it can present any invalid certificate, so it may only
+// run when the operator explicitly accepts the risk. STRICT_SSL still wins.
+func insecureTLSRetryRequested() bool {
+	if strictTLSRequested() {
+		return false
+	}
+	v := strings.TrimSpace(os.Getenv("ALLOW_INSECURE_TLS_RETRY"))
+	return v == "true" || v == "1"
+}
+
 // InsecureClientFor returns the cached client that reaches proxyURL with
 // certificate verification disabled, or "" for a direct one. Callers check
 // strictTLSRequested first, exactly as upstream checks STRICT_SSL before
@@ -129,6 +148,47 @@ func isProxyFailure(err error, resp *http.Response) bool {
 		}
 	}
 	return false
+}
+
+// isProxyAuthFailure reports a 407: either the response itself, or the CONNECT
+// tunnel error Go hands back when a proxy demands authentication.
+func isProxyAuthFailure(err error, resp *http.Response) bool {
+	if resp != nil && resp.StatusCode == http.StatusProxyAuthRequired {
+		return true
+	}
+	if err != nil {
+		s := strings.ToLower(err.Error())
+		return strings.Contains(s, "proxy authentication required") || strings.Contains(s, "status code 407")
+	}
+	return false
+}
+
+// proxyAuthTarget formats the proxy for the 407 message. Credentials stay
+// visible so the operator can match the error to the pool entry, with the
+// password percent-encoded so it survives logs and JSON intact.
+func proxyAuthTarget(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "<unknown proxy>"
+	}
+	if u.User != nil {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		u.User = url.UserPassword(user, pass)
+	}
+	return u.String()
+}
+
+// proxyAuthError translates a 407 into one actionable error instead of a raw
+// upstream 502. It always fails the request: a proxy that answered 407 will
+// not serve it, and replaying direct would answer from the host's real IP
+// while the connection is still marked proxied.
+func proxyAuthError(proxyURL string, err error) error {
+	const hint = "the proxy rejected its credentials or has no quota left; check the proxy pool's username/password and remaining balance"
+	if err != nil {
+		return fmt.Errorf("proxy authentication required (407) at %s: %s (%w): %w", proxyAuthTarget(proxyURL), hint, ErrStrictProxyRequired, err)
+	}
+	return fmt.Errorf("proxy authentication required (407) at %s: %s (%w)", proxyAuthTarget(proxyURL), hint, ErrStrictProxyRequired)
 }
 
 // strictProxyCtxKey carries the strict-proxy decision down to DoRequest.
@@ -173,12 +233,77 @@ func newJSONRequest(ctx context.Context, method, url string, headers map[string]
 	return req, nil
 }
 
+// idleConnClosedError is the wording net/http reports when the peer closed a
+// pooled keep-alive socket just before it was reused. The sentinel behind it
+// is unexported, so the wording is the only way to recognise it.
+const idleConnClosedError = "http: server closed idle connection"
+
+// isDeadKeepAliveSocket reports whether err is a pooled keep-alive socket the
+// upstream edge already reaped, rather than a real provider failure. The
+// request never reached the provider, so replaying it is safe.
+//
+// The transport hands back the failure in one of two shapes: the stdlib's own
+// errServerClosedIdle for a socket closed while the request was in flight, or
+// the read error itself — io.EOF from a clean FIN, ECONNRESET ("connection reset
+// by peer") or EPIPE ("broken pipe") from an abrupt one. A transport wrapped
+// transportReadFromServerError is unwrapped by net/http before the caller sees
+// it, so the chain is walked rather than the outer text alone.
+//
+// ECONNRESET and EPIPE are classified with errors.Is against the syscall errno
+// rather than substring text (§4.E): an error chain can wrap them at any depth
+// (*net.OpError, *os.SyscallError, *url.Error), and a message that merely
+// mentions "broken pipe" from an unrelated cause must not be retried. The
+// unexported errServerClosedIdle sentinel has no exported handle, so its
+// wording is the only way to recognise it.
+func isDeadKeepAliveSocket(err error, resp *http.Response) bool {
+	if err == nil || resp != nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), idleConnClosedError)
+}
+
 // send performs one attempt through client, defaulting to the shared client.
+//
+// One attempt may land on an idle keep-alive socket the upstream edge already
+// reaped (a load balancer's idle timeout, a NAT reaping the mapping). Nothing
+// reached the provider, so the request is replayed exactly once on a fresh
+// socket. Only a request whose body can be rebuilt (req.GetBody, which
+// http.NewRequestWithContext installs for every request this file builds) is
+// replayed: the first attempt consumed the bytes and a truncated POST is worse
+// than the failure it would replace. A replay that still fails is reported
+// verbatim, so the caller sees one error and not two.
 func send(client *http.Client, req *http.Request) (*http.Response, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return client.Do(req)
+	resp, err := client.Do(req)
+	if !isDeadKeepAliveSocket(err, resp) {
+		return resp, err
+	}
+	if req.GetBody == nil || req.Context().Err() != nil {
+		return resp, err
+	}
+	body, bodyErr := req.GetBody()
+	if bodyErr != nil {
+		return nil, fmt.Errorf("rewind body for dead keep-alive retry: %w", bodyErr)
+	}
+	// Drop the rest of the idle set before redialing, so the retry dials a
+	// socket instead of racing another dead one out of the same pool.
+	client.CloseIdleConnections()
+	log.Warn("proxy", "keep-alive connection closed before the response, retrying on a fresh socket", "url", req.URL.String(), "error", err)
+	retryReq := req.Clone(req.Context())
+	retryReq.Body = body
+	resp, err = client.Do(retryReq)
+	if err != nil {
+		return nil, fmt.Errorf("upstream request after dead keep-alive retry: %w", err)
+	}
+	return resp, nil
 }
 
 // replayDirect retries the request once through directProxyClient.
@@ -294,8 +419,8 @@ func ForbidsDirectReplay(client *http.Client) bool {
 // assigned, or ctx carries WithStrictProxy. Both turn that replay into an error
 // instead of publishing the operator's egress IP (decolua/9router#4333). A
 // certificate verification failure gets its own single replay with verification
-// disabled, for the corporate proxies and antivirus middleboxes that re-sign
-// TLS, unless STRICT_SSL forbids it.
+// disabled only when ALLOW_INSECURE_TLS_RETRY is set, for the corporate proxies
+// and antivirus middleboxes that re-sign TLS; STRICT_SSL forbids it outright.
 func DoRequest(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	if body != nil {
 		ctx = WithRetryBodyHash(ctx, RetryBodyHash(body))
@@ -315,8 +440,13 @@ func doRequestOnce(ctx context.Context, client *http.Client, method, url string,
 	resp, err := send(client, req)
 
 	switch {
+	case isProxyAuthFailure(err, resp):
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, proxyAuthError(proxyURLFor(client), err)
 	case isCertificateFailure(err):
-		if strictTLSRequested() {
+		if !insecureTLSRetryRequested() {
 			break
 		}
 		log.Warn("proxy", "TLS verification failed, retrying without certificate verification", "url", url, "error", err)
@@ -345,6 +475,7 @@ func doRequestOnce(ctx context.Context, client *http.Client, method, url string,
 	if err != nil {
 		return nil, fmt.Errorf("upstream request: %w", err)
 	}
+	UnwrapIdentityGzip(req, resp)
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
 		resp.Body.Close()

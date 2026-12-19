@@ -16,6 +16,8 @@ import (
 // flush.
 func TestMain(m *testing.M) {
 	os.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
+	os.Setenv("COMMAND_CODE_VERSION_AUTO", "false")
+	os.Setenv("COMMANDCODE_GOAT_FEED_AUTO", "false")
 	testnet.Seal()
 	SetUsageWritesSynchronousForTest(true)
 	os.Exit(m.Run())

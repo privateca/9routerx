@@ -3,6 +3,7 @@ package executor
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -104,6 +105,30 @@ func grokChatRequest(t *testing.T, body string, cookie string, stream bool) *Req
 		APIKey:   cookie,
 		IsStream: stream,
 		TTFT:     &ttft,
+	}
+}
+
+// With web executors disabled the lane must refuse before it uses the stored
+// grok.com Cookie.
+func TestForwardGrokWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	hits := 0
+	grokTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	})
+	rec := httptest.NewRecorder()
+	req := grokChatRequest(t, `{"model":"grok-4","messages":[{"role":"user","content":"hi"}]}`, "sso=abc", false)
+	if err := ForwardGrokWeb(rec, req); err == nil {
+		t.Fatal("grok-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if hits != 0 {
+		t.Fatalf("upstream touched %d times while disabled", hits)
 	}
 }
 
@@ -253,5 +278,28 @@ func TestForwardGrokWebNativeCard(t *testing.T) {
 	}
 	if !strings.Contains(body, `"finish_reason":"tool_calls"`) {
 		t.Errorf("finish_reason tool_calls missing:\n%s", body)
+	}
+}
+
+// TestForwardGrokWebCapsHeldToolCall streams an opened <tool_call> block that
+// never closes: the held buffer must stop at its cap instead of growing with
+// the whole upstream stream.
+func TestForwardGrokWebCapsHeldToolCall(t *testing.T) {
+	token := strings.Repeat("x", 64<<10)
+	lines := []string{`{"result":{"response":{"token":"<tool_call>"}}}`}
+	for total := 0; total <= grokMaxHeldToolCallBytes; total += len(token) {
+		lines = append(lines, fmt.Sprintf(`{"result":{"response":{"token":%q}}}`, token))
+	}
+	ndjson := strings.Join(lines, "\n")
+	grokTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(ndjson))
+	})
+
+	rec := httptest.NewRecorder()
+	req := grokChatRequest(t, `{"model":"grok-4.1-fast","messages":[{"role":"user","content":"hi"}],`+
+		`"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}]}`,
+		"sso=abc", true)
+	if err := ForwardGrokWeb(rec, req); err == nil {
+		t.Fatalf("a held tool call past the cap was accepted (%d bytes written)", rec.Body.Len())
 	}
 }

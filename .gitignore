@@ -98,6 +98,10 @@ stitch-screenshots/
 
 # runtime data (test runs)
 /.9routerx-run/
+/benchmark/results/*
+!/benchmark/results/*/
+/benchmark/results/*/*
+!/benchmark/results/*/SUMMARY.md
 
 # UI audit capture output (screenshots + geometry JSONL) — local evidence only
 /audit-screens/

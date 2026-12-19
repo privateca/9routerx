@@ -2,11 +2,13 @@
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
   import { onMount } from 'svelte'
+  import { parseModelTestVerdict, type ModelTestVerdict } from '../connections/modelCheckAll'
   import { notifications } from '../../lib/notifications'
-  import { api, getStoredAPIKey, type APIKey, type ProviderConnection, type Settings } from '../../api/client'
+  import { api, formatApiError, getStoredAPIKey, type APIKey, type ProviderConnection, type Settings } from '../../api/client'
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import { copyToClipboard } from '../../lib/clipboard'
   import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+  import { createProviderStrategy } from '../../lib/providerStrategyState.svelte'
   import { parseCustomModelsResponse, subscribeCustomModelsChanged } from '../../lib/customModels'
   import type { ProviderCatalogItem } from '../../lib/providers'
   import Badge from '../../lib/ui/Badge.svelte'
@@ -31,7 +33,6 @@
     kind,
     connections = [],
     apiKeys = [],
-    settings = {},
     onBack,
     onRefresh
   }: Props = $props()
@@ -61,53 +62,7 @@
   let kindTitle = $derived(KIND_LABELS[kind] || MEDIA_KIND_INFO[kind]?.title || kind)
   let parentPath = $derived(KIND_PATHS[kind] || `/dashboard/media-providers/${kind}`)
 
-  // Strategy & Round Robin
-  let isRoundRobin = $state(false)
-  let stickyLimit = $state('1')
-
-  $effect(() => {
-    const strategy = settings?.providerStrategies?.[provider.id]
-    isRoundRobin = strategy?.fallbackStrategy === 'round-robin'
-    stickyLimit = String(strategy?.stickyRoundRobinLimit ?? 1)
-  })
-
-  async function toggleRoundRobin() {
-    isRoundRobin = !isRoundRobin
-    const current = settings?.providerStrategies || {}
-    const updated = {
-      ...current,
-      [provider.id]: {
-        ...(current[provider.id] || {}),
-        fallbackStrategy: isRoundRobin ? 'round-robin' : 'priority',
-        stickyRoundRobinLimit: Number(stickyLimit) || 1
-      }
-    }
-    try {
-      await api.updateSettings({ providerStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to toggle round robin', e)
-    }
-  }
-
-  async function handleStickyLimitChange() {
-    if (!isRoundRobin) return
-    const current = settings?.providerStrategies || {}
-    const updated = {
-      ...current,
-      [provider.id]: {
-        ...(current[provider.id] || {}),
-        fallbackStrategy: 'round-robin',
-        stickyRoundRobinLimit: Number(stickyLimit) || 1
-      }
-    }
-    try {
-      await api.updateSettings({ providerStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to update sticky limit', e)
-    }
-  }
+  const strategy = createProviderStrategy(() => provider)
 
   // Connections state
   let providerConns = $derived(connections.filter((c) => c.provider === provider.id))
@@ -242,14 +197,22 @@
     }
     loadCustom()
     const unsub = subscribeCustomModelsChanged(loadCustom)
-    return unsub
+    const checks = new AbortController()
+    modelChecks = checks
+    testingModels = {}
+    modelTestResults = {}
+    return () => {
+      checks.abort()
+      unsub()
+    }
   })
   let selectedVoice = $state('alloy')
   let ttsResponseFormat = $state('json')
   let sttResponseFormat = $state('json')
   let copiedModelId = $state<string | null>(null)
-  let testingModelId = $state<string | null>(null)
-  let modelTestResults = $state<Record<string, { ok: boolean; error?: string; note?: string; latency?: number }>>({})
+  let modelChecks: AbortController
+  let testingModels = $state<Record<string, boolean>>({})
+  let modelTestResults = $state<Record<string, ModelTestVerdict & { latency?: number }>>({})
 
   $effect(() => {
     if (mediaModels.length > 0 && !selectedModelId) {
@@ -275,23 +238,25 @@
 
   async function handleTestModel(modelId: string) {
     const full = resolveQualifiedModel(modelId)
-    testingModelId = modelId
+    const { signal } = modelChecks
+    testingModels[modelId] = true
+    delete modelTestResults[modelId]
     const start = performance.now()
     try {
       // The kind picks the endpoint the probe travels on, exactly like the Run
       // button below it — probing a System One model through chat completions
       // is what made this button fail while the button beside it worked.
-      const res = await api.testModel(full, kind)
+      const res = await api.testModel(full, kind, signal)
+      if (signal.aborted) return
       modelTestResults[modelId] = {
-        ok: res.ok,
-        error: res.error,
-        note: res.note,
+        ...parseModelTestVerdict(res),
         latency: res.latencyMs ?? Math.round(performance.now() - start),
       }
     } catch (err) {
-      modelTestResults[modelId] = { ok: false, error: err instanceof Error ? err.message : 'Error', latency: Math.round(performance.now() - start) }
+      if (signal.aborted) return
+      modelTestResults[modelId] = { status: 'skipped', error: formatApiError(err, 'Model test failed') }
     } finally {
-      testingModelId = null
+      if (!signal.aborted) delete testingModels[modelId]
     }
   }
 
@@ -618,7 +583,7 @@
       if (err instanceof DOMException && err.name === 'AbortError') {
         exampleResponse = 'Test canceled.'
       } else {
-        exampleResponse = `Error: ${err instanceof Error ? err.message : String(err)}`
+        exampleResponse = `Error: ${formatApiError(err)}`
       }
       exampleLatency = Math.round(performance.now() - start)
     } finally {
@@ -707,7 +672,7 @@
 
   <!-- 3. Connections Card / NoAuthProxyCard -->
   {#if provider.noAuth}
-    <NoAuthProxyCard providerId={provider.id} />
+    <NoAuthProxyCard {strategy} />
   {:else}
     <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
@@ -719,23 +684,25 @@
               type="button"
               role="switch"
               aria-label={t('Toggle Round Robin')}
-              aria-checked={isRoundRobin}
-              onclick={toggleRoundRobin}
-              class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin
+              aria-checked={strategy.state.roundRobin}
+              onclick={strategy.toggle}
+              disabled={strategy.state.busy}
+              class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {strategy.state.roundRobin
                 ? 'border-transparent bg-brand-500 shadow-[inset_0_1px_3px_rgba(0,0,0,0.25)]'
                 : 'border-border-subtle bg-surface-3 shadow-[var(--9x-inset-rest)]'} w-11 h-6"
             >
-              <span class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {isRoundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"></span>
+              <span class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {strategy.state.roundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"></span>
             </button>
           </div>
-          {#if isRoundRobin}
+          {#if strategy.state.roundRobin}
             <div class="flex flex-wrap items-center gap-1.5 ml-2">
               <span class="text-xs text-text-muted">{t('Sticky:')}</span>
               <input
                 type="number"
                 min="1"
-                bind:value={stickyLimit}
-                onchange={handleStickyLimitChange}
+                bind:value={strategy.state.sticky}
+                disabled={strategy.state.busy}
+                onchange={(e) => strategy.changeSticky(e.currentTarget.valueAsNumber)}
                 class="w-16 px-2 py-1 text-xs border border-border rounded-md bg-background text-text-main focus:outline-none focus:border-brand-500"
               />
             </div>
@@ -832,29 +799,29 @@
             {@const verdict = modelTestResults[m.id]}
             <div
               class="group px-3 py-2 rounded-lg border flex items-center gap-2 hover:bg-sidebar/50
-                {verdict?.ok ? 'border-green-500/40' : verdict ? 'border-red-500/40' : 'border-border'}"
+                {verdict?.status === 'ok' ? 'border-green-500/40' : verdict?.status === 'error' ? 'border-red-500/40' : verdict ? 'border-amber-500/40' : 'border-border'}"
             >
               <span
                 class="material-symbols-outlined text-base text-text-muted"
-                style="color: {verdict?.ok ? '#22c55e' : verdict ? '#ef4444' : 'inherit'}"
+                style="color: {verdict?.status === 'ok' ? '#22c55e' : verdict?.status === 'error' ? '#ef4444' : verdict ? '#f59e0b' : 'inherit'}"
               >
-                {verdict?.ok ? 'check_circle' : verdict ? 'cancel' : 'smart_toy'}
+                {verdict?.status === 'ok' ? 'check_circle' : verdict?.status === 'error' ? 'cancel' : verdict ? 'help' : 'smart_toy'}
               </span>
               <div class="flex flex-col gap-1 min-w-0">
                 <code class="text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded">{m.id}</code>
                 <span class="text-[9px] text-text-muted/70 italic pl-1">{m.name || m.id}</span>
                 {#if verdict}
                   <span
-                    class="text-[9px] pl-1 max-w-[220px] truncate {verdict.ok
+                    class="text-[9px] pl-1 max-w-[220px] truncate {verdict.status === 'ok'
                       ? 'text-green-600 dark:text-green-400'
-                      : verdict.error
+                      : verdict.status === 'error'
                         ? 'text-red-500'
                         : 'text-amber-500'}"
-                    title={verdict.error || verdict.note || ''}
+                    title={verdict.error || ''}
                   >
-                    {verdict.ok
-                      ? `${verdict.latency ?? 0} ms${verdict.note ? ` · ${verdict.note}` : ''}`
-                      : verdict.error || verdict.note || 'Test failed'}
+                    {verdict.status === 'ok'
+                      ? `${verdict.latency ?? 0} ms${verdict.error ? ` · ${verdict.error}` : ''}`
+                      : verdict.status === 'skipped' ? 'Skipped — ' + verdict.error : verdict.error || 'Test failed'}
                   </span>
                 {/if}
               </div>
@@ -862,11 +829,11 @@
                 <button
                   type="button"
                   onclick={() => handleTestModel(m.id)}
-                  disabled={testingModelId === m.id}
+                  disabled={testingModels[m.id]}
                   class="p-1 hover:bg-surface-2 rounded text-text-muted hover:text-primary transition-colors cursor-pointer disabled:cursor-not-allowed"
-                  title={verdict?.error || (verdict?.ok ? `Test passed in ${verdict.latency ?? 0} ms` : 'Test Model')}
+                  title={verdict?.error || (verdict?.status === 'ok' ? `Test passed in ${verdict.latency ?? 0} ms` : 'Test Model')}
                 >
-                  <span class="material-symbols-outlined text-sm {testingModelId === m.id ? 'animate-spin' : ''}">science</span>
+                  <span class="material-symbols-outlined text-sm {testingModels[m.id] ? 'animate-spin' : ''}">science</span>
                 </button>
                 <button
                   type="button"

@@ -53,7 +53,7 @@ echo ""
 # Step 1: Mock upstream
 echo -e "${GREEN}[1/5] Starting mock upstream on :$MOCK_PORT...${NC}"
 cd "$GO_PROXY_DIR"
-MOCK_PORT=$MOCK_PORT go run "$GO_PROXY_DIR/benchmark/mock_upstream.go" &
+MOCK_PORT=$MOCK_PORT go run ./benchmark mock &
 MOCK_PID=$!
 sleep 2
 
@@ -115,7 +115,7 @@ echo "  Benchmark DB ready."
 # Step 3: Build & start Go proxy
 echo -e "${GREEN}[3/5] Building Go proxy...${NC}"
 cd "$GO_PROXY_DIR"
-go build -o /tmp/9router-bench-go "$GO_PROXY_DI./cmd/9routerx/"
+go build -o /tmp/9router-bench-go "$GO_PROXY_DIR/cmd/9routerx/"
 DATA_DIR="$BENCH_DB_DIR" PORT=$GO_PORT /tmp/9router-bench-go &
 GO_PID=$!
 sleep 1

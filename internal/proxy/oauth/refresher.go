@@ -18,6 +18,10 @@ type TokenResult struct {
 	Scope        string
 	ProjectID    string // provider-specific extra field
 	APIKey       string
+	// ProviderSpecificData carries provider fields the refresh response
+	// updates (ChatGPT's earliestRefreshAt and scopes), merged into the
+	// stored connection by the caller.
+	ProviderSpecificData map[string]any
 }
 
 // Params holds all inputs for a refresh call.

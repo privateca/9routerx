@@ -224,17 +224,6 @@ func zenHeaders(cfg *providers.ProviderConfig, session string, stream bool, free
 	return headers
 }
 
-// zenFreePrefix reports the inference-gate prefix a free model's lane travels
-// on. Chat and Responses live under the v2 gate's OpenAI-compatible surface
-// (/inference/openai/v1); the Messages endpoint was never migrated — the v2
-// prefix 404s it — so a free id on the messages lane keeps the legacy
-// /inference/v1 prefix, which still serves POST /messages.
-func zenFreePrefix(lanePath string) string {
-	if lanePath == zenMessagesPath {
-		return "/inference/v1"
-	}
-	return "/inference/openai/v1"
-}
 
 func zenAuthHeaders(apiKey string) map[string]string {
 	return map[string]string{"x-api-key": apiKey}

@@ -18,6 +18,10 @@ import (
 // email) as the node label — see #<issue>.
 var legacyProviderIDs = map[string]string{
 	"ollama-cloud": "ollama",
+	// Baidu Yiyan was stored as muse-web before the yiyan-web rename. The old
+	// id stays a request alias, but stored connections must move to the
+	// canonical id or they disappear from the provider lookup.
+	"muse-web": "yiyan-web",
 }
 
 // MigrateLegacyProviderIDs rewrites providerConnections rows stuck on a

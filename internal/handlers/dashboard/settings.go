@@ -24,6 +24,9 @@ import (
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlers/chat"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/keikey"
+	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/piivault"
 	"9routerx/proxy/internal/proxy"
 	"9routerx/proxy/internal/proxy/executor"
@@ -51,6 +54,24 @@ const (
 // protectedSettingKeys may never be written by the dashboard client — matches
 // Next's PROTECTED_SETTING_KEYS (the hashed password lives in settings too).
 var protectedSettingKeys = []string{"password", "mitmSudoEncrypted"}
+
+// authSettingKeys change who can reach the dashboard, so a scoped access token
+// may only write them with the admin scope: a write token that could flip
+// requireLogin off, replace the TOTP enrollment or rewrite the OIDC settings
+// would turn its limited grant into the whole install.
+var authSettingKeys = []string{
+	"requireLogin", "authMode", "ssoType", "totp",
+	"oidcIssuerUrl", "oidcClientId", "oidcClientSecret",
+	"samlEntryPoint", "samlCert",
+}
+
+// callerMayWriteAuthSettings reports whether the request may change
+// authSettingKeys. A session, the CLI token or the open-install caller carries
+// no access token; the admin scope is the session's equal.
+func callerMayWriteAuthSettings(repo *db.Repo, r *http.Request) bool {
+	scope, ok := middleware.AccessTokenScope(repo, r)
+	return !ok || scope == db.DashboardTokenScopeAdmin
+}
 
 // writePlainError answers with Next's flat { error: "message" } shape instead of
 // the OpenAI-style envelope, because the dashboard UI reads data.error as text.
@@ -92,6 +113,17 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		updates = map[string]any{}
 	}
 
+	// Authentication-critical settings are the admin scope's to write; refuse
+	// before anything (a password change included) is persisted.
+	if !callerMayWriteAuthSettings(h.Repo, r) {
+		for _, key := range authSettingKeys {
+			if _, ok := updates[key]; ok {
+				handlerutil.WriteJSONErrorCode(w, http.StatusForbidden, "forbidden", "Admin scope required to change "+key)
+				return
+			}
+		}
+	}
+
 	// Password change carries current/new instead of a direct `password` write.
 	if _, wantsPasswordChange := updates["newPassword"]; wantsPasswordChange {
 		newPassword, _ := updates["newPassword"].(string)
@@ -105,6 +137,11 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		if err := h.changeDashboardPassword(currentPassword, newPassword); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusUnauthorized, err.Error())
 			return
+		}
+		// The rotation revoked every earlier session, this caller's included:
+		// hand it a fresh cookie so the dashboard it is using stays usable.
+		if token, err := auth.Sign(auth.Secret(), time.Now()); err == nil {
+			auth.SetCookie(w, r, token)
 		}
 	} else {
 		delete(updates, "currentPassword")
@@ -161,11 +198,8 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	h.recordAudit(r, AuditActionUpdateSettings, "",
 		map[string]any{"keys": auditSettingsKeys(current)},
 		map[string]any{"keys": auditSettingsKeys(updates)})
-	// comboStrategies merges per combo instead of replacing the whole map: two
-	// tabs editing different combos would otherwise overwrite each other, and
-	// the map is keyed by name, so a wholesale replace also resurrects entries
-	// the other tab deleted. A null entry is the tombstone that removes one.
-	if err := h.Repo.UpdateSettingsRawMergingComboStrategies(updates); err != nil {
+	// Merge provider PATCHes and combo edits under the settings write lock.
+	if err := h.Repo.UpdateDashboardSettings(updates, r.Method == http.MethodPatch); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -229,6 +263,9 @@ func (h *DashboardHandler) HandleExportDatabase(w http.ResponseWriter, r *http.R
 
 	nowStr := time.Now().Format("2006-01-02")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="9routerx-backup-%s.json"`, nowStr))
+	// The body is the whole credential store, so no cache may keep it: without
+	// an explicit directive a shared proxy could replay it to another caller.
+	noStore(w)
 	handlerutil.WriteJSONIndented(w, http.StatusOK, payload)
 }
 
@@ -287,8 +324,9 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 	password, _ := payload["password"].(string)
 	delete(payload, "password")
 
-	if !trustedRequest(r) && !h.verifyDashboardPassword(password) &&
-		!h.verifyDashboardPassword(r.Header.Get(passwordHeader)) {
+	if !trustedRequest(r) &&
+		!h.stepUpPasswordAccepted(r, password) &&
+		!h.stepUpPasswordAccepted(r, r.Header.Get(passwordHeader)) {
 		writePlainError(w, http.StatusUnauthorized, "Invalid password")
 		return
 	}
@@ -309,7 +347,8 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSON(w, http.StatusOK, report)
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
+	report["success"] = true
+	handlerutil.WriteJSON(w, http.StatusOK, report)
 }
 
 // HandleProxyTest handles POST /api/settings/proxy-test: HEAD a test URL
@@ -435,7 +474,11 @@ func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword 
 	if err != nil {
 		return err
 	}
-	return h.Repo.UpdateSettingsRaw(map[string]any{"password": string(hashed)})
+	// A rotation invalidates every session issued before it, so a stolen
+	// cookie dies with the credential it was minted from. Persisted like
+	// logout's floor, or a restart would resurrect the revoked tokens.
+	floor := auth.RevokeSessionsAt(time.Now())
+	return h.Repo.UpdateSettingsRaw(map[string]any{"password": string(hashed), "sessionRevokedBefore": floor})
 }
 
 // verifyDashboardPassword mirrors Next's verifyDashboardPassword: a stored
@@ -473,10 +516,35 @@ func (h *DashboardHandler) exportAuthorized(r *http.Request) bool {
 	if trustedRequest(r) {
 		return true
 	}
-	if h.verifyDashboardPassword(r.Header.Get(passwordHeader)) {
+	if h.stepUpPasswordAccepted(r, r.Header.Get(passwordHeader)) {
 		return true
 	}
 	return auth.SessionValid(r) || !auth.RequireLogin(h.Repo)
+}
+
+// stepUpPasswordAccepted verifies a re-typed dashboard password on a
+// password-header/body step-up path and applies the login route's remote
+// gates: the well-known default is refused from a non-local caller, and a
+// tunnel whose dashboard access is disabled is refused outright. Without them
+// the step-up accepted the default password from anywhere, the one credential
+// the login route already refuses remotely.
+func (h *DashboardHandler) stepUpPasswordAccepted(r *http.Request, password string) bool {
+	if password == "" {
+		return false
+	}
+	// The step-up checks the same secret as /api/auth/login, so it shares that
+	// route's per-client lockout: otherwise the login route stops guessing
+	// after five failures while this one verifies bcrypt without limit.
+	ip := auth.LoginClientIP(r)
+	if locked, _ := auth.ReserveLoginAttempt(ip); locked {
+		return false
+	}
+	if !h.verifyDashboardPassword(password) {
+		return false
+	}
+	auth.RecordLoginSuccess(ip)
+	raw := settingsOrEmpty(h)
+	return !auth.TunnelLoginBlocked(r, raw) && !mustChangeDefaultPassword(r, raw)
 }
 
 // sanitizeSettings copies settings and drops secrets, exposing `hasPassword`
@@ -573,6 +641,7 @@ func sanitizeSettings(raw map[string]any) map[string]any {
 	for _, key := range secretSettingKeys {
 		delete(out, key)
 	}
+	sanitizeTOTPSetting(out)
 	sanitizeNavVisibility(out)
 	sanitizeDisplayCurrency(out)
 	sanitizeBackgroundAnimation(out)
@@ -602,6 +671,26 @@ func sanitizeBackgroundAnimation(settings map[string]any) {
 	default:
 		settings[backgroundAnimationSettingKey] = DefaultBackgroundAnimation
 	}
+}
+
+// sanitizeTOTPSetting keeps the enrollment state (enabled/enrolledAt) the
+// dashboard may show but drops the shared secret and the backup-code hashes:
+// GET /api/settings is admitted for a read-scoped token, and that blob is the
+// second factor itself.
+func sanitizeTOTPSetting(out map[string]any) {
+	blob, ok := out["totp"].(map[string]any)
+	if !ok {
+		return
+	}
+	kept := make(map[string]any, len(blob))
+	for k, v := range blob {
+		switch k {
+		case "secret", "backupCodes", "lastUsedStep":
+			continue
+		}
+		kept[k] = v
+	}
+	out["totp"] = kept
 }
 
 // stripSecretSettings copies settings and drops every secret key, reusing
@@ -644,19 +733,146 @@ func readSettingsSecrets(tx *sql.Tx) (map[string]any, error) {
 	return secrets, nil
 }
 
+// ConnectionSecretExport carries the three sealed column pairs for one
+// provider connection. The values are opaque TEXT copied verbatim: the backup
+// must never hold a decrypted credential, and a restore may run on a machine
+// whose key differs from the source's.
+type ConnectionSecretExport struct {
+	ID                string `json:"id"`
+	SecretWrappedDEK  string `json:"secretWrappedDEK"`
+	SecretCiphertext  string `json:"secretCiphertext"`
+	TokenWrappedDEK   string `json:"tokenWrappedDEK"`
+	TokenCiphertext   string `json:"tokenCiphertext"`
+	RefreshWrappedDEK string `json:"refreshWrappedDEK"`
+	RefreshCiphertext string `json:"refreshCiphertext"`
+}
+
+// slots returns the non-empty sealed pairs in the fixed vault order.
+func (c ConnectionSecretExport) slots() []struct{ name, wrapped, ciphertext string } {
+	out := []struct{ name, wrapped, ciphertext string }{}
+	for _, s := range []struct{ name, wrapped, ciphertext string }{
+		{db.SlotSecret, c.SecretWrappedDEK, c.SecretCiphertext},
+		{db.SlotToken, c.TokenWrappedDEK, c.TokenCiphertext},
+		{db.SlotRefresh, c.RefreshWrappedDEK, c.RefreshCiphertext},
+	} {
+		if s.wrapped != "" || s.ciphertext != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// parseConnectionSecrets reads the optional sealed-credential section. Older
+// backups have none, and a malformed entry is skipped rather than failing the
+// whole restore.
+func parseConnectionSecrets(payload map[string]any) []ConnectionSecretExport {
+	items, _ := payload["connectionSecrets"].([]any)
+	out := make([]ConnectionSecretExport, 0, len(items))
+	for _, item := range items {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		id := stringValue(row["id"])
+		if id == "" {
+			continue
+		}
+		out = append(out, ConnectionSecretExport{
+			ID:                id,
+			SecretWrappedDEK:  stringValue(row["secretWrappedDEK"]),
+			SecretCiphertext:  stringValue(row["secretCiphertext"]),
+			TokenWrappedDEK:   stringValue(row["tokenWrappedDEK"]),
+			TokenCiphertext:   stringValue(row["tokenCiphertext"]),
+			RefreshWrappedDEK: stringValue(row["refreshWrappedDEK"]),
+			RefreshCiphertext: stringValue(row["refreshCiphertext"]),
+		})
+	}
+	return out
+}
+
+// restoreConnectionSecrets re-seals each backed-up slot under this install's
+// key. A slot that cannot be opened is kept verbatim: losing it would be worse
+// than leaving it encrypted with the source machine's key, because the source
+// key can still be supplied on a later restore.
+func (h *DashboardHandler) restoreConnectionSecrets(tx *sql.Tx, entries []ConnectionSecretExport, dryRun bool) (slots, reSealed, wouldReSeal, unreadable int) {
+	v := h.Repo.Vault()
+	enabled := v != nil && v.Enabled()
+	for _, entry := range entries {
+		entryUnreadable := 0
+		for _, slot := range entry.slots() {
+			slots++
+			if dryRun {
+				if enabled {
+					if _, err := v.Open(slot.wrapped, slot.ciphertext); err == nil {
+						wouldReSeal++
+						continue
+					}
+				}
+				entryUnreadable++
+				unreadable++
+				continue
+			}
+
+			if enabled {
+				plain, err := v.Open(slot.wrapped, slot.ciphertext)
+				if err == nil {
+					wrapped, ciphertext, sealErr := v.Seal(plain)
+					if sealErr == nil {
+						if writeErr := h.Repo.SetConnectionSealedTx(tx, entry.ID, slot.name, wrapped, ciphertext); writeErr == nil {
+							reSealed++
+							continue
+						}
+					}
+				}
+			}
+
+			entryUnreadable++
+			unreadable++
+			if err := h.Repo.SetConnectionSealedTx(tx, entry.ID, slot.name, slot.wrapped, slot.ciphertext); err != nil {
+				log.Warn("vault", "restore could not keep an encrypted credential", "connection", entry.ID, "slot", slot.name, "error", err)
+			}
+		}
+		if entryUnreadable > 0 {
+			log.Warn("vault", "restored credential is still encrypted with another machine's key",
+				"connection", entry.ID, "slots", entryUnreadable)
+		}
+	}
+	return slots, reSealed, wouldReSeal, unreadable
+}
+
+// protectExportSlot keeps plaintext out of a backup. A sealed column normally
+// holds a wrapped DEK plus ciphertext; a ciphertext-only slot is the vault's
+// legacy plaintext passthrough. Re-seal it when this install has a key, and drop
+// it otherwise (a no-vault backup keeps credentials in the data column).
+func protectExportSlot(h *DashboardHandler, wrapped, ciphertext string) (string, string, error) {
+	if wrapped != "" || ciphertext == "" {
+		return wrapped, ciphertext, nil
+	}
+	v := h.Repo.Vault()
+	if v == nil || !v.Enabled() {
+		return "", "", nil
+	}
+	newWrapped, newCiphertext, err := v.Seal(ciphertext)
+	if err != nil {
+		return "", "", fmt.Errorf("seal exported credential: %w", err)
+	}
+	return newWrapped, newCiphertext, nil
+}
+
 // databaseExport is the backup payload shape shared with the Next dashboard so
 // a backup taken on one runtime restores on the other.
 type databaseExport struct {
-	Settings            map[string]any   `json:"settings,omitempty"`
-	ProviderConnections []map[string]any `json:"providerConnections"`
-	ProviderNodes       []map[string]any `json:"providerNodes"`
-	ProxyPools          []map[string]any `json:"proxyPools"`
-	APIKeys             []map[string]any `json:"apiKeys"`
-	Combos              []map[string]any `json:"combos"`
-	ModelAliases        map[string]any   `json:"modelAliases"`
-	CustomModels        []any            `json:"customModels"`
-	MitmAlias           map[string]any   `json:"mitmAlias"`
-	Pricing             map[string]any   `json:"pricing"`
+	Settings            map[string]any           `json:"settings,omitempty"`
+	ProviderConnections []map[string]any         `json:"providerConnections"`
+	ConnectionSecrets   []ConnectionSecretExport `json:"connectionSecrets,omitempty"`
+	ProviderNodes       []map[string]any         `json:"providerNodes"`
+	ProxyPools          []map[string]any         `json:"proxyPools"`
+	APIKeys             []map[string]any         `json:"apiKeys"`
+	Combos              []map[string]any         `json:"combos"`
+	ModelAliases        map[string]any           `json:"modelAliases"`
+	CustomModels        []any                    `json:"customModels"`
+	MitmAlias           map[string]any           `json:"mitmAlias"`
+	Pricing             map[string]any           `json:"pricing"`
 }
 
 // queryer is the read surface shared by *sql.DB and *sql.Tx, so the export
@@ -711,6 +927,37 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 		normalizeBool(row, "isActive")
 	}
 
+	secrets, err := selectRows(tx,
+		`SELECT id, secretWrappedDEK, secretCiphertext, tokenWrappedDEK, tokenCiphertext, refreshWrappedDEK, refreshCiphertext FROM providerConnections`)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range secrets {
+		entry := ConnectionSecretExport{ID: stringValue(row["id"])}
+		entry.SecretWrappedDEK = stringValue(row["secretWrappedDEK"])
+		entry.SecretCiphertext = stringValue(row["secretCiphertext"])
+		entry.TokenWrappedDEK = stringValue(row["tokenWrappedDEK"])
+		entry.TokenCiphertext = stringValue(row["tokenCiphertext"])
+		entry.RefreshWrappedDEK = stringValue(row["refreshWrappedDEK"])
+		entry.RefreshCiphertext = stringValue(row["refreshCiphertext"])
+		entry.SecretWrappedDEK, entry.SecretCiphertext, err = protectExportSlot(h, entry.SecretWrappedDEK, entry.SecretCiphertext)
+		if err != nil {
+			return nil, err
+		}
+		entry.TokenWrappedDEK, entry.TokenCiphertext, err = protectExportSlot(h, entry.TokenWrappedDEK, entry.TokenCiphertext)
+		if err != nil {
+			return nil, err
+		}
+		entry.RefreshWrappedDEK, entry.RefreshCiphertext, err = protectExportSlot(h, entry.RefreshWrappedDEK, entry.RefreshCiphertext)
+		if err != nil {
+			return nil, err
+		}
+		if len(entry.slots()) == 0 {
+			continue
+		}
+		out.ConnectionSecrets = append(out.ConnectionSecrets, entry)
+	}
+
 	if out.ProviderNodes, err = selectRows(tx,
 		`SELECT id, type, name, data, createdAt, updatedAt,
 		        rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, quotaResetId,
@@ -737,10 +984,17 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 		normalizeBool(row, "isActive")
 	}
 
+	// Every governance column travels: a restore that dropped the expiry,
+	// plan, daily cost ceiling, IP whitelist, permissions, or request cap
+	// would bring the key back unrestricted while reporting success.
 	if out.APIKeys, err = selectRows(tx,
 		`SELECT id, key, keyHash, lookupHash, keyDisplay, name, machineId, isActive, createdAt,
 		        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
-		        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff
+		        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff,
+		        expiresAt, lastUsedAt, usedCount, metadata, quotaResetId, planId,
+		        dailyCostLimit, costSpent, costDay, ipWhitelist, systemPrompt,
+		        permissions, requestLimit, usedRequests, requestResetInterval,
+		        requestResetAt, billingTeamId, hiddenModels
 		   FROM apiKeys`); err != nil {
 		return nil, err
 	}
@@ -774,7 +1028,9 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 	}
 
 	if out.Combos, err = selectRows(tx,
-		`SELECT id, name, kind, models, matchRules, createdAt, updatedAt FROM combos`); err != nil {
+		`SELECT id, name, kind, models, matchRules, createdAt, updatedAt,
+		        budgetLimitMicros, budgetPeriod
+		   FROM combos`); err != nil {
 		return nil, err
 	}
 	for _, row := range out.Combos {
@@ -898,6 +1154,12 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		}
 	}
 
+	// The sealed pairs are restored in the same transaction as the rows they
+	// belong to: SetConnectionSealedTx is a pure UPDATE, so it must see the
+	// INSERT above and must roll back with it.
+	connectionSecrets := parseConnectionSecrets(payload)
+	secretSlots, reSealed, wouldReSeal, unreadableSecrets := h.restoreConnectionSecrets(tx, connectionSecrets, dryRun)
+
 	nodes, _ := payload["providerNodes"].([]any)
 	for _, item := range nodes {
 		n, ok := item.(map[string]any)
@@ -958,8 +1220,12 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		if _, err := tx.Exec(
 			`INSERT OR REPLACE INTO apiKeys(id, key, keyHash, lookupHash, keyDisplay, name, machineId, isActive, createdAt,
 			        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
-			        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff,
+			        expiresAt, lastUsedAt, usedCount, metadata, quotaResetId, planId,
+			        dailyCostLimit, costSpent, costDay, ipWhitelist, systemPrompt,
+			        permissions, requestLimit, usedRequests, requestResetInterval,
+			        requestResetAt, billingTeamId, hiddenModels)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			k["id"], k["key"],
 			// The verifier and its index travel with the row: a restore that
 			// kept only the sentinel `key` would bring back a key that can no
@@ -984,6 +1250,20 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			intDefault(k["limitMicros"], 0), intDefault(k["limitTokens"], 0),
 			stringDefault(k["budgetPeriod"], ""), intDefault(k["alertPct"], 0),
 			boolToInt(k["hardCutoff"]),
+			// The governance columns travel for the same reason. A payload
+			// written before they existed carries none of them, which
+			// restores the column defaults — the state such a database
+			// actually had.
+			stringDefault(k["expiresAt"], ""), stringDefault(k["lastUsedAt"], ""),
+			intDefault(k["usedCount"], 0), stringDefault(k["metadata"], ""),
+			intDefault(k["quotaResetId"], 0), stringDefault(k["planId"], ""),
+			floatDefault(k["dailyCostLimit"], 0), floatDefault(k["costSpent"], 0),
+			stringDefault(k["costDay"], ""), stringDefault(k["ipWhitelist"], ""),
+			stringDefault(k["systemPrompt"], ""), stringDefault(k["permissions"], ""),
+			intDefault(k["requestLimit"], 0), intDefault(k["usedRequests"], 0),
+			intDefault(k["requestResetInterval"], 0),
+			stringDefault(k["requestResetAt"], ""),
+			stringDefault(k["billingTeamId"], ""), stringDefault(k["hiddenModels"], ""),
 		); err != nil {
 			return nil, err
 		}
@@ -1012,9 +1292,16 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			rules = []byte("[]")
 		}
 		if _, err := tx.Exec(
-			`INSERT OR REPLACE INTO combos(id, name, kind, models, matchRules, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT OR REPLACE INTO combos(id, name, kind, models, matchRules, createdAt, updatedAt,
+			        budgetLimitMicros, budgetPeriod)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c["id"], c["name"], stringDefault(c["kind"], nil), string(models), string(rules),
 			stringDefault(c["createdAt"], nowISO()), stringDefault(c["updatedAt"], nowISO()),
+			// The combo spending ceiling travels too: dropping it would
+			// restore the combo with no budget while the dashboard still
+			// showed one set. Older payloads carry neither column and
+			// restore the defaults.
+			intDefault(c["budgetLimitMicros"], 0), stringDefault(c["budgetPeriod"], ""),
 		); err != nil {
 			return nil, err
 		}
@@ -1035,6 +1322,14 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 
 	report := importReport(payload)
 	report["warnings"] = headerLimitWarnings(payload)
+	report["vaultRestore"] = map[string]any{
+		"fromBackup":     len(connectionSecrets) > 0,
+		"slots":          secretSlots,
+		"reSealed":       reSealed,
+		"wouldReSeal":    wouldReSeal,
+		"unreadable":     unreadableSecrets,
+		"needsSourceKey": unreadableSecrets > 0,
+	}
 	if dryRun {
 		// Roll back rather than commit: the deferred Rollback above is what
 		// undoes every statement, so the report describes real work that was
@@ -1044,6 +1339,26 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if len(connectionSecrets) > 0 {
+		if _, plaintext, err := h.Repo.VaultCounts(ctx); err == nil {
+			report["vaultRestore"].(map[string]any)["plaintextCount"] = plaintext
+		} else {
+			log.Warn("vault", "restore could not read the vault status", "error", err)
+		}
+	}
+	// The restore replaced apiKeys wholesale, so cached verifications may
+	// belong to keys it deleted, disabled or rewrote. Drop them now: the
+	// middleware re-arms an entry's TTL on every request, so a stale row would
+	// never age out while the key stays in use.
+	keikey.DefaultAuthCache().Clear()
+	// A backup can predate a logout, and boot seeds the revocation floor from
+	// settings. Stamp a fresh one so a session an operator already killed
+	// cannot verify again after a restart. A persistence failure leaves the
+	// in-memory floor active for this run, like logout's.
+	floor := auth.RevokeSessionsAt(time.Now())
+	if err := h.Repo.UpdateSettingsRaw(map[string]any{"sessionRevokedBefore": floor}); err != nil {
+		log.Warn("auth", "restore could not persist the session revocation floor", "error", err)
 	}
 	return report, nil
 }
@@ -1322,6 +1637,12 @@ func stringDefault(v any, fallback any) any {
 	return fallback
 }
 
+// stringValue narrows a decoded JSON value to a string, empty when absent.
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
 // nowISO returns a UTC RFC3339 timestamp for rows missing one.
 func nowISO() string {
 	return time.Now().UTC().Format(time.RFC3339)
@@ -1406,6 +1727,27 @@ func intDefault(v any, fallback int) int {
 	case int64:
 		if t >= 0 {
 			return int(t)
+		}
+	}
+	return fallback
+}
+
+// floatDefault is intDefault for the REAL governance columns (the daily
+// cost ceiling and its accumulator): a non-negative number passes through,
+// anything else restores as the fallback.
+func floatDefault(v any, fallback float64) float64 {
+	switch t := v.(type) {
+	case float64:
+		if t >= 0 {
+			return t
+		}
+	case int:
+		if t >= 0 {
+			return float64(t)
+		}
+	case int64:
+		if t >= 0 {
+			return float64(t)
 		}
 	}
 	return fallback

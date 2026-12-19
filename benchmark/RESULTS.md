@@ -1,109 +1,160 @@
-# 9Router Benchmark: Go Proxy vs Legacy Next.js
+# 9Router benchmark results
 
-> **Tool:** `hey` HTTP benchmarking tool
-> **Upstream:** Mock OpenAI-compatible server (5ms simulated latency)
-> **DB:** SQLite (WAL mode), shared between Go and Next.js
+> Every table below is a dated snapshot. **Historical** measurements are kept
+> for context and are not comparable with each other. **Current release facts**
+> are the only numbers safe to quote today.
 
-## Headline Results
+## Current release facts (v1.9.0, 2026-12-15)
 
-| Metric | Go Proxy | Legacy Next.js | Speedup |
+| Metric | 9RouterX | How measured |
+|---|---|---|
+| Binary size (linux-amd64) | **56 MB** (56,230,151 bytes) | `gh release download v1.9.0 -p 9routerx-linux-amd64`, then file size |
+| Runtime dependencies | None (single Go binary) | Native Go build, `CGO_ENABLED=0` |
+
+The release artifact is the source of truth for installation footprint. Older
+Go proxy builds were smaller, and quotes of those sizes are historical.
+
+## Gateway comparison (2026-12-16)
+
+Same host, same mock upstream (5 ms latency), same OpenAI-compatible load:
+500 requests per level, c1/10/50/100, both streaming and non-streaming, 100
+warm-up requests, median of 3 runs. Versions: 9RouterX 1.8.4 (latest npm release
+at run time; this repo was v1.9.0), OmniRoute 3.8.55, 9Router 0.6.3.
+
+| Metric (non-streaming) | 9RouterX | OmniRoute | 9Router |
 |---|---|---|---|
-| **Peak RPS (non-stream)** | 5,920 | 505 | **11.7x** |
-| **Peak RPS (stream)** | 5,437 | 429 | **12.6x** |
-| **Avg latency c=100** | 11ms | 108ms | **9.8x** |
-| **Memory (RSS)** | 42.5 MB | 270.9 MB | **6.4x lighter** |
-| **Binary size** | 16 MB | ~200 MB (node_modules) | **12.5x** |
-| **Startup time** | <100ms | ~3-5s | **30-50x** |
+| Install size on disk | 54 MB | 2033 MB | 63 MB |
+| Startup | 993 ms | 4457 ms | 4675 ms |
+| Idle RSS | 6.6 MB | 10.9 MB | 6.1 MB |
+| p50 at c1 | 81.3 ms | 350.9 ms | 12.7 ms |
+| Throughput at c10 | 23.4 req/s | 1 req/s | 190 req/s |
+| Throughput at c100 | 11.3 req/s | 0.4 req/s | 188.4 req/s |
+| p50 at c100 | 4417.4 ms | 11210.9 ms | 510.1 ms |
+| Failed at c100 (of 500) | 284 | 440 | 0 |
 
-## Non-Streaming (`POST /v1/chat/completions`, `stream: false`)
+9RouterX had the fastest startup and the smallest install, but lower sustained
+throughput than 9Router and 193/284 failures at c50/c100 in this default setup.
+Full per-level table: `benchmark/results/2026-12-16/SUMMARY.md`. Hardware: AMD
+Ryzen 5 7600X, 47.2 GB RAM, Windows 11, Go 1.27.5, Node.js 26.8.1. This measures
+gateway overhead against a mock upstream, not a live provider.
 
-| c | Go RPS | Go Avg | JS RPS | JS Avg | Speedup |
+## Historical benchmark: Go proxy vs legacy Next.js (2026-12-08)
+
+- **9RouterX version:** v1.8.0 (tagged 2026-12-07; commit range not recorded)
+- **Hardware:** not recorded in the original run
+- **Load generator:** [`hey`](https://github.com/rakyll/hey)
+- **Upstream:** mock OpenAI-compatible server, 5 ms simulated latency
+- **DB:** SQLite in WAL mode, shared between the Go proxy and Next.js
+- **Status:** historical. The legacy Next.js target is no longer the shipped
+  product, and these numbers were taken before the gateway benchmark harness.
+  Superseded by the 2026-12-16 gateway comparison above; kept for context only.
+
+### Headline results
+
+| Metric | Go proxy | Legacy Next.js | Speedup |
+|---|---|---|---|
+| Peak RPS (non-stream) | 5,920 | 505 | 11.7x |
+| Peak RPS (stream) | 5,437 | 429 | 12.6x |
+| Avg latency c=100 | 11 ms | 108 ms | 9.8x |
+| Memory (RSS) | 42.5 MB | 270.9 MB | 6.4x lighter |
+| Startup time | <100 ms | ~3–5 s | 30–50x |
+
+### Non-streaming (`POST /v1/chat/completions`, `stream: false`)
+
+| c | Go RPS | Go avg | JS RPS | JS avg | Speedup |
 |---|---|---|---|---|---|
-| 1 | 150 | 6.7ms | 104 | 9.6ms | 1.4x |
-| 5 | 811 | 6.1ms | 405 | 12.2ms | 2.0x |
-| 10 | 1,590 | 6.1ms | 413 | 23.3ms | 3.8x |
-| 25 | 3,192 | 6.6ms | 461 | 43.2ms | 6.9x |
-| 50 | 3,541 | 9.9ms | 499 | 61.2ms | 7.0x |
-| 100 | 5,920 | 11.2ms | 505 | 107.8ms | 11.7x |
+| 1 | 150 | 6.7 ms | 104 | 9.6 ms | 1.4x |
+| 5 | 811 | 6.1 ms | 405 | 12.2 ms | 2.0x |
+| 10 | 1,590 | 6.1 ms | 413 | 23.3 ms | 3.8x |
+| 25 | 3,192 | 6.6 ms | 461 | 43.2 ms | 6.9x |
+| 50 | 3,541 | 9.9 ms | 499 | 61.2 ms | 7.0x |
+| 100 | 5,920 | 11.2 ms | 505 | 107.8 ms | 11.7x |
 
-## Streaming (`POST /v1/chat/completions`, `stream: true`)
+### Streaming (`POST /v1/chat/completions`, `stream: true`)
 
-| c | Go RPS | Go Avg | JS RPS | JS Avg | Speedup |
+| c | Go RPS | Go avg | JS RPS | JS avg | Speedup |
 |---|---|---|---|---|---|
-| 1 | 145 | 6.9ms | 105 | 9.5ms | 1.3x |
-| 5 | 748 | 6.7ms | 417 | 11.8ms | 1.7x |
-| 10 | 1,492 | 6.7ms | 438 | 22.0ms | 3.4x |
-| 25 | 3,500 | 6.5ms | 467 | 42.2ms | 7.4x |
-| 50 | 3,521 | 9.8ms | 424 | 71.3ms | 8.3x |
-| 100 | 5,437 | 14.2ms | 429 | 133.3ms | 12.6x |
+| 1 | 145 | 6.9 ms | 105 | 9.5 ms | 1.3x |
+| 5 | 748 | 6.7 ms | 417 | 11.8 ms | 1.7x |
+| 10 | 1,492 | 6.7 ms | 438 | 22.0 ms | 3.4x |
+| 25 | 3,500 | 6.5 ms | 467 | 42.2 ms | 7.4x |
+| 50 | 3,521 | 9.8 ms | 424 | 71.3 ms | 8.3x |
+| 100 | 5,437 | 14.2 ms | 429 | 133.3 ms | 12.6x |
 
-## Memory Usage
+### Memory usage
 
 | Component | RSS |
 |---|---|
-| Go Proxy | **42.5 MB** |
-| Next.js (Node.js) | **270.9 MB** |
-| Ratio | **6.4x** (Next.js uses 6.4x more RAM) |
+| Go proxy | 42.5 MB |
+| Next.js (Node.js) | 270.9 MB |
+| Ratio | 6.4x (Next.js uses 6.4x more RAM) |
 
-## Key Observations
+### Key observations
 
-1. **Go proxy scales linearly** with concurrency — RPS increases as concurrency grows until mock upstream saturation.
-2. **Next.js caps at ~500 RPS** regardless of concurrency — Node.js single-threaded event loop bottleneck.
-3. **Latency stays flat for Go** (6-14ms) while Next.js climbs from 10ms to 133ms.
-4. **Memory efficiency**: Go uses 42MB vs Next.js 271MB — 6.4x less RAM.
-5. **Startup**: Go proxy starts in <100ms, Next.js takes 3-5 seconds.
+1. The Go proxy scaled with concurrency until the mock upstream saturated.
+2. Next.js capped at ~500 RPS regardless of concurrency, consistent with a
+   single-threaded Node.js event loop bottleneck.
+3. Go latency stayed flat (6–14 ms) while Next.js climbed from 10 ms to 133 ms.
+4. Go used 42.5 MB RSS against 270.9 MB for Next.js.
+5. Go started in under 100 ms; Next.js took 3–5 seconds.
 
-## Notes
+### Notes
 
-- Mock upstream has 5ms simulated latency to be realistic.
-- Both use same SQLite DB (WAL mode) for auth + model resolution.
-- Go proxy reads from SQLite per request (same as Next.js).
-- Go proxy: 82 unit tests passing, 7 packages.
-- Binary size: 16MB CGO-free, cross-compiles to any platform.
+- Mock upstream had 5 ms simulated latency.
+- Both servers used the same SQLite DB (WAL mode) for auth and model resolution.
+- The Go proxy read from SQLite per request, same as Next.js.
+- At the time: 82 unit tests passing across 7 packages.
 
-## How to Reproduce
+## Historical runner sample output (date, version and hardware not recorded)
 
-### Option A: Native Go Benchmark Runner (Recommended — Zero Dependencies)
+This table was produced by `benchmark/runner.go`, not by `hey`. It is a
+different load generator with a different request budget and success
+criteria, so its peak RPS is **not** comparable with the 5,920 RPS above.
+Regenerate it on the current release before quoting any number.
+
+| Concurrency | Total reqs | RPS | Avg latency | p50 | p95 | p99 | Max latency |
+|---|---|---|---|---|---|---|---|
+| 1 | 500 | 382.7 | 2.60 ms | 2.53 ms | 2.67 ms | 5.10 ms | 16.51 ms |
+| 10 | 500 | 3,786.9 | 2.59 ms | 2.37 ms | 3.48 ms | 8.24 ms | 8.70 ms |
+| 25 | 500 | 7,691.9 | 3.01 ms | 2.28 ms | 11.65 ms | 15.60 ms | 20.96 ms |
+| 50 | 500 | 11,852.6 | 3.76 ms | 2.63 ms | 11.71 ms | 15.05 ms | 18.45 ms |
+| 100 | 500 | 13,216.1 | 6.08 ms | 4.27 ms | 16.53 ms | 19.98 ms | 20.74 ms |
+
+## How to reproduce
+
+### Option A: native Go runner (recommended, zero dependencies)
+
+Start 9RouterX first, then point the runner at it:
 
 ```bash
-go run ./benchmark/runner.go
+go run ./benchmark \
+  -target http://127.0.0.1:20128/v1/chat/completions \
+  -key "$BENCH_KEY" \
+  -requests 500 \
+  -concurrency 1,10,25,50,100
 ```
 
-**Sample Output:**
+`-json <path>` writes machine-readable results, `-unique` makes every request
+payload unique, and `-warmup N` discards N warmup requests.
 
-| Concurrency | Total Reqs | RPS | Avg Latency | p50 | p95 | p99 | Max Latency |
-|-------------|------------|-----|-------------|-----|-----|-----|-------------|
-| 1 | 500 | 382.7 | 2.60ms | 2.53ms | 2.67ms | 5.10ms | 16.51ms |
-| 10 | 500 | 3,786.9 | 2.59ms | 2.37ms | 3.48ms | 8.24ms | 8.70ms |
-| 25 | 500 | 7,691.9 | 3.01ms | 2.28ms | 11.65ms | 15.60ms | 20.96ms |
-| 50 | 500 | 11,852.6 | 3.76ms | 2.63ms | 11.71ms | 15.05ms | 18.45ms |
-| 100 | 500 | 13,216.1 | 6.08ms | 4.27ms | 16.53ms | 19.98ms | 20.74ms |
-
-### Option B: Bash Comparison Script (`hey`)
+### Option B: bash comparison script (`hey`)
 
 ```bash
-cd go-proxy
-
-# Run comparison benchmark (includes mock upstream, temp DB, both servers)
+# Run comparison benchmark (mock upstream, temporary DB, both servers)
 bash benchmark/run_comparison.sh
 
 # Or manually:
-go run benchmark/mock_upstream.go &                    # mock upstream on :20199
-go build -o /tmp/go-proxy ./cmd/9router-go/        # build Go proxy
-DATA_DIR=<db_dir> PORT=20131 /tmp/go-proxy &          # start Go proxy
-PORT=20132 NODE_ENV=production node ../.next/standalone/server.js &  # start Next.js
+go run ./benchmark mock &                       # mock upstream on :20199
+go build -o /tmp/9routerx ./proxy/cmd/9routerx/   # build 9RouterX
+DATA_DIR=<db_dir> PORT=20131 /tmp/9routerx &       # start 9RouterX
 
-# Benchmark Go proxy
+# Benchmark 9RouterX
 hey -n 200 -c 10 -m POST \
-  -H "Authorization: Bearer sk-benchmark-test-key" \
+  -H "Authorization: Bearer ***" \
   -H "Content-Type: application/json" \
   -d '{"model":"mock/mock-model","messages":[{"role":"user","content":"Hello"}],"stream":false,"max_tokens":10}' \
   http://127.0.0.1:20131/v1/chat/completions
-
-# Benchmark Next.js
-hey -n 200 -c 10 -m POST \
-  -H "Authorization: Bearer sk-benchmark-test-key" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"mock/mock-model","messages":[{"role":"user","content":"Hello"}],"stream":false,"max_tokens":10}' \
-  http://127.0.0.1:20132/v1/chat/completions
 ```
+
+The legacy Next.js side of `run_comparison.sh` needs a separate historical
+Next.js checkout; it is not part of this repository anymore.

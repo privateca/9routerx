@@ -132,7 +132,7 @@ func TestHandleToggleWebExec(t *testing.T) {
 		{name: "enables deepseek-web", provider: webexec.ProviderDeepSeek, enabled: true, wantCode: http.StatusOK},
 		{name: "disables gemini-web", provider: webexec.ProviderGemini, enabled: false, wantCode: http.StatusOK},
 		{name: "enables chatgpt-web", provider: webexec.ProviderChatGPT, enabled: true, wantCode: http.StatusOK},
-		{name: "enables muse-web", provider: webexec.ProviderMuse, enabled: true, wantCode: http.StatusOK},
+		{name: "enables yiyan-web", provider: webexec.ProviderYiyan, enabled: true, wantCode: http.StatusOK},
 		{name: "enables musat-web", provider: webexec.ProviderMusat, enabled: true, wantCode: http.StatusOK},
 		{name: "unknown provider is refused", provider: "claude", enabled: true, wantCode: http.StatusBadRequest},
 	}
@@ -185,6 +185,76 @@ func TestHandleToggleWebExec(t *testing.T) {
 				t.Fatalf("GET Enabled = %v, want %v", got, tt.enabled)
 			}
 		})
+	}
+}
+
+// TestHandleToggleWebExecGlobal pins the process-wide switch: it is stored
+// under webExecutorsEnabled, drives the runtime gate, and reports the
+// effective value (an env kill-switch keeps the answer false).
+func TestHandleToggleWebExecGlobal(t *testing.T) {
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	prev := executor.WebExecutorsEnabled()
+	t.Cleanup(func() { executor.SetWebExecutorsEnabled(prev) })
+	executor.SetWebExecutorsEnabled(false)
+
+	repo, cleanup := setupWebExecTestDB(t)
+	defer cleanup()
+	router := webExecRouter(repo, nil)
+
+	toggle := func(enabled bool) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		body, err := json.Marshal(map[string]bool{"enabled": enabled})
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/webexec/global/toggle", bytes.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("toggle status = %d, want 200: %s", rec.Code, rec.Body.String())
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+			t.Fatalf("unmarshal toggle: %v", err)
+		}
+		return parsed
+	}
+
+	if got := toggle(true)["globalEnabled"]; got != true {
+		t.Fatalf("globalEnabled = %v, want true", got)
+	}
+	if !executor.WebExecutorsEnabled() {
+		t.Fatal("the global toggle did not drive the runtime gate")
+	}
+	raw, err := repo.GetSettingsRaw()
+	if err != nil {
+		t.Fatalf("GetSettingsRaw: %v", err)
+	}
+	if raw["webExecutorsEnabled"] != true {
+		t.Fatalf("stored webExecutorsEnabled = %v, want true", raw["webExecutorsEnabled"])
+	}
+
+	// GET reports the same gate at the top level.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/webexec", nil))
+	var status struct {
+		GlobalEnabled bool `json:"globalEnabled"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if !status.GlobalEnabled {
+		t.Fatal("GET globalEnabled = false, want true")
+	}
+
+	// An explicit env kill-switch wins at request time, but the stored
+	// intent survives for when the operator clears it.
+	t.Setenv("ENABLE_WEB_EXECUTORS", "false")
+	if got := toggle(true)["globalEnabled"]; got != false {
+		t.Fatalf("globalEnabled under kill-switch = %v, want false", got)
+	}
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	if !executor.WebExecutorsEnabled() {
+		t.Fatal("the stored global switch was lost while the env was set")
 	}
 }
 

@@ -209,11 +209,11 @@ func TestPoolCooldownExpiresByTime(t *testing.T) {
 	pool := newTestPool(t, &now)
 	fail := func(context.Context, string, string) error { return errors.New("down") }
 
-	if err := pool.HealthCheck(context.Background(), ProviderMuse, "a@x.com", fail); err == nil {
+	if err := pool.HealthCheck(context.Background(), ProviderYiyan, "a@x.com", fail); err == nil {
 		t.Fatalf("expected the failing check to error")
 	}
 	now = base.Add(DefaultCooldown + time.Second)
-	if pool.CooldownActive(ProviderMuse) {
+	if pool.CooldownActive(ProviderYiyan) {
 		t.Fatalf("cooldown must expire after %s", DefaultCooldown)
 	}
 }
@@ -232,14 +232,14 @@ func TestPoolSnapshotRateLimitWorstCase(t *testing.T) {
 
 	// Exhaust account a, leave account b fresh.
 	for i := 0; i < 5; i++ {
-		if _, err := pool.Acquire(ProviderMuse, "a@x.com"); err != nil {
+		if _, err := pool.Acquire(ProviderYiyan, "a@x.com"); err != nil {
 			t.Fatalf("request %d: %v", i+1, err)
 		}
 	}
-	if _, err := pool.Acquire(ProviderMuse, "b@x.com"); err != nil {
+	if _, err := pool.Acquire(ProviderYiyan, "b@x.com"); err != nil {
 		t.Fatalf("Acquire b: %v", err)
 	}
-	snap := pool.Snapshot(ProviderMuse)
+	snap := pool.Snapshot(ProviderYiyan)
 	if snap.Sessions != 2 {
 		t.Fatalf("sessions = %d, want 2", snap.Sessions)
 	}
@@ -313,7 +313,7 @@ func TestBuildStatus(t *testing.T) {
 			t.Fatalf("LastUsed = %q, want the RFC3339 release time %s", st.LastUsed, base.Format(time.RFC3339))
 		}
 		// The provider is off in settings, so its status reads disabled.
-		off := BuildStatus(ProviderMuse, settings, pool)
+		off := BuildStatus(ProviderYiyan, settings, pool)
 		if off.Enabled {
 			t.Fatalf("muse Enabled = true, want false")
 		}

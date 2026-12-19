@@ -19,6 +19,11 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 )
 
+// antigravityMaxResponseBytes caps every antigravity upstream body (the image,
+// STT and search lanes all read it whole): a generateContent answer carries an
+// image, a transcript or grounding metadata, never more than this.
+const antigravityMaxResponseBytes = 32 << 20
+
 // handleAntigravityImage handles image generation requests for Antigravity,
 // executing via CloudCode's v1internal:generateContent and translating the response to OpenAI image format.
 func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
@@ -67,7 +72,7 @@ func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Req
 		}
 		if attemptErr := h.tryAntigravityImageConn(w, r, body, prompt, cleanModel, aspectRatio, conn, connData); attemptErr == nil {
 			return nil
-		} else {
+		} else if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
 			lastErr = attemptErr
 		}
 		if usePinned {
@@ -87,6 +92,7 @@ func imagePinnedConnectionID(r *http.Request) string {
 func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Request, body []byte, prompt, cleanModel, aspectRatio string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return fmt.Errorf("no API key found for antigravity connection %s", conn.ID)
 	}
 
@@ -180,9 +186,12 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, antigravityMaxResponseBytes+1))
 	if err != nil {
 		return fmt.Errorf("read antigravity response: %w", err)
+	}
+	if len(respBody) > antigravityMaxResponseBytes {
+		return fmt.Errorf("antigravity image response exceeds %d bytes", antigravityMaxResponseBytes)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -226,7 +235,7 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 	_, _ = w.Write(formatted)
 
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		// Probes read production state; they never clear it (see
 		// tts_forward.go for the same reasoning on the failure path).
 		if !handlerutil.IsProbeContext(r.Context()) {

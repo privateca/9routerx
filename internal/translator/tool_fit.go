@@ -31,15 +31,24 @@ func FitToolNames(body []byte) ([]byte, map[string]string) {
 		return body, nil
 	}
 
-	// Quick check: if the body doesn't contain any tool-related tokens, skip unmarshaling.
-	if !bytes.Contains(body, []byte(`"tools"`)) &&
-		!bytes.Contains(body, []byte(`"functions"`)) &&
-		!bytes.Contains(body, []byte(`"tool_calls"`)) &&
-		!bytes.Contains(body, []byte(`"function_call"`)) &&
-		!bytes.Contains(body, []byte(`"tool_use"`)) &&
-		!bytes.Contains(body, []byte(`"functionCall"`)) &&
-		!bytes.Contains(body, []byte(`"functionResponse"`)) &&
-		!bytes.Contains(body, []byte(`"tool_choice"`)) {
+	// Fast path: skip unmarshaling only when no shape that could carry a tool
+	// name can exist. Every name-bearing shape — tool/function declarations,
+	// assistant tool_calls, function_call, role:"tool"/"function" result names
+	// (with or without tool_call_id), Claude tool_use blocks, Gemini
+	// functionCall/functionResponse, tool_choice, and Responses input items
+	// (function_call / custom_tool_call / nested tool_calls) — contains the
+	// substring "tool" or "function". The Responses `input` array is gated
+	// explicitly as well, because applyName records the "name" of any input
+	// item, which can appear without either substring.
+	//
+	// A body that uses \u escapes (e.g. "role":"\u0074ool") hides those
+	// substrings from a raw byte scan while decoding still yields the same
+	// keys and values, so escaped bodies always take the decoding path.
+	if !bytes.Contains(body, []byte(`tool`)) &&
+		!bytes.Contains(body, []byte(`function`)) &&
+		!bytes.Contains(body, []byte(`"input"`)) &&
+		!bytes.Contains(body, []byte(`\u`)) {
+		return body, nil
 	}
 
 	var req map[string]any

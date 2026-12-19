@@ -435,6 +435,9 @@ func streamVeniceFreeResponse(w http.ResponseWriter, upstream io.Reader, model s
 			flusher.Flush()
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("venice-free: stream read: %w", err)
+	}
 	if isStream {
 		termChunk := map[string]any{
 			"id": id, "object": "chat.completion.chunk", "created": time.Now().Unix(), "model": model,
@@ -445,7 +448,7 @@ func streamVeniceFreeResponse(w http.ResponseWriter, upstream io.Reader, model s
 		if isFlusher {
 			flusher.Flush()
 		}
-		return scanner.Err()
+		return nil
 	}
 	fullText := accumulated.String()
 	fullResp := map[string]any{
@@ -462,5 +465,5 @@ func streamVeniceFreeResponse(w http.ResponseWriter, upstream io.Reader, model s
 		},
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, fullResp)
-	return scanner.Err()
+	return nil
 }

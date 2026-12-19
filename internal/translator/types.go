@@ -10,7 +10,11 @@ import (
 
 // StreamState holds translation state for a single SSE stream.
 type StreamState struct {
-	CreatedAt            time.Time
+	CreatedAt time.Time
+	// LastUsedAt is refreshed on every chunk. The stale-state pruner measures
+	// age from it (falling back to CreatedAt) so a long-lived stream is never
+	// pruned mid-stream.
+	LastUsedAt           time.Time
 	MessageStartSent     bool
 	MessageId            string
 	Model                string
@@ -21,9 +25,12 @@ type StreamState struct {
 	ThinkingBlockStarted bool
 	ThinkingBlockIndex   int
 	ToolCalls            map[int]ToolCallState
-	ToolArgBuffers       map[int]string
-	FinishReason         string
-	Usage                *OpenAIUsage
+	ToolArgBuffers       map[int][]byte
+	// ToolArgBytes is the sum of len(ToolArgBuffers[i]) so the per-stream
+	// argument cap is checked in O(1) instead of re-summing the map.
+	ToolArgBytes int
+	FinishReason string
+	Usage        *OpenAIUsage
 	// TerminalSent records that the terminal message_delta + message_stop
 	// pair actually went out. FinishReason alone does not imply it: with
 	// stream_options.include_usage the usage chunk arrives AFTER the finish
@@ -268,8 +275,8 @@ type ClaudeToolChoice struct {
 	// emit at most one tool call per turn. It is the counterpart of OpenAI's
 	// parallel_tool_calls:false (parity with decolua/9router#4581). Plain bool
 	// with omitempty: only an explicit true is worth putting on the wire.
-	DisableParallelToolUse bool `json:"disable_parallel_tool_use,omitempty"`
-	Name string `json:"name,omitempty"`
+	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
+	Name                   string `json:"name,omitempty"`
 }
 
 // ClaudeThinking represents the thinking configuration in a Claude request.
@@ -284,32 +291,39 @@ type ClaudeOutputConfig struct {
 
 // ClaudeRequest is the full Claude /v1/messages request body.
 type ClaudeRequest struct {
-	Model        string              `json:"model"`
-	Messages     []ClaudeMessage     `json:"messages"`
-	System       jsontext.Value      `json:"system,omitempty"`
-	Temperature  *float64            `json:"temperature,omitempty"`
-	MaxTokens    *int                `json:"max_tokens,omitempty"`
-	Thinking     *ClaudeThinking     `json:"thinking,omitempty"`
-	OutputConfig *ClaudeOutputConfig `json:"output_config,omitempty"`
-	Tools        []ClaudeTool        `json:"tools,omitempty"`
-	ToolChoice   *jsontext.Value     `json:"tool_choice,omitempty"`
-	Stream       bool                `json:"stream,omitempty"`
+	Model       string          `json:"model"`
+	Messages    []ClaudeMessage `json:"messages"`
+	System      jsontext.Value  `json:"system,omitempty"`
+	Temperature *float64        `json:"temperature,omitempty"`
+	// MaxTokens, TopP and StopSequences stay raw so an invalid value can be
+	// omitted instead of rejecting the whole request at unmarshal time.
+	MaxTokens     jsontext.Value      `json:"max_tokens,omitempty"`
+	TopP          jsontext.Value      `json:"top_p,omitempty"`
+	StopSequences jsontext.Value      `json:"stop_sequences,omitempty"`
+	Thinking      *ClaudeThinking     `json:"thinking,omitempty"`
+	OutputConfig  *ClaudeOutputConfig `json:"output_config,omitempty"`
+	Tools         []ClaudeTool        `json:"tools,omitempty"`
+	ToolChoice    *jsontext.Value     `json:"tool_choice,omitempty"`
+	Stream        bool                `json:"stream,omitempty"`
 }
 
 // OpenAIRequest is the translated OpenAI-compatible request body.
 type OpenAIRequest struct {
-	Model               string          `json:"model"`
-	Messages            []OpenAIMessage `json:"messages"`
-	Temperature         *float64        `json:"temperature,omitempty"`
-	MaxTokens           *int            `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int            `json:"max_completion_tokens,omitempty"`
-	Tools               []OpenAITool    `json:"tools,omitempty"`
-	ToolChoice          any             `json:"tool_choice,omitempty"`
+	Model       string          `json:"model"`
+	Messages    []OpenAIMessage `json:"messages"`
+	Temperature *float64        `json:"temperature,omitempty"`
+	TopP        *float64        `json:"top_p,omitempty"`
+	// Stop is OpenAI's stop: a string or an array of strings.
+	Stop                any          `json:"stop,omitempty"`
+	MaxTokens           *int         `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int         `json:"max_completion_tokens,omitempty"`
+	Tools               []OpenAITool `json:"tools,omitempty"`
+	ToolChoice          any          `json:"tool_choice,omitempty"`
 	// ParallelToolCalls carries OpenAI's single-tool-call policy. Pointer so an
 	// absent field stays absent while an explicit false still serialises.
-	ParallelToolCalls *bool `json:"parallel_tool_calls,omitempty"`
-	ReasoningEffort     string          `json:"reasoning_effort,omitempty"`
-	Stream              bool            `json:"stream,omitempty"`
+	ParallelToolCalls *bool  `json:"parallel_tool_calls,omitempty"`
+	ReasoningEffort   string `json:"reasoning_effort,omitempty"`
+	Stream            bool   `json:"stream,omitempty"`
 }
 
 // OpenAIMessage is a single message in OpenAI format.

@@ -8,9 +8,11 @@ section: Under the Hood
 works without Docker. Both paths end with a gateway on `20128` that you expose
 to your tools over a tunnel.
 ## VPS (any Linux)
-1. **Install Go 1.27+ and build:**
+1. **Install the release binary** (the script picks the right build for the
+   machine; [Installation](installation.html) lists the npm, manual download and
+   build-from-source paths):
    ```bash
-   go install 9routerx/proxy/cmd/9routerx@latest
+   curl -fsSL https://raw.githubusercontent.com/yanstd888/9routerx/main/install.sh | bash
    ```
 2. **Run it** bound to loopback by default:
    ```bash
@@ -28,14 +30,15 @@ For a public URL without opening a port, use the built-in tunnels
 Both are configured from the dashboard and forward to the local port. A tunnel
 keeps the gateway off the public internet except through that one origin.
 ## Render
-Render is a hosted option: point it at the repository and it builds and runs the
-binary.
-1. New **Web Service** from the GitHub repo.
-2. Build: `go install 9routerx/proxy/cmd/9routerx@latest`.
-3. Start: `9routerx`.
-4. Set `PORT` (Render provides one) and a persistent disk for `DATA_DIR`.
-   Mount a disk so the SQLite database survives redeploys.
-5. Health-check path: `/health`.
+Render is a hosted option. The simplest path is the published container image,
+which already contains the dashboard; building from source also needs Bun for
+the dashboard build (see [Building from source](installation.html#building-from-source)).
+1. New **Web Service** that deploys the image `ghcr.io/yanstd888/9routerx:latest`.
+2. Set `HOST=0.0.0.0`: the default loopback listener is not reachable from
+   Render's router.
+3. Set `PORT` (Render provides one), `INITIAL_PASSWORD`, and a persistent disk
+   for `DATA_DIR`. Mount a disk so the SQLite database survives redeploys.
+4. Health-check path: `/health`.
 Set `ROUTER_MASTER_KEY` so credentials and browser sessions are sealed at rest.
 ## Persistence
 Whatever you run on, point `DATA_DIR` at a path that survives restarts. Losing

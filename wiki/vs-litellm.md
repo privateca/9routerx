@@ -20,14 +20,14 @@ want its SDK inside your own Python code.
 |---|---|---|
 | Runtime | Single native Go binary | Python (SDK + proxy server) |
 | Install | One binary / npm wrapper / Docker | `pip`/`uv`, Docker, Helm/Terraform |
-| Providers | 395 registry entries | 100+ (per its README) |
+| Providers | <!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> registry entries | <!-- GEN:COMP:litellm:providers -->100+<!-- /GEN --> (per its README) |
 | Embedded dashboard | Yes (Svelte 5, in the binary) | Admin dashboard (separate UI) |
 | Per-key budgets | Yes (`internal/budget`, per-key USD ceilings) | Yes (virtual keys, spend tracking) |
 | Caching | Semantic + prompt + sticky-TTL | Per-project caching |
 | Guardrails | Yes (`internal/guardrails`) | Yes |
 | Library use | Gateway/binary only | Also an importable Python SDK |
 | License | MIT | Open source + commercial enterprise tier |
-→ Sources: LiteLLM README read live on 2026-12-08; 9RouterX counts from its
+→ Sources: LiteLLM README via gh; Last verified: <!-- GEN:COMP:litellm:checked -->2026-12-15<!-- /GEN -->; 9RouterX counts from its
 own registry. Latency claims ("8ms P95") are LiteLLM's own and not compared here.
 ## When NOT to use 9RouterX
 - You need an LLM SDK to call from inside Python application code (LiteLLM's

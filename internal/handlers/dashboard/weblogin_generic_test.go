@@ -94,13 +94,17 @@ func TestProviderWebImportChrome(t *testing.T) {
 	}
 	t.Cleanup(func() { browserCookiesFindDB, browserCookiesReadDomain = prevFind, prevRead })
 
-	req := httptest.NewRequest(http.MethodPost, "/api/providers/muse-web/import-chrome", strings.NewReader(`{"profile":""}`))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"cookie":"BDUSS=xyz"`) {
-		t.Errorf("cookie missing: %s", rec.Body.String())
+	for _, providerID := range []string{"yiyan-web", "muse-web"} {
+		t.Run(providerID, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/providers/"+providerID+"/import-chrome", strings.NewReader(`{"profile":""}`))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), `"cookie":"BDUSS=xyz"`) {
+				t.Errorf("cookie missing: %s", rec.Body.String())
+			}
+		})
 	}
 }

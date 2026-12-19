@@ -89,6 +89,13 @@ var KnownOAuthConfigs = map[string]OAuthClientConfig{
 		ClientSecret: envOr("OPENFERENCE_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://openference.com/oauth/token",
 	},
+	"jetbrains": {
+		// Public PKCE client, no secret (xrouter oauth constants
+		// JETBRAINS_CONFIG / registry jetbrains.js).
+		ClientID:     envOr("JETBRAINS_OAUTH_CLIENT_ID", JetBrainsOAuthClientID),
+		ClientSecret: envOr("JETBRAINS_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     JetBrainsTokenURL,
+	},
 	"kimi-coding": {
 		ClientID:     envOr("KIMI_CODING_OAUTH_CLIENT_ID", ""),
 		ClientSecret: envOr("KIMI_CODING_OAUTH_CLIENT_SECRET", ""),
@@ -102,6 +109,11 @@ var KnownOAuthConfigs = map[string]OAuthClientConfig{
 	"qoder-cn": {
 		ClientID:     envOr("QODER_CN_OAUTH_CLIENT_ID", ""),
 		ClientSecret: envOr("QODER_CN_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     "https://gateway.qoder.com.cn/algo/api/v3/user/refresh_token",
+	},
+	"qoder-team": {
+		ClientID:     envOr("QODER_TEAM_OAUTH_CLIENT_ID", ""),
+		ClientSecret: envOr("QODER_TEAM_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://gateway.qoder.com.cn/algo/api/v3/user/refresh_token",
 	},
 	"codebuddy-cn": {
@@ -198,7 +210,11 @@ func RefreshToken(cfg OAuthClientConfig, refreshToken string) (*OAuthTokenRespon
 		return nil, fmt.Errorf("read OAuth response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		snippet := string(body)
+		// The body can echo the submitted form, and this error is logged and
+		// persisted as the connection's lastError. Strip the secrets before
+		// the snippet is cut, so a token straddling the cut is never half-kept
+		// (X-c3c0952f7c).
+		snippet := redactOAuthSecrets(string(body), refreshToken, cfg.ClientSecret)
 		if len(snippet) > 200 {
 			snippet = snippet[:200]
 		}
@@ -206,6 +222,20 @@ func RefreshToken(cfg OAuthClientConfig, refreshToken string) (*OAuthTokenRespon
 	}
 
 	return ParseRefreshResponse(body)
+}
+
+// redactOAuthSecrets replaces each secret, raw and form-encoded, in text a
+// token endpoint sent back. The request body is form-encoded, so an echoing
+// endpoint may reproduce either spelling.
+func redactOAuthSecrets(text string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+		text = strings.ReplaceAll(text, url.QueryEscape(secret), "[redacted]")
+	}
+	return text
 }
 
 // ParseOAuthConnection extracts OAuth fields from a ConnectionData blob.

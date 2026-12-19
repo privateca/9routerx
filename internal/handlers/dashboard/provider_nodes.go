@@ -331,6 +331,24 @@ func (h *DashboardHandler) HandleUpdateProviderNode(w http.ResponseWriter, r *ht
 		baseURL = strings.TrimSuffix(baseURL, "/")
 		baseURL = strings.TrimSuffix(baseURL, "/embeddings")
 	}
+	// The same URL gate the create path applies. An updated baseUrl is copied
+	// into every attached connection and dialed by the probes, so an internal
+	// target has to be refused before it is persisted rather than surfacing as
+	// a dial error on the first request.
+	if !isValidHTTPURL(baseURL) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Base URL must be an absolute http(s) URL")
+		return
+	}
+	if handlerutil.IsCloudMetadataURL(r.Context(), baseURL) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Base URL is not allowed")
+		return
+	}
+	if !nodeRequestIsLocal(r) {
+		if err := handlerutil.AssertPublicURL(baseURL); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "Base URL is not allowed")
+			return
+		}
+	}
 	apiType := ""
 	if nodeData != nil {
 		apiType = nodeData.APIType
@@ -695,8 +713,14 @@ func isValidHTTPURL(v string) bool {
 }
 
 // Only the socket peer establishes provider-node locality; Host is supplied
-// by the caller and must not bypass private-address validation.
+// by the caller and must not bypass private-address validation. A forwarding
+// header naming a remote client overrides the peer: a same-host reverse proxy
+// makes every remote caller a loopback peer, so the address alone is not an
+// operator locality signal.
 func nodeRequestIsLocal(r *http.Request) bool {
+	if forwardedClientIsRemote(r) {
+		return false
+	}
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	return err == nil && peer.Addr().Unmap().IsLoopback()
 }

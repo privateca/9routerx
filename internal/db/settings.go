@@ -242,6 +242,9 @@ type SettingsData struct {
 	// nothing. The per-key lists live in apiKeys.hiddenModels; the two are
 	// unioned by the chat filter.
 	HiddenModels string `json:"hiddenModels,omitempty"`
+	// FreemilkEnabled is the dashboard switch for the FreeMilk lane.
+	// FREEMILK_ENABLED only seeds it when the key was never stored.
+	FreemilkEnabled bool `json:"freemilkEnabled"`
 }
 
 // ProviderThinking is one provider's operator reasoning override, mirroring
@@ -275,6 +278,7 @@ func DefaultSettings() *SettingsData {
 		CavemanLanguage:         "en",
 		CavemanInputMode:        false,
 		CavemanPreserveKeywords: "",
+		FreemilkEnabled:         false,
 		PonytailEnabled:         false,
 		PonytailLevel:           "full",
 		ADHDEnabled:             false,

@@ -11,11 +11,11 @@ func TestClaudeFingerprint_21258(t *testing.T) {
 	if !ok {
 		t.Fatal("claude provider not found")
 	}
-	if got := cfg.StaticHeaders["User-Agent"]; got != "claude-cli/2.1.280 (external, sdk-cli)" {
-		t.Errorf("expected User-Agent claude-cli/2.1.280, got %q", got)
+	if got := cfg.StaticHeaders["User-Agent"]; got != "claude-cli/2.1.337 (external, sdk-cli)" {
+		t.Errorf("expected User-Agent claude-cli/2.1.337, got %q", got)
 	}
-	if got := cfg.StaticHeaders["Anthropic-Beta"]; !strings.Contains(got, "prompt-caching-scope-2026-01-05") || !strings.Contains(got, "claude-code-20250219") {
-		t.Errorf("Anthropic-Beta should contain full v0.5.65 beta list, got %q", got)
+	if got := cfg.StaticHeaders["Anthropic-Beta"]; !strings.Contains(got, "prompt-caching-scope-2026-01-05") || !strings.Contains(got, "claude-code-20250219") || !strings.Contains(got, "mid-conversation-system-clear-at-2026-08-21") {
+		t.Errorf("Anthropic-Beta should contain the full beta list, got %q", got)
 	}
 	if cfg.StaticHeaders["Anthropic-Dangerous-Direct-Browser-Access"] != "true" {
 		t.Error("expected Anthropic-Dangerous-Direct-Browser-Access true")

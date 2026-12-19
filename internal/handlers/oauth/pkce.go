@@ -12,10 +12,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/proxy"
 )
 
 // pkceConfig describes a standard OAuth2 authorization_code+PKCE provider.
@@ -40,7 +43,18 @@ type pkceConfig struct {
 	// fixedPort is the loopback port fixedRedirectURI lives on. A provider with
 	// fixedRedirectURI always needs a local listener bound to it; see
 	// codex_proxy.go.
-	fixedPort      int
+	fixedPort int
+	// dynamicClientID takes the exchange client_id from the callback rather
+	// than the authorize one: ChatGPT registers a fresh oaiapp_ client per
+	// sign-in and echoes it back on the callback URL.
+	dynamicClientID bool
+	// nonce, resource, issuer and verifyIDToken describe the ChatGPT plan
+	// (SIWC) authorize/exchange: a per-login nonce, the API resource the
+	// token is bound to, and the id_token claims that must match it.
+	nonce          bool
+	resource       string
+	issuer         string
+	verifyIDToken  bool
 	connPrefix     string
 	display        string
 	emailFromIDTok bool
@@ -79,6 +93,31 @@ var pkceProviders = map[string]*pkceConfig{
 		// http://localhost:1455/callback are rejected with
 		// invalid_authorize_request; only this literal reaches the login page.
 		fixedRedirectURI: codexRedirectURI,
+		fixedPort:        codexProxyPort,
+	},
+	// chatgpt is the ChatGPT plan sign-in (SIWC): a public client that OpenAI
+	// registers per sign-in (oaiapp_...), scoped to the API resource rather
+	// than the Codex backend. The authorize step uses the shared public
+	// client id; the exchange step must use the client id echoed on the
+	// callback.
+	"chatgpt": {
+		providers:       []string{"chatgpt"},
+		clientID:        "dynamic_agent_client",
+		authorizeURL:    "https://auth.openai.com/api/accounts/authorize",
+		tokenURL:        "https://auth.openai.com/api/accounts/oauth/token",
+		scope:           "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+		extraAuth:       map[string]string{"agent_name_hint": "9RouterX"},
+		dynamicClientID: true,
+		nonce:           true,
+		resource:        "https://api.openai.com/v1",
+		issuer:          "https://auth.openai.com",
+		verifyIDToken:   true,
+		connPrefix:      "cg-",
+		display:         "ChatGPT",
+		emailFromIDTok:  true,
+		// SIWC's loopback redirect is fixed to the literal 127.0.0.1 host;
+		// the same listener on 1455 serves it (see codex_proxy.go).
+		fixedRedirectURI: chatGPTRedirectURI,
 		fixedPort:        codexProxyPort,
 	},
 	"xai": {
@@ -133,6 +172,23 @@ var pkceProviders = map[string]*pkceConfig{
 		fixedRedirectURI: openferenceRedirectURI,
 		fixedPort:        openferenceLoopbackPort,
 	},
+	// jetbrains: JetBrains AI Assistant / Junie CLI public PKCE client
+	// (xrouter src/lib/oauth/providers/jetbrains.js). The loopback callback
+	// is pinned to localhost:62345 with path "/" and the inference lane uses
+	// the Grazie Lite JWT provisioned after the token exchange. The client id
+	// comes from KnownOAuthConfigs so an env override applies here too.
+	"jetbrains": {
+		providers:        []string{"jetbrains"},
+		clientID:         providers.KnownOAuthConfigs["jetbrains"].ClientID,
+		authorizeURL:     providers.JetBrainsAuthorizeURL,
+		tokenURL:         providers.JetBrainsTokenURL,
+		scope:            providers.JetBrainsScope,
+		connPrefix:       "jb-",
+		display:          "JetBrains AI (Grazie)",
+		emailFromIDTok:   true,
+		fixedRedirectURI: providers.JetBrainsLoopbackRedirect,
+		fixedPort:        providers.JetBrainsLoopbackPort,
+	},
 }
 
 func pkceLookup(provider string) *pkceConfig {
@@ -161,6 +217,14 @@ func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Reques
 	}
 	verifier := pkceVerifier()
 	challenge := sha256Base64(verifier)
+	nonce := ""
+	if cfg.nonce {
+		nonce = randomString(32)
+	}
+	// The loopback proxy start must present this pair back, so it is kept
+	// server-side rather than trusted from the caller (X-fb59c8c620). The
+	// nonce rides along only for providers whose id_token is checked.
+	rememberIssuedPKCE(state, verifier, nonce)
 
 	params := url.Values{
 		"response_type":         {"code"},
@@ -185,6 +249,12 @@ func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Reques
 	}
 	for k, v := range cfg.extraAuth {
 		params.Set(k, v)
+	}
+	if nonce != "" {
+		params.Set("nonce", nonce)
+	}
+	if cfg.resource != "" {
+		params.Set("resource", cfg.resource)
 	}
 	// xAI: fresh nonce per request + runtime OIDC discovery.
 	if provider == "xai" {
@@ -241,15 +311,18 @@ type pkceExchange struct {
 	clientSecret string
 	tokenURL     string
 	base         string // self-hosted GitLab base, "" for hosted providers
+	nonce        string
+	idClaims     map[string]any
 }
 
 // pkceTokens is the token endpoint's response, normalized across providers.
 type pkceTokens struct {
-	AccessToken  string
-	RefreshToken string
-	ExpiresIn    int
-	Scope        string
-	IDToken      string
+	AccessToken       string
+	RefreshToken      string
+	ExpiresIn         int
+	Scope             string
+	IDToken           string
+	EarliestRefreshAt string
 }
 
 // pkceExchangeResult reports a completed exchange to HTTP and proxy callers.
@@ -277,11 +350,14 @@ func exchangeFail(status int, format string, args ...any) *exchangeError {
 func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange, *exchangeError) {
 	cfg := pkceLookup(body.Provider)
 	if cfg == nil {
-		return nil, exchangeFail(http.StatusBadRequest, "unsupported provider (want claude|codex|xai|gitlab)")
+		return nil, exchangeFail(http.StatusBadRequest, "unsupported provider (want claude|codex|chatgpt|xai|gitlab)")
 	}
 	code := body.Code
 	if i := strings.Index(code, "#"); i >= 0 { // Claude appends state after #
 		code = code[:i]
+	}
+	if body.Provider == "jetbrains" { // accepts a pasted callback URL too
+		code = cleanJetBrainsCode(code)
 	}
 	if code == "" {
 		return nil, exchangeFail(http.StatusBadRequest, "missing code parameter")
@@ -302,11 +378,44 @@ func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange,
 		clientSecret: body.ClientSecret,
 		tokenURL:     cfg.tokenURL,
 	}
+	if cfg.dynamicClientID {
+		if !validDynamicClientID(body.ClientID) {
+			return nil, exchangeFail(http.StatusBadRequest, "missing or invalid client_id from the ChatGPT callback")
+		}
+		ex.clientID = body.ClientID
+	}
+	if cfg.verifyIDToken {
+		issued, ok := claimIssuedPKCESession(ex.state, ex.codeVerifier)
+		if !ok {
+			return nil, exchangeFail(http.StatusBadRequest, "login session expired or state mismatch; start the sign-in again")
+		}
+		ex.nonce = issued.nonce
+		if ex.nonce == "" {
+			return nil, exchangeFail(http.StatusBadRequest, "login session is missing its nonce; start the sign-in again")
+		}
+	}
 	if body.Provider == "gitlab" || body.Provider == "gitlab-duo" {
 		ex.provider = "gitlab"
 		ex.base = strings.TrimSuffix(body.BaseURL, "/")
 		if ex.base == "" {
 			ex.base = "https://gitlab.com"
+		}
+		// baseUrl is caller-supplied and the token request carries the client
+		// secret, so it passes the same gate as the GitLab PAT path:
+		// metadata endpoints unconditionally, private/loopback targets only
+		// under the operator's opt-in. The guarded transport re-checks the
+		// resolved address at dial time.
+		ctx := context.Background()
+		if r != nil {
+			ctx = r.Context()
+		}
+		if handlerutil.IsCloudMetadataURL(ctx, ex.base) {
+			return nil, exchangeFail(http.StatusBadRequest, "GitLab base URL is not allowed")
+		}
+		if !proxy.IsPrivateNetworkingAllowed() {
+			if err := handlerutil.AssertPublicURL(ex.base); err != nil {
+				return nil, exchangeFail(http.StatusBadRequest, "GitLab base URL is not allowed")
+			}
 		}
 		ex.tokenURL = ex.base + "/oauth/token"
 		if body.ClientID != "" {
@@ -351,6 +460,9 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 			"redirect_uri":  {ex.redirectURI},
 			"code_verifier": {ex.codeVerifier},
 		}
+		if ex.cfg.resource != "" {
+			form.Set("resource", ex.cfg.resource)
+		}
 		if ex.clientSecret != "" {
 			form.Set("client_secret", ex.clientSecret)
 		}
@@ -362,6 +474,13 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 	tokenReq.Header.Set("Accept", "application/json")
 
 	client := &http.Client{Timeout: 15 * time.Second}
+	if ex.provider == "gitlab" {
+		// Caller-supplied base: re-check the resolved address at dial time,
+		// and never follow a redirect — a 307/308 would replay the form
+		// body, client_secret included, to a host the gate never judged.
+		client.Transport = proxy.NewSafeTransport()
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
 		return nil, exchangeFail(http.StatusBadGateway, "token exchange failed: %v", err)
@@ -376,11 +495,12 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 		return nil, exchangeFail(http.StatusBadGateway, "token exchange returned status %d: %s", tokenResp.StatusCode, string(respBody))
 	}
 	var wire struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		ExpiresIn    int    `json:"expires_in"`
-		Scope        string `json:"scope"`
-		IDToken      string `json:"id_token"`
+		AccessToken       string `json:"access_token"`
+		RefreshToken      string `json:"refresh_token"`
+		ExpiresIn         int    `json:"expires_in"`
+		Scope             string `json:"scope"`
+		IDToken           string `json:"id_token"`
+		EarliestRefreshAt any    `json:"earliest_refresh_at"`
 	}
 	if err := json.Unmarshal(respBody, &wire); err != nil {
 		return nil, exchangeFail(http.StatusBadGateway, "failed to decode token response")
@@ -388,12 +508,20 @@ func (ex *pkceExchange) requestToken(ctx context.Context) (*pkceTokens, *exchang
 	if wire.AccessToken == "" {
 		return nil, exchangeFail(http.StatusBadGateway, "missing access_token in token response")
 	}
+	if ex.cfg.verifyIDToken {
+		claims, err := verifyIDTokenClaims(wire.IDToken, ex.clientID, ex.nonce, ex.cfg.issuer)
+		if err != nil {
+			return nil, exchangeFail(http.StatusBadGateway, "ChatGPT identity check failed: %v", err)
+		}
+		ex.idClaims = claims
+	}
 	return &pkceTokens{
-		AccessToken:  wire.AccessToken,
-		RefreshToken: wire.RefreshToken,
-		ExpiresIn:    wire.ExpiresIn,
-		Scope:        wire.Scope,
-		IDToken:      wire.IDToken,
+		AccessToken:       wire.AccessToken,
+		RefreshToken:      wire.RefreshToken,
+		ExpiresIn:         wire.ExpiresIn,
+		Scope:             wire.Scope,
+		IDToken:           wire.IDToken,
+		EarliestRefreshAt: rawJSONString(wire.EarliestRefreshAt),
 	}, nil
 }
 
@@ -409,13 +537,24 @@ func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTok
 		if tokens.IDToken != "" {
 			extra["idToken"] = tokens.IDToken
 		}
-		if info.AccountID != "" || info.PlanType != "" {
+		if info.AccountID != "" || info.PlanType != "" || ex.cfg.verifyIDToken {
 			psd := map[string]any{}
 			if info.AccountID != "" {
 				psd["chatgptAccountId"] = info.AccountID
 			}
 			if info.PlanType != "" {
 				psd["chatgptPlanType"] = info.PlanType
+			}
+			if ex.cfg.verifyIDToken {
+				psd["issuer"] = ex.cfg.issuer
+				psd["clientId"] = ex.clientID
+				psd["scopes"] = tokens.Scope
+				if sub, _ := ex.idClaims["sub"].(string); sub != "" {
+					psd["subject"] = sub
+				}
+				if tokens.EarliestRefreshAt != "" {
+					psd["earliestRefreshAt"] = tokens.EarliestRefreshAt
+				}
 			}
 			extra["providerSpecificData"] = psd
 		}
@@ -429,7 +568,7 @@ func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTok
 		extra["gitlabBaseUrl"] = ex.base
 	}
 	if ex.cfg.userInfoPath != "" && ex.base != "" { // GitLab: fetch user profile
-		if u, err := fetchOAuthUserInfo(ctx, ex.base+ex.cfg.userInfoPath, tokens.AccessToken); err == nil {
+		if u, err := fetchOAuthUserInfo(ctx, ex.base+ex.cfg.userInfoPath, tokens.AccessToken, proxy.NewSafeTransport()); err == nil {
 			if v, _ := u["email"].(string); v != "" {
 				email = v
 			} else if v, _ := u["public_email"].(string); v != "" {
@@ -438,6 +577,32 @@ func (ex *pkceExchange) buildConnectionData(ctx context.Context, tokens *pkceTok
 			extra["gitlabUser"] = u
 			extra["gitlabBaseUrl"] = ex.base
 		}
+	}
+
+	if ex.provider == "jetbrains" {
+		// The OAuth tokens alone cannot call the inference lane: exchange the
+		// id_token for the Grazie Lite license JWT (xrouter mapTokens). The
+		// exchange is best-effort, so a login still completes without it and
+		// a later refresh can provision it.
+		licenseID, grazieJWT := providers.ObtainJetBrainsLicense(ctx, nil, tokens.IDToken)
+		idClaims, _ := decodeJWTClaims(tokens.IDToken)
+		grazieClaims, _ := decodeJWTClaims(grazieJWT)
+		if email == "" {
+			email = firstNonEmpty(
+				rawJSONString(idClaims["email"]),
+				rawJSONString(grazieClaims["ownerEmail"]),
+				rawJSONString(idClaims["jbaLogin"]),
+				"jetbrains-user",
+			)
+		}
+		psd := map[string]any{"licenseId": firstNonEmpty(licenseID, "GZL")}
+		if grazieJWT != "" {
+			psd["grazieJwt"] = grazieJWT
+		}
+		if sub := rawJSONString(idClaims["sub"]); sub != "" {
+			psd["sub"] = sub
+		}
+		extra["providerSpecificData"] = psd
 	}
 
 	dataMap := map[string]any{"apiKey": tokens.AccessToken, "accessToken": tokens.AccessToken}
@@ -512,24 +677,14 @@ func (h *OAuthHandler) persistConnection(connID, provider, connName string, data
 	if err != nil {
 		return fmt.Errorf("marshal connection data: %w", err)
 	}
-	now := currentTimestamp()
 	var existing string
 	if err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing); err == nil && existing != "" {
-		_, err = h.Repo.RawDB().Exec(
-			"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-			connName, string(dataBytes), now, connID,
-		)
-	} else {
-		priority := 1
-		if h.Repo != nil {
-			priority = h.Repo.ResolveDefaultPriority(provider)
-		}
-		_, err = h.Repo.RawDB().Exec(
-			"INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, ?, 1, ?, ?, ?)",
-			connID, provider, connName, priority, string(dataBytes), now, now,
-		)
+		// Through the repo: it seals the credential fields before the write,
+		// which a raw UPDATE bypasses.
+		return h.Repo.UpdateConnectionData(connID, string(dataBytes))
 	}
-	return err
+	priority := h.Repo.ResolveDefaultPriority(provider)
+	return h.Repo.CreateProviderConnectionFull(connID, provider, "oauth", connName, &priority, string(dataBytes))
 }
 
 // HandlePKCEExchange exchanges the authorization code and stores the connection.
@@ -591,15 +746,22 @@ func discoverOIDCEndpoints(issuer string) (oidcEndpoints, error) {
 	return oidcEndpoints{doc.AuthorizationEndpoint, doc.TokenEndpoint}, nil
 }
 
-// fetchOAuthUserInfo GETs a bearer-authenticated userinfo endpoint.
-func fetchOAuthUserInfo(ctx context.Context, userInfoURL, accessToken string) (map[string]any, error) {
+// fetchOAuthUserInfo GETs a bearer-authenticated userinfo endpoint. A nil
+// transport keeps the default client; callers dialing a caller-supplied base
+// (GitLab) pass the SSRF-guarded transport.
+func fetchOAuthUserInfo(ctx context.Context, userInfoURL, accessToken string, transport http.RoundTripper) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: transport}
+	if transport != nil {
+		// Caller-supplied base (GitLab): a redirect would carry the bearer
+		// request to a host the SSRF gate never judged.
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -614,4 +776,184 @@ func fetchOAuthUserInfo(ctx context.Context, userInfoURL, accessToken string) (m
 		return nil, err
 	}
 	return out, nil
+}
+
+// issuedPKCE records the state->verifier pairs this server minted in
+// HandlePKCEAuthorize. A loopback proxy start must present a pair from here,
+// so a caller cannot register a state and verifier of its own choosing
+// (X-fb59c8c620). An entry is claimed once, like the Devin login sessions.
+var issuedPKCE = struct {
+	sync.Mutex
+	sessions map[string]issuedPKCESession
+}{sessions: make(map[string]issuedPKCESession)}
+
+type issuedPKCESession struct {
+	verifier string
+	nonce    string
+	created  time.Time
+}
+
+const (
+	issuedPKCETTL = 10 * time.Minute
+	issuedPKECap  = 256
+)
+
+func rememberIssuedPKCE(state, verifier string, nonce ...string) {
+	n := ""
+	if len(nonce) > 0 {
+		n = nonce[0]
+	}
+	issuedPKCE.Lock()
+	defer issuedPKCE.Unlock()
+	for key, session := range issuedPKCE.sessions {
+		if time.Since(session.created) > issuedPKCETTL {
+			delete(issuedPKCE.sessions, key)
+		}
+	}
+	if len(issuedPKCE.sessions) >= issuedPKECap {
+		var oldestKey string
+		var oldest time.Time
+		for key, session := range issuedPKCE.sessions {
+			if oldestKey == "" || session.created.Before(oldest) {
+				oldestKey, oldest = key, session.created
+			}
+		}
+		delete(issuedPKCE.sessions, oldestKey)
+	}
+	issuedPKCE.sessions[state] = issuedPKCESession{verifier: verifier, nonce: n, created: time.Now()}
+}
+
+func claimIssuedPKCESession(state, verifier string) (issuedPKCESession, bool) {
+	issuedPKCE.Lock()
+	defer issuedPKCE.Unlock()
+	session, ok := issuedPKCE.sessions[state]
+	if !ok || session.verifier != verifier || time.Since(session.created) > issuedPKCETTL {
+		return issuedPKCESession{}, false
+	}
+	delete(issuedPKCE.sessions, state)
+	return session, true
+}
+
+func claimIssuedPKCE(state, verifier string) bool {
+	_, ok := claimIssuedPKCESession(state, verifier)
+	return ok
+}
+
+// validDynamicClientID matches the per-sign-in public client id OpenAI
+// returns to the ChatGPT callback (oaiapp_...).
+func validDynamicClientID(id string) bool {
+	const prefix = "oaiapp_"
+	if !strings.HasPrefix(id, prefix) || len(id) == len(prefix) {
+		return false
+	}
+	for _, r := range id[len(prefix):] {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// verifyIDTokenClaims checks the id_token claims the token endpoint is
+// responsible for: the nonce it just issued, the audience (the client id used
+// in the exchange), the issuer, and expiry. The signature is deliberately not
+// verified here: the token arrived over TLS directly from the issuer's token
+// endpoint, which OIDC Core 3.1.3.7 accepts as the authentication of the
+// issuer; a JWKS check would need a bundled key set or a live fetch.
+func verifyIDTokenClaims(idToken, clientID, nonce, issuer string) (map[string]any, error) {
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 || parts[1] == "" {
+		return nil, fmt.Errorf("token response has no usable id_token")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, fmt.Errorf("id_token payload is not base64url: %w", err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, fmt.Errorf("id_token payload is not JSON: %w", err)
+	}
+	if iss, _ := claims["iss"].(string); iss != issuer {
+		return nil, fmt.Errorf("id_token issuer %q does not match %q", iss, issuer)
+	}
+	gotNonce, _ := claims["nonce"].(string)
+	if gotNonce == "" || gotNonce != nonce {
+		return nil, fmt.Errorf("id_token nonce does not match the login attempt")
+	}
+	audiences := idTokenAudiences(claims["aud"])
+	matched := false
+	for _, aud := range audiences {
+		if aud == clientID {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return nil, fmt.Errorf("id_token audience does not include client id %q", clientID)
+	}
+	if len(audiences) > 1 {
+		if azp, _ := claims["azp"].(string); azp != clientID {
+			return nil, fmt.Errorf("id_token has multiple audiences without azp %q", clientID)
+		}
+	}
+	if exp, ok := claims["exp"].(float64); !ok || float64(time.Now().Unix()) >= exp {
+		return nil, fmt.Errorf("id_token is expired or has no exp")
+	}
+	if sub, _ := claims["sub"].(string); sub == "" {
+		return nil, fmt.Errorf("id_token has no subject")
+	}
+	return claims, nil
+}
+
+func idTokenAudiences(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func rawJSONString(raw any) string {
+	switch v := raw.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case float64:
+		return fmt.Sprintf("%.0f", v)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// cleanJetBrainsCode accepts either the bare authorization code or the full
+// loopback callback URL the browser lands on (http://localhost:62345/?code=...),
+// matching xrouter's exchange cleanup so a pasted URL still works.
+func cleanJetBrainsCode(code string) string {
+	code = strings.TrimSpace(code)
+	if code == "" || (!strings.Contains(code, "://") && !strings.Contains(code, "code=") && !strings.HasPrefix(code, "/")) {
+		return code
+	}
+	raw := code
+	switch {
+	case strings.HasPrefix(raw, "http"):
+	case strings.HasPrefix(raw, "/"):
+		raw = "http://localhost" + raw
+	default:
+		raw = "http://localhost/" + raw
+	}
+	if u, err := url.Parse(raw); err == nil {
+		if v := u.Query().Get("code"); v != "" {
+			return v
+		}
+	}
+	return code
 }

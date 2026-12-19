@@ -18,6 +18,10 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 )
 
+// elevenLabsMusicMaxResponseBytes bounds the generated audio, matching the
+// other audio lanes' caps.
+const elevenLabsMusicMaxResponseBytes = 50 << 20
+
 // MusicGenerationRequest is the request body for ElevenLabs music generation.
 // https://elevenlabs.io/docs/api-reference/music/create-music
 type MusicGenerationRequest struct {
@@ -45,6 +49,11 @@ func (h *MediaHandler) HandleAudioMusic(w http.ResponseWriter, r *http.Request) 
 	}
 	if strings.TrimSpace(req.Prompt) == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing required field: prompt")
+		return
+	}
+	// The body's model picks the provider below, so it must pass the calling
+	// key's allowlist before any connection is selected.
+	if !h.ChatH.EnforceModelAccess(w, r, req.Model) {
 		return
 	}
 
@@ -127,9 +136,13 @@ func (h *MediaHandler) HandleAudioMusic(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsMusicMaxResponseBytes+1))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "read response: "+err.Error())
+		return
+	}
+	if len(respBody) > elevenLabsMusicMaxResponseBytes {
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("elevenlabs music response exceeds %d bytes", elevenLabsMusicMaxResponseBytes))
 		return
 	}
 
@@ -146,7 +159,7 @@ func (h *MediaHandler) HandleAudioMusic(w http.ResponseWriter, r *http.Request) 
 	_, _ = w.Write(respBody)
 
 	if h.Repo != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		h.ChatH.LogUsage(r.Context(), &shared.UsageLogInfo{
 			Provider:     "elevenlabs",
 			Model:        req.Model,

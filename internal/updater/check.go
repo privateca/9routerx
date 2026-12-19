@@ -18,11 +18,29 @@ import (
 	"9routerx/proxy/internal/log"
 )
 
-// FetchTimeout bounds one update-check fetch. The check runs against a
-// far-away CDN; a check that cannot finish in five seconds is a failure and
-// must be treated as one (the banner degrades to nothing) rather than hanging
-// a dashboard request or a scheduler cycle.
+// FetchTimeout bounds one update-check fetch by default. The check runs
+// against a far-away CDN; a check that cannot finish in five seconds is a
+// failure and must be treated as one (the banner degrades to nothing) rather
+// than hanging a dashboard request or a scheduler cycle. Setting
+// UPDATE_CHECK_TIMEOUT_SECS explicitly raises this overall cap: the mobile
+// path needs several attempts and a per-attempt budget larger than five
+// seconds, while the default keeps the historical behaviour.
 const FetchTimeout = 5 * time.Second
+
+// overallCheckTimeout is the deadline for one instrumented check. The default
+// stays FetchTimeout; an explicit UPDATE_CHECK_TIMEOUT_SECS covers both
+// manifest and checksum fetches, each with its retries.
+func overallCheckTimeout() time.Duration {
+	if strings.TrimSpace(os.Getenv("UPDATE_CHECK_TIMEOUT_SECS")) == "" {
+		return FetchTimeout
+	}
+	attempts := time.Duration(len(checkRetryDelays) + 1)
+	var retryGap time.Duration
+	for _, d := range checkRetryDelays {
+		retryGap += d
+	}
+	return 2 * (updateCheckTimeout()*attempts + retryGap)
+}
 
 // startupCheckDelay separates the first background check from process boot so
 // the gateway's listening socket is always up before the check dials out.
@@ -194,7 +212,7 @@ func instrumentedCheck(ctx context.Context, trigger string) (*UpdateInfo, error)
 	start := time.Now()
 	debugStep("update check start", "trigger", trigger, "channel", channel, "localVersion", CurrentVersion)
 
-	checkCtx, cancel := context.WithTimeout(ctx, FetchTimeout)
+	checkCtx, cancel := context.WithTimeout(ctx, overallCheckTimeout())
 	defer cancel()
 	info, err := CheckUpdate(checkCtx)
 	duration := time.Since(start)
@@ -244,6 +262,20 @@ func instrumentedCheck(ctx context.Context, trigger string) (*UpdateInfo, error)
 // per request, and concurrent dashboard opens are collapsed into one in-flight
 // fetch by the atomic flag.
 func EnsureFreshCheck(ctx context.Context, trigger string) CheckOutcome {
+	return ensureCheck(ctx, trigger, false)
+}
+
+// RefreshCheck bypasses the freshness window: the dashboard banner asks for
+// the current release every time it mounts instead of trusting an answer that
+// may predate a release published minutes ago. Single-flight, the enabled
+// setting, the 5s fetch timeout and the cache fallback on failure are
+// unchanged; only the "cache is still fresh, skip the fetch" short-circuit is
+// dropped.
+func RefreshCheck(ctx context.Context, trigger string) CheckOutcome {
+	return ensureCheck(ctx, trigger, true)
+}
+
+func ensureCheck(ctx context.Context, trigger string, force bool) CheckOutcome {
 	channel, _ := DetectDistChannel()
 	out := CheckOutcome{
 		CheckEnabled: IsCheckEnabled(),
@@ -252,7 +284,7 @@ func EnsureFreshCheck(ctx context.Context, trigger string) CheckOutcome {
 	}
 	_, age, has := lastCheckAge()
 	out.Stale = has && age > checkFreshnessWindow()
-	if has && age <= checkFreshnessWindow() {
+	if !force && has && age <= checkFreshnessWindow() {
 		out.CacheHit = true
 		debugStep("update check cache hit", "age", age.Round(time.Second).String())
 		return out

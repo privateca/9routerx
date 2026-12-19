@@ -54,6 +54,28 @@ func TestRenderRawHTMLImage(t *testing.T) {
 	}
 }
 
+func TestRenderRawHTMLLocalImageCopied(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "img"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "img", "logo.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(root, "page.md")
+	writeFixture(t, input, "# Clients\n\n<img src=\"img/logo.png\" alt=\"Logo\" width=\"60\" height=\"60\"/>\n")
+	out := filepath.Join(root, "site")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renderMarkdown(input, out, defaultRepo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "img", "logo.png")); err != nil {
+		t.Fatalf("raw HTML image was not copied to the site: %v", err)
+	}
+}
+
 func TestNormalizeImages(t *testing.T) {
 	tests := []struct {
 		name, markup string

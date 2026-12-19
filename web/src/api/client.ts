@@ -43,6 +43,15 @@ export interface ProviderConnection {
   providerSpecificData?: { assignedModel?: string | null; [key: string]: unknown }
 }
 
+export interface ComboModelTestResult {
+  ok: boolean
+  skipped?: boolean
+  latencyMs: number
+  error?: string
+  note?: string
+  status?: number
+}
+
 export interface Combo {
   id: string
   name: string
@@ -255,6 +264,7 @@ export interface WebExecStatus {
 
 export interface WebExecStatusResponse {
   providers: WebExecStatus[]
+  globalEnabled?: boolean
 }
 
 /** One account's outcome in a manual health pass (POST /api/webexec/{provider}/test). */
@@ -404,6 +414,7 @@ export interface Settings {
   cavemanLanguage?: string
   cavemanInputMode?: boolean
   cavemanPreserveKeywords?: string
+  freemilkEnabled?: boolean
   ponytailEnabled?: boolean
   ponytailLevel?: string
   adhdEnabled?: boolean
@@ -851,6 +862,7 @@ export interface CustomModelBatchEntry {
   type?: string
   vision?: boolean
   reasoning?: boolean
+  jailbreak?: boolean
   contextWindow?: number
   maxOutput?: number
   /** '' auto · 'openai' reasoning_effort · 'none' no thinking levels. */
@@ -1129,7 +1141,7 @@ async function postLogin(
   let mustChangePassword = false
   try {
     const errJson = await res.json()
-    errText = errJson.error?.message || errJson.error || errJson.message || errText
+    errText = formatApiError(errJson, errText)
     if (typeof errJson.retryAfter === 'number') retryAfter = errJson.retryAfter
     else if (typeof errJson.retryAfter === 'string') retryAfter = Number(errJson.retryAfter) || undefined
     if (typeof errJson.resetHint === 'string') resetHint = errJson.resetHint
@@ -1407,30 +1419,27 @@ export function getAuthHeaders(): Record<string, string> {
 }
 
 export function formatApiError(value: unknown, fallback = 'Unknown error'): string {
+  return readApiError(value, fallback, new WeakSet())
+}
+
+function readApiError(value: unknown, fallback: string, seen: WeakSet<object>): string {
   if (typeof value === 'string' && value.trim()) return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      const message = formatApiError(entry, '')
-      if (message) return message
-    }
-  } else if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>
-    for (const field of ['message', 'error', 'detail', 'details', 'errors']) {
-      if (field in record) {
-        const message = formatApiError(record[field], '')
-        if (message) return message
-      }
-    }
+  if (!value || typeof value !== 'object' || seen.has(value)) return fallback
+  seen.add(value)
+  const record = value as Record<string, unknown>
+  const entries = Array.isArray(value)
+    ? value
+    : [record.message, record.error, record.msg, record.detail, record.details, record.errors, record.code]
+  for (const entry of entries) {
+    const message = readApiError(entry, '', seen)
+    if (message) return message
   }
-  if (value && typeof value === 'object') {
-    try {
-      return JSON.stringify(value)
-    } catch {
-      // Fall through to the caller-provided message.
-    }
+  try {
+    return JSON.stringify(value) || fallback
+  } catch {
+    return fallback
   }
-  return fallback
 }
 
 export async function responseErrorMessage(
@@ -1544,19 +1553,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export function normalizeLastError(err: unknown): string | null {
   if (err == null) return null
   if (typeof err === 'string') return err
-  if (typeof err === 'object') {
-    const obj = err as Record<string, unknown>
-    if (typeof obj.message === 'string' && obj.message) return obj.message
-    if (typeof obj.error === 'string' && obj.error) return obj.error
-    if (typeof obj.msg === 'string' && obj.msg) return obj.msg
-    if (typeof obj.details === 'string' && obj.details) return obj.details
-    try {
-      return JSON.stringify(err)
-    } catch {
-      return String(err)
-    }
-  }
-  return String(err)
+  return formatApiError(err)
+}
+
+// Probe endpoints can report a provider failure inside an HTTP 200 response.
+function normalizeProbeError<T extends { error?: string }>(result: T): T {
+  if (result?.error && typeof result.error !== 'string') result.error = formatApiError(result.error)
+  return result
 }
 
 function numberField(source: Record<string, unknown>, key: string): number | null {
@@ -1610,6 +1613,13 @@ export function normalizeConnection(c: ProviderConnection): ProviderConnection {
 }
 
 // Connections API
+export interface FreeMilkAuthorization {
+  url: string
+  codeVerifier: string
+  state: string
+  deviceId: string
+}
+
 export const api = {
   // Connections
   getConnections: async () => {
@@ -1628,14 +1638,14 @@ export const api = {
     providerSpecificData?: Record<string, unknown>
   }): Promise<ValidateProviderResult> => {
     try {
-      const res = await request<{ valid?: boolean; supported?: boolean; error?: string | null }>(
+      const res = await request<{ valid?: boolean; supported?: boolean; error?: unknown }>(
         '/api/providers/validate',
         { method: 'POST', body: JSON.stringify(payload) }
       )
       return {
         supported: res.supported !== false,
         valid: res.valid === true,
-        error: typeof res.error === 'string' && res.error ? res.error : undefined,
+        error: normalizeLastError(res.error) || undefined,
       }
     } catch {
       // 400 "Provider validation not supported" and transport errors both land here.
@@ -1737,7 +1747,7 @@ export const api = {
   testConnection: (id: string) =>
     request<{ valid: boolean; error?: string }>(`/api/providers/${encodeURIComponent(id)}/test`, {
       method: 'POST',
-    }),
+    }).then(normalizeProbeError),
 
   // Provider Nodes (Custom Endpoints)
   getProviderNodes: async () => {
@@ -1806,7 +1816,7 @@ export const api = {
     ),
   /** List models from a connection's upstream (compatible nodes; upstream GET /api/providers/[id]/models). */
   getConnectionModels: (connectionId: string) =>
-    request<{ provider: string; connectionId: string; models: Array<{ id?: string; name?: string; model?: string } | string> }>(
+    request<{ provider: string; connectionId: string; models: Array<{ id?: string; upstreamModelId?: string; name?: string; model?: string } | string> }>(
       `/api/providers/${encodeURIComponent(connectionId)}/models`,
     ),
 
@@ -2213,14 +2223,20 @@ export const api = {
    * answers on /v1/systemone, and a chat probe on it returns 500. Omit `kind`
    * for a plain LLM model.
    */
-  testModel: (model: string, kind?: string) =>
-    request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string; connectionId?: string; locked?: boolean; lockedUntil?: string }>('/api/models/test', {
+  testModel: (model: string, kind?: string, signal?: AbortSignal) =>
+    request<{ ok: boolean; skipped?: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string; connectionId?: string; locked?: boolean; lockedUntil?: string }>('/api/models/test', {
       method: 'POST',
+      signal,
       body: JSON.stringify({ model, kind }),
-    }),
+    }).then(normalizeProbeError),
 
   // Settings
   getSettings: () => request<Settings>('/api/settings'),
+  setFreeMilkEnabled: (enabled: boolean) =>
+    request<{ enabled: boolean }>('/api/settings/freemilk-toggle', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
   getRoutingExplain: () => request<{ entries: Array<{ timestamp: string; provider: string; model: string; connectionId?: string; statusCode?: number; reason: string; outcome: string; latencyMs?: number }> }>('/api/routing-explain?limit=20'),
   updateSettings: (settings: Partial<Settings> | Record<string, unknown>) =>
     request<{ success: boolean }>('/api/settings', {
@@ -2228,7 +2244,7 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   patchSettings: (settings: Partial<Settings> | Record<string, unknown>) =>
-    request<Record<string, unknown>>('/api/settings', {
+    request<Settings>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(settings),
     }),
@@ -2437,6 +2453,24 @@ export const api = {
       `/api/oauth/codex/poll-status?state=${encodeURIComponent(state)}`
     ),
   codexStopProxy: () => request<{ success: boolean }>('/api/oauth/codex/stop-proxy'),
+  jetbrainsStartProxy: (params: { appPort: string; state: string; codeVerifier: string; redirectUri: string; name?: string }) => {
+    const q = new URLSearchParams({
+      app_port: params.appPort,
+      state: params.state,
+      code_verifier: params.codeVerifier,
+      redirect_uri: params.redirectUri,
+    })
+    if (params.name) q.set('name', params.name)
+    return request<{ success: boolean; serverSide?: boolean; port?: number; reason?: string }>(
+      `/api/oauth/jetbrains/start-proxy?${q.toString()}`
+    )
+  },
+  jetbrainsPollStatus: (state: string) =>
+    request<{ status: string; connectionId?: string; email?: string; error?: string }>(
+      `/api/oauth/jetbrains/poll-status?state=${encodeURIComponent(state)}`
+    ),
+  jetbrainsStopProxy: (state?: string) =>
+    request<{ success: boolean }>(`/api/oauth/jetbrains/stop-proxy${state ? `?state=${encodeURIComponent(state)}` : ''}`),
   openferenceStartProxy: (params: { appPort: string; state: string; codeVerifier: string; redirectUri: string }) => {
     const q = new URLSearchParams({ app_port: params.appPort, state: params.state, code_verifier: params.codeVerifier, redirect_uri: params.redirectUri })
     return request<{ success: boolean; reason?: string }>(`/api/oauth/openference/start-proxy?${q.toString()}`)
@@ -2464,6 +2498,12 @@ export const api = {
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/authcode/exchange', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  freeMilkAuthorize: () => request<FreeMilkAuthorization>('/api/oauth/freemilk/authorize'),
+  freeMilkExchange: ({ state, codeVerifier, deviceId }: FreeMilkAuthorization, callbackUrl: string, name?: string) =>
+    request<{ status: 'authorized'; connectionId: string }>('/api/oauth/freemilk/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ callbackUrl, state, codeVerifier, deviceId, name }),
     }),
   customAuthorize: (provider: 'trae' | 'windsurf' | 'zed', redirectUri?: string) =>
     request<{ url: string; authUrl: string; state?: string; codeVerifier?: string; redirectUri?: string; loginTraceId?: string; systemId?: string }>(
@@ -3087,15 +3127,18 @@ export const api = {
     request<{ connections: Array<{ id: string; name: string; authType: string; key: string }> }>(
       `/api/providers/${encodeURIComponent(providerId)}/export-keys`,
     ),
-  testComboModels: (id: string, opts?: { models?: string[]; kind?: string }) =>
-    request<{
+  testComboModels: async (id: string, opts?: { models?: string[]; kind?: string }) => {
+    const result = await request<{
       comboId: string
-      summary: { total: number; alive: number; dead: number }
-      results: Array<{ model: string; ok: boolean; latencyMs: number; error?: string; status?: number }>
+      summary: { total: number; alive: number; dead: number; skipped?: number }
+      results: Array<ComboModelTestResult & { model: string }>
     }>(`/api/combos/${encodeURIComponent(id)}/test-models`, {
       method: 'POST',
       body: JSON.stringify(opts || {}),
-    }),
+    })
+    result.results?.forEach(normalizeProbeError)
+    return result
+  },
 
   // Notifications (Bell feed)
   getNotifications: (limit?: number) =>

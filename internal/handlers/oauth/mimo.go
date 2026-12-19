@@ -182,11 +182,6 @@ func mimoDecryptCallback(verifier, code string) (mimoPayload, error) {
 	return out, nil
 }
 
-// x25519SPKIPrefix is the DER prefix for a raw 32-byte X25519 public key.
-func x25519SPKIPrefix() []byte {
-	return []byte{0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00}
-}
-
 func extractMimoU(code string) string {
 	text := strings.TrimSpace(code)
 	if text == "" {

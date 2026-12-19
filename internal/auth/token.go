@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/handlerutil"
 )
 
@@ -114,7 +115,7 @@ func RefreshToken(ctx context.Context, token *TokenInfo, psd *ProviderSpecificDa
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("read refresh response: %w", err)
 	}

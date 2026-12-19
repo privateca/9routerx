@@ -52,6 +52,7 @@ var providerSpecificSecretFields = []string{
 	"accessToken",
 	"refreshToken",
 	"idToken",
+	"grazieJwt",
 	"apiKey",
 	"secretAccessKey",
 	"awsSecretAccessKey",
@@ -131,11 +132,27 @@ func (r *Repo) GetConnectionSealed(id, field string) (wrappedDEK, ciphertext str
 // never reads the row first: two background writers race on this table, and a
 // read-modify-write here would let one clobber the other's column.
 func (r *Repo) SetConnectionSealed(id, field, wrappedDEK, ciphertext string) error {
+	return setConnectionSealed(r.db, id, field, wrappedDEK, ciphertext)
+}
+
+// SetConnectionSealedTx is SetConnectionSealed inside a caller's transaction.
+// A restore inserts the connection and re-seals its credentials in one
+// transaction: writing through r.db would either block on the open write
+// transaction or land outside it and survive a rollback.
+func (r *Repo) SetConnectionSealedTx(tx *sql.Tx, id, field, wrappedDEK, ciphertext string) error {
+	return setConnectionSealed(tx, id, field, wrappedDEK, ciphertext)
+}
+
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func setConnectionSealed(e execer, id, field, wrappedDEK, ciphertext string) error {
 	cols, known := slotColumns[field]
 	if !known {
 		return fmt.Errorf("set connection sealed %s: unknown slot %q", id, field)
 	}
-	res, err := r.db.Exec(
+	res, err := e.Exec(
 		`UPDATE providerConnections SET `+cols[0]+` = ?, `+cols[1]+` = ?, updatedAt = ? WHERE id = ?`,
 		wrappedDEK, ciphertext, nowUTC(), id)
 	if err != nil {
@@ -215,6 +232,19 @@ func (r *Repo) VaultCounts(ctx context.Context) (sealed, plaintext int, err erro
 	if err = rows.Err(); err != nil {
 		return 0, 0, fmt.Errorf("vault counts: %w", err)
 	}
+	// Browser sessions are sealed by sessionvault into one column: "sv1:"
+	// marks the sealed envelope, anything else is a plaintext row written
+	// while the vault was disabled and never resealed. They are part of the
+	// plaintext count, or the status would report an install as fully
+	// encrypted while old session cookies sit readable at rest
+	// (X-9a631ab9cf).
+	var plainSessions int
+	if err = r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM webexecSessions WHERE sessionData <> '' AND sessionData NOT LIKE 'sv1:%'`,
+	).Scan(&plainSessions); err != nil {
+		return 0, 0, fmt.Errorf("vault counts: sessions: %w", err)
+	}
+	plaintext += plainSessions
 	return sealed, plaintext, nil
 }
 
@@ -283,14 +313,25 @@ func (r *Repo) sealConnectionData(id, data string) (string, error) {
 			}
 		}
 		if len(nestedPayload) > 0 {
-			secretWrapped, secretCt, _, _ := r.GetConnectionSealed(id, SlotSecret)
+			secretWrapped, secretCt, _, err := r.GetConnectionSealed(id, SlotSecret)
+			if err != nil {
+				return data, err
+			}
 			if secretWrapped != "" && secretCt != "" {
-				if plain, err := r.Vault().Open(secretWrapped, secretCt); err == nil {
-					if existingDecoded, ok := decodeObject(plain); ok {
-						for k, v := range existingDecoded {
-							nestedPayload[k] = v
-						}
-					}
+				// Never seal over a slot this key cannot open: a failed
+				// rotation leaves the old ciphertext recoverable with the old
+				// master key, and replacing it would destroy the row's
+				// top-level credentials (X-eca20aac2f).
+				plain, err := r.Vault().Open(secretWrapped, secretCt)
+				if err != nil {
+					return data, fmt.Errorf("seal connection %s/nested: open existing secret: %w", id, err)
+				}
+				existingDecoded, ok := decodeObject(plain)
+				if !ok {
+					return data, fmt.Errorf("seal connection %s/nested: existing secret is not a JSON object", id)
+				}
+				for k, v := range existingDecoded {
+					nestedPayload[k] = v
 				}
 			}
 			encoded, err := json.Marshal(nestedPayload)
@@ -413,6 +454,29 @@ func takeSlotFields(fields map[string]any, slot string) (payload map[string]any,
 		payload[name] = value
 	}
 	return payload, payload != nil
+}
+
+// payloadNamesSlot reports whether a data payload carries a credential for one
+// sealed slot, top-level or (for the secret slot) nested in
+// providerSpecificData. It mirrors what sealConnectionData would take, so a
+// slot it says is unnamed is exactly one the seal leaves untouched.
+func payloadNamesSlot(fields map[string]any, slot string) bool {
+	if _, taken := takeSlotFields(fields, slot); taken {
+		return true
+	}
+	if slot != SlotSecret {
+		return false
+	}
+	psd, ok := fields["providerSpecificData"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, name := range providerSpecificSecretFields {
+		if s, ok := psd[name].(string); ok && s != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // decodeObject parses a JSON object payload. Anything else (empty, a scalar, a

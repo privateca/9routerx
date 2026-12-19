@@ -208,7 +208,7 @@ bench: build
 
 ## bench-go — run native Go high-throughput benchmark
 bench-go:
-	go run ./benchmark/runner.go
+	go run ./benchmark
 
 ## cross — cross-compile Linux/macOS/Windows release binaries
 #

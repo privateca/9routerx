@@ -27,26 +27,26 @@ describe('Command Code Provider API pinned metadata', () => {
     expect(PROVIDER_ID_TO_ALIAS['commandcode-goat']).toBe('cmc-goat')
   })
 
-  test('carries the 97-model feed snapshot for id and alias', () => {
+  test('carries the 115-model feed snapshot for id and alias', () => {
     const models = getModelsByProviderId('commandcode-goat')
-    expect(models).toHaveLength(97)
+    expect(models).toHaveLength(115)
     expect(models.slice(0, 3).map((model) => model.id)).toEqual([
       'MiniMaxAI/MiniMax-M2.5',
       'MiniMaxAI/MiniMax-M2.7',
       'MiniMaxAI/MiniMax-M3',
     ])
     expect(models.slice(-3).map((model) => model.id)).toEqual([
-      'zai-org/GLM-5.2',
       'zai-org/GLM-5.2-Fast',
       'zai-org/GLM-5.3',
+      'zai-org/GLM-5.4',
     ])
-    expect(getModelsByProviderId('cmc-goat')).toHaveLength(97)
+    expect(getModelsByProviderId('cmc-goat')).toHaveLength(115)
   })
 
-  test('marks the twelve Claude-target models', () => {
+  test('marks the thirteen Claude-target models', () => {
     const models = getModelsByProviderId('commandcode-goat')
-    expect(models.filter((model) => model.supportedFormats.includes('claude'))).toHaveLength(12)
-    expect(models.filter((model) => model.supportedFormats.includes('openai'))).toHaveLength(85)
+    expect(models.filter((model) => model.supportedFormats.includes('claude'))).toHaveLength(13)
+    expect(models.filter((model) => model.supportedFormats.includes('openai'))).toHaveLength(103)
   })
 
   test('ships the pinned 128px artwork', () => {

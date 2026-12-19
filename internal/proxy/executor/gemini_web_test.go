@@ -64,6 +64,10 @@ type geminiWebFakeUpstream struct {
 	uploadPath string
 	// uploadStatus overrides the HTTP status the upload answers with.
 	uploadStatus int
+	// fallbackUploadURL, when set, is answered by the resumable upload service
+	// as its x-goog-upload-url target: the server-named URL the session would
+	// carry its cookies to and dial.
+	fallbackUploadURL string
 }
 
 func newGeminiWebFakeUpstream(t *testing.T) *geminiWebFakeUpstream {
@@ -142,6 +146,13 @@ func (f *geminiWebFakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request
 		if f.uploadPath != "" {
 			w.Write([]byte(f.uploadPath))
 		}
+	case r.URL.Path == geminiWebUploadFallbackPath:
+		if f.fallbackUploadURL == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("x-goog-upload-url", f.fallbackUploadURL)
+		w.WriteHeader(http.StatusOK)
 	case strings.Contains(r.URL.Path, "batchexecute"):
 		w.WriteHeader(f.registryStatus)
 		w.Write([]byte(")]}'\n\n" + f.registryBody + "\n"))
@@ -292,6 +303,35 @@ func geminiWebChunkText(chunks []geminiWebChunk) string {
 		}
 	}
 	return sb.String()
+}
+
+// With web executors disabled the lane must refuse before it bootstraps a
+// session or touches the upstream.
+func TestForwardGeminiWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	upstream := newGeminiWebFakeUpstream(t)
+	upstream.streamBody = geminiWebStreamFixture("should not run")
+	server := withGeminiWebUpstream(t, upstream)
+
+	rec := httptest.NewRecorder()
+	err := ForwardGeminiWeb(rec, &Request{
+		Ctx:      context.Background(),
+		Config:   geminiWebTestConfig(server),
+		Body:     geminiWebTestBody(t, "gemini-3.1-flash-lite", "hi", nil),
+		IsStream: true,
+	})
+	if err == nil {
+		t.Fatal("gemini-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if calls := upstream.callPaths(); len(calls) != 0 {
+		t.Fatalf("upstream touched while disabled: %v", calls)
+	}
 }
 
 // TestGeminiWebStreamsAnAnonymousTurn is the whole path: bootstrap, model

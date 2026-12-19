@@ -106,7 +106,7 @@ func TestGeminiKeepsThrowawayProfile(t *testing.T) {
 	if cfg.PersistentProfile {
 		t.Error("gemini-web must keep a throwaway profile (Google rotates __Secure-1PSIDTS)")
 	}
-	for _, provider := range []string{"perplexity-web", "grok-web", "chatgpt-web", "muse-web"} {
+	for _, provider := range []string{"perplexity-web", "grok-web", "chatgpt-web", "yiyan-web"} {
 		cfg, ok := ConfigFor(provider)
 		if !ok {
 			t.Fatalf("%s config missing", provider)

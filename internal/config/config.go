@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 
@@ -37,9 +38,16 @@ type Config struct {
 	PonytailEnabled     bool
 	ADHDEnabled         bool
 	EnableWebExecutors  bool
+	FreeMilkEnabled     bool
 	EnableA2A           bool
 	EnableTLSStealth    bool
 	SeatAttemptBudgetMs int
+
+	// Proxy health sweeper (default OFF): periodic dual-target probes of every
+	// URL in every active proxy pool.
+	ProxyHealthSweeper   bool
+	ProxyHealthInterval  time.Duration
+	ProxyHealthThreshold int
 
 	// portRaw and dataDir keep the operator-supplied values behind the resolved
 	// ones, so Validate can reject what the silent fallbacks below would
@@ -70,7 +78,11 @@ func NewViperWithFile(configFile string) *viper.Viper {
 	v.SetDefault("PONYTAIL_ENABLED", false)
 	v.SetDefault("ADHD_ENABLED", false)
 	v.SetDefault("ENABLE_WEB_EXECUTORS", false)
+	v.SetDefault("FREEMILK_ENABLED", false)
 	v.SetDefault("SEAT_ATTEMPT_BUDGET_MS", 0)
+	v.SetDefault("PROXY_HEALTH_SWEEPER", false)
+	v.SetDefault("PROXY_HEALTH_INTERVAL", "30m")
+	v.SetDefault("PROXY_HEALTH_THRESHOLD", 3)
 
 	if configFile != "" {
 		if err := v.ReadInConfig(); err != nil {
@@ -207,6 +219,10 @@ func LoadConfigFromViper(v *viper.Viper) *Config {
 	// INITIAL_PASSWORD has no hardcoded default — an empty value forces the
 	// operator to set one explicitly rather than shipping a known password.
 	initialPassword := v.GetString("INITIAL_PASSWORD")
+	if initialPassword == sampleInitialPassword {
+		log.Warn("config", "INITIAL_PASSWORD is the placeholder from .env.example; treating it as unset")
+		initialPassword = ""
+	}
 
 	rtkEnabled := v.GetBool("RTK_ENABLED")
 	cavemanEnabled := v.GetBool("CAVEMAN_ENABLED")
@@ -216,23 +232,36 @@ func LoadConfigFromViper(v *viper.Viper) *Config {
 	enableA2A := v.GetBool("ROUTERX_ENABLE_A2A")
 	enableTLSStealth := v.GetBool("ROUTERX_TLS_STEALTH")
 	seatAttemptBudgetMs := v.GetInt("SEAT_ATTEMPT_BUDGET_MS")
+	proxyHealthSweeper := v.GetBool("PROXY_HEALTH_SWEEPER")
+	proxyHealthInterval := 30 * time.Minute
+	if d, err := time.ParseDuration(v.GetString("PROXY_HEALTH_INTERVAL")); err == nil && d > 0 {
+		proxyHealthInterval = d
+	}
+	proxyHealthThreshold := v.GetInt("PROXY_HEALTH_THRESHOLD")
+	if proxyHealthThreshold < 1 {
+		proxyHealthThreshold = 3
+	}
 
 	return &Config{
-		Host:                host,
-		Port:                port,
-		DatabasePath:        dbPath,
-		JWTSecret:           loadJWTSecret(v, dataDir),
-		InitialPassword:     initialPassword,
-		RTKEnabled:          rtkEnabled,
-		CavemanEnabled:      cavemanEnabled,
-		PonytailEnabled:     ponytailEnabled,
-		ADHDEnabled:         adhdEnabled,
-		EnableWebExecutors:  enableWebExecutors,
-		EnableA2A:           enableA2A,
-		EnableTLSStealth:    enableTLSStealth,
-		SeatAttemptBudgetMs: seatAttemptBudgetMs,
-		portRaw:             strings.TrimSpace(v.GetString("PORT")),
-		dataDir:             dataDir,
+		Host:                 host,
+		Port:                 port,
+		DatabasePath:         dbPath,
+		JWTSecret:            loadJWTSecret(v, dataDir),
+		InitialPassword:      initialPassword,
+		RTKEnabled:           rtkEnabled,
+		CavemanEnabled:       cavemanEnabled,
+		PonytailEnabled:      ponytailEnabled,
+		ADHDEnabled:          adhdEnabled,
+		EnableWebExecutors:   enableWebExecutors,
+		FreeMilkEnabled:      v.GetBool("FREEMILK_ENABLED"),
+		EnableA2A:            enableA2A,
+		EnableTLSStealth:     enableTLSStealth,
+		SeatAttemptBudgetMs:  seatAttemptBudgetMs,
+		ProxyHealthSweeper:   proxyHealthSweeper,
+		ProxyHealthInterval:  proxyHealthInterval,
+		ProxyHealthThreshold: proxyHealthThreshold,
+		portRaw:              strings.TrimSpace(v.GetString("PORT")),
+		dataDir:              dataDir,
 	}
 }
 
@@ -292,6 +321,14 @@ func ValidateEnvFile(path string) error {
 // while not breaking an operator who deliberately set a longer secret.
 const minJWTSecretBytes = 16
 
+// The placeholder values once shipped in .env.example. An operator who copied
+// the sample unchanged would deploy a published signing key and password, so
+// they are treated as unset (F-e48df6ae07).
+const (
+	sampleJWTSecret       = "change-me-to-a-long-random-secret"
+	sampleInitialPassword = "change-me"
+)
+
 func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	var secret string
 	if v != nil {
@@ -303,10 +340,14 @@ func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	// F-J1: an operator-set secret below the 128-bit floor is rejected, so a weak
 	// value like "secret" or "123456" cannot be used verbatim for token signing.
 	if secret != "" {
-		if len(secret) < minJWTSecretBytes {
+		switch {
+		case secret == sampleJWTSecret:
+			log.Warn("config", "JWT_SECRET is the placeholder from .env.example; ignoring it and generating a strong random secret")
+			// Fall through to generate a strong random secret (and persist it).
+		case len(secret) < minJWTSecretBytes:
 			log.Warn("config", "JWT_SECRET is shorter than the 128-bit minimum; ignoring it and generating a strong random secret", "length", len(secret))
 			// Fall through to generate a strong random secret (and persist it).
-		} else {
+		default:
 			return secret
 		}
 	}

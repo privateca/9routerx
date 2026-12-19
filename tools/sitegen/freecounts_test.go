@@ -41,12 +41,13 @@ func TestFreeCatalogClaimsMatchSource(t *testing.T) {
 		t.Fatalf("source count map = %d, rows = %d", sourceTotal, len(rows))
 	}
 	wantModels, wantKeyless, wantProviders := strconv.Itoa(sourceTotal), strconv.Itoa(keyless), strconv.Itoa(len(providersSeen))
+	markerComments := regexp.MustCompile(`<!-- GEN:PROVIDERCOUNT(?:\s+[A-Za-z]+)? -->|<!-- /GEN -->`)
 	for _, path := range []string{"../../README.md", "../../wiki/index.md", "../../wiki/providers.md"} {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := string(b)
+		s := markerComments.ReplaceAllString(string(b), "")
 		if !regexp.MustCompile(wantModels + `( static)? free models`).MatchString(s) {
 			t.Errorf("%s stale model count", path)
 		}

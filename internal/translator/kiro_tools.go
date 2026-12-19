@@ -26,13 +26,6 @@ const (
 
 var kiroToolNamePattern = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
-// kiroToolSpec is one entry of the Kiro tool catalogue.
-type kiroToolSpec struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"-"`
-}
-
 // kiroNormalizeToolSpecs converts OpenAI (`{type, function:{name, description,
 // parameters}}`) or Claude (`{name, description, input_schema}`) tool
 // definitions into Kiro tool specifications. It returns the specs plus the

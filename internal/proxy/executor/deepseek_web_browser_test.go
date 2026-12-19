@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"9routerx/proxy/internal/proxy"
 )
 
 // The header set a chat call carries is the one the site's own client sends
@@ -40,7 +42,7 @@ func TestDeepSeekClientBlockValues(t *testing.T) {
 	// even though the executor never sends them on a chat call.
 	want := map[string]string{
 		"x-client-bundle-id":       "com.deepseek.chat",
-		"x-client-version":         "2.5.0",
+		"x-client-version":         "2.10.2",
 		"x-client-platform":        "web",
 		"x-client-locale":          "en_US",
 		"x-device-model":           "",
@@ -68,10 +70,10 @@ func TestDeepSeekTimezoneOffsetIsEastOfUTC(t *testing.T) {
 }
 
 // The client version has to match what the site ships, because the site
-// compares it. 2.5.0 is what the live bundle hard-codes.
+// compares it. 2.10.2 is what the current live bundle hard-codes.
 func TestDeepSeekClientVersionMatchesTheSite(t *testing.T) {
-	if deepSeekWebClientVersion != "2.5.0" {
-		t.Errorf("client version = %q, want the site's 2.5.0", deepSeekWebClientVersion)
+	if deepSeekWebClientVersion != "2.10.2" {
+		t.Errorf("client version = %q, want the site's 2.10.2", deepSeekWebClientVersion)
 	}
 }
 
@@ -245,5 +247,23 @@ func TestDeepSeekBanKeepsTheCachedToken(t *testing.T) {
 	_ = deepSeekAuthFailure(&deepSeekAPIError{Code: deepSeekCodeUserBanned, Message: "banned"}, "user-token-banned")
 	if _, ok := deepSeekTokens.get("user-token-banned"); !ok {
 		t.Error("the cached token was dropped for a ban — the credential is not the problem")
+	}
+}
+
+// TestNewDeepSeekTransportGuardsOrigin pins that the browser-fidelity stack
+// refuses a private origin unless the operator opted in, and carries the
+// socket-level guard.
+func TestNewDeepSeekTransportGuardsOrigin(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+	t.Setenv("ALLOW_PRIVATE_PROVIDER_URLS", "false")
+	prior := proxy.AllowPrivateProviderURLs()
+	proxy.SetAllowPrivateProviderURLs(false)
+	t.Cleanup(func() { proxy.SetAllowPrivateProviderURLs(prior) })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+
+	if _, err := newDeepSeekTransport(nil, srv.URL, ""); err == nil {
+		t.Fatal("loopback origin must be refused without the operator opt-in")
 	}
 }

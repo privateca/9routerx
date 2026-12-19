@@ -37,6 +37,22 @@ func TestTechArticleSchema(t *testing.T) {
 	}
 }
 
+// TestTechArticleSchemaUsesLastVerified pins that a page's visible
+// "Last verified" date also becomes dateModified, so JSON-LD and prose agree.
+func TestTechArticleSchemaUsesLastVerified(t *testing.T) {
+	p := &page{
+		Slug: "vs-omniroute", Title: "9RouterX vs OmniRoute", Description: "Comparison.",
+		Text: "Catalog audited 2026-12-13. Last verified: <!-- GEN:COMP:omniroute:checked -->2026-12-15<!-- /GEN -->.",
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(techArticleSchema(p), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if doc["dateModified"] != "2026-12-15T00:00:00Z" {
+		t.Errorf("dateModified = %v, want 2026-12-15T00:00:00Z", doc["dateModified"])
+	}
+}
+
 // TestFAQPageFromMarkdown pins the FAQPage built from the wiki FAQ markdown:
 // each "## N. Question" plus its paragraph becomes one Q/A.
 func TestFAQPageFromMarkdown(t *testing.T) {

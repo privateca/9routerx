@@ -26,6 +26,9 @@ func TestNotrackCookieAndModel(t *testing.T) {
 }
 
 func TestForwardNotrackWeb(t *testing.T) {
+	SetWebExecutorsEnabled(true)
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
 	var path, cookie, userAgent string
 	var payload map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,5 +68,67 @@ func TestForwardNotrackWeb(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, `"content":"not"`) || !strings.Contains(body, `"content":"rack-ok"`) || strings.Contains(body, "ignored") {
 		t.Fatalf("body = %s", body)
+	}
+}
+
+// TestNotrackCompletionDoesNotDerivePromptTokensFromID pins that the reported
+// prompt usage never comes from the response id. The id is generated locally
+// (chatcmpl-notrack-...), not the prompt, and a non-zero value there suppresses
+// logUsage's request-body fallback, so a large prompt would be recorded as the
+// few tokens of the id.
+func TestNotrackCompletionDoesNotDerivePromptTokensFromID(t *testing.T) {
+	raw := []byte(`data: {"type":"delta","chunk":"hello"}`)
+
+	promptTokens := func(id string) int {
+		encoded, err := notrackCompletion(raw, id, "m", 1)
+		if err != nil {
+			t.Fatalf("notrackCompletion: %v", err)
+		}
+		var completion struct {
+			Usage struct {
+				PromptTokens int `json:"prompt_tokens"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal(encoded, &completion); err != nil {
+			t.Fatalf("unmarshal completion: %v", err)
+		}
+		return completion.Usage.PromptTokens
+	}
+
+	short, long := promptTokens("chatcmpl-notrack-1"), promptTokens("chatcmpl-notrack-"+strings.Repeat("f", 400))
+	if short != long {
+		t.Fatalf("prompt_tokens depends on the response id: short id = %d, long id = %d", short, long)
+	}
+}
+
+// With web executors disabled the lane must refuse before it uses the stored
+// NoTrack cookie.
+func TestForwardNotrackWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	defer server.Close()
+
+	req := &Request{
+		Ctx:    proxy.WithAllowLoopback(context.Background()),
+		APIKey: "uid=1; si_usr_id=2; si_ses_id=3",
+		Client: server.Client(),
+		Body:   []byte(`{"model":"ntw/notrack-c","messages":[{"role":"user","content":"hi"}]}`),
+		Config: &providers.ProviderConfig{BaseURL: server.URL},
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardNotrackWeb(rec, req); err == nil {
+		t.Fatal("notrack-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if hits != 0 {
+		t.Fatalf("upstream touched %d times while disabled", hits)
 	}
 }

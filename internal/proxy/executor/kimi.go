@@ -96,7 +96,7 @@ func kimiBaseURL(cfg *providers.ProviderConfig) string {
 func kimiConfig(req *Request, lanePath string) providers.ProviderConfig {
 	cfg := *req.Config
 	cfg.BaseURL = kimiBaseURL(&cfg) + lanePath
-	return cfg
+	return withKimiTelemetryHeaders(cfg, req.ConnData)
 }
 
 // forwardKimiChat serves the /coding/v1/chat/completions lane.

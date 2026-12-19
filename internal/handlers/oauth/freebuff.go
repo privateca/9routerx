@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/proxy/executor"
@@ -26,6 +27,25 @@ import (
 
 var freebuffAuthBaseURL = "https://freebuff.com"
 var freebuffPendingSessions sync.Map
+
+// maxPendingFreebuffSessions caps the device-flow sessions waiting for a poll,
+// like devinLogin.sessions. Without it an initiate that is never polled leaves
+// its entry behind for the life of the process.
+const maxPendingFreebuffSessions = 64
+
+// sweepFreebuffPending drops expired sessions and reports how many remain.
+func sweepFreebuffPending(nowMs int64) int {
+	pending := 0
+	freebuffPendingSessions.Range(func(key, value any) bool {
+		if exp, ok := value.(int64); ok && exp <= nowMs {
+			freebuffPendingSessions.Delete(key)
+			return true
+		}
+		pending++
+		return true
+	})
+	return pending
+}
 
 // shortHash returns a 12-character hex SHA-256 hash of the input.
 func shortHash(s string) string {
@@ -52,7 +72,10 @@ func (h *OAuthHandler) HandleFreebuffInitiate(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-
+	if sweepFreebuffPending(time.Now().UnixMilli()) >= maxPendingFreebuffSessions {
+		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, "too many pending Freebuff authorizations")
+		return
+	}
 	// Generate 16 cryptographically random bytes for the auth code
 	rawBytes := make([]byte, 16)
 	if _, err := rand.Read(rawBytes); err != nil {
@@ -89,7 +112,14 @@ func (h *OAuthHandler) HandleFreebuffInitiate(w http.ResponseWriter, r *http.Req
 			if doErr == nil {
 				defer resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
-					respBytes, _ := io.ReadAll(resp.Body)
+					respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
+					if readErr != nil || len(respBytes) > constants.MaxUpstreamBodyBytes {
+						// Truncated JSON would fail to parse and the handler
+						// would report success with locally generated fields
+						// that the upstream never issued.
+						handlerutil.WriteJSONError(w, http.StatusBadGateway, "freebuff initiation response exceeds the upstream body limit")
+						return
+					}
 					var data struct {
 						FingerprintID   string `json:"fingerprintId"`
 						FingerprintHash string `json:"fingerprintHash"`
@@ -216,9 +246,13 @@ func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to read freebuff status response")
+		return
+	}
+	if len(respBody) > 1<<20 {
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, "freebuff status response too large")
 		return
 	}
 
@@ -383,19 +417,13 @@ func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request
 		log.Info("oauth", "saving freebuff connection", "connID", connID, "name", connName, "email", email)
 
 		if h.Repo != nil && h.Repo.RawDB() != nil {
-			now := currentTimestamp()
 			var exists int
 			_ = h.Repo.RawDB().QueryRow("SELECT COUNT(*) FROM providerConnections WHERE id = ?", connID).Scan(&exists)
 			if exists > 0 {
-				_, err = h.Repo.RawDB().Exec(
-					"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-					connName, string(dataBytes), now, connID,
-				)
+				// Sealing writer: the tokens must never sit in `data` in the clear.
+				err = h.Repo.ReplaceProviderConnectionPayload(connID, connName, string(dataBytes))
 			} else {
-				_, err = h.Repo.RawDB().Exec(
-					"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'freebuff', 'oauth', ?, 1, ?, ?, ?)",
-					connID, connName, string(dataBytes), now, now,
-				)
+				err = h.Repo.CreateProviderConnectionFull(connID, "freebuff", "oauth", connName, nil, string(dataBytes))
 			}
 			if err != nil {
 				log.Error("oauth", "save freebuff connection failed", "conn", connID, "error", err)

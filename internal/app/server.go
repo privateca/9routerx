@@ -30,6 +30,7 @@ import (
 	"9routerx/proxy/internal/proxy/executor"
 	"9routerx/proxy/internal/proxy/oauth"
 	"9routerx/proxy/internal/proxypool_daemon"
+	"9routerx/proxy/internal/proxypool_sweeper"
 	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/schedule"
 	"9routerx/proxy/internal/shutdown"
@@ -84,6 +85,13 @@ const (
 	// flight. It does not apply while a request is being served, so SSE and
 	// WebSocket streams run to their natural end.
 	serverIdleTimeout = 120 * time.Second
+	// serverReadTimeout caps how long a client may take to send the whole
+	// request, body included. ReadHeaderTimeout covers only the headers and
+	// IdleTimeout does not apply mid-request, so without it a client can
+	// dribble the body and hold a goroutine and descriptor forever. It is
+	// generous because media uploads are 128MB on a link that may be slow, but
+	// it is a bound: a stuck request is reaped in minutes, not never.
+	serverReadTimeout = 10 * time.Minute
 	// serverMaxHeaderBytes states the header limit the gateway intends.
 	// It does not close a hole: net/http falls back to
 	// http.DefaultMaxHeaderBytes (1 MiB) when this is zero, so the enforced
@@ -109,6 +117,7 @@ func ProvideServer(p ServerParams) *http.Server {
 		// SSE stream idle for DefaultStallTimeout (6 minutes), and a write
 		// deadline would sever those streams mid-response.
 		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
 		IdleTimeout:       serverIdleTimeout,
 		MaxHeaderBytes:    serverMaxHeaderBytes,
 	}
@@ -159,6 +168,14 @@ func ProvideServer(p ServerParams) *http.Server {
 					log.Printf("[config] proxy harvester enabled target=%d loop=%v", settings.ProxyHarvestTarget, interval)
 				}
 			}
+			// Proxy pool health sweeper: default OFF (probes every URL of
+			// every active pool). The gate, interval and threshold are
+			// resolved in config; a disabled config starts nothing.
+			proxypool_sweeper.Start(shutdown.Context(), p.Repo, proxypool_sweeper.Config{
+				Enabled:   p.Config.ProxyHealthSweeper,
+				Interval:  p.Config.ProxyHealthInterval,
+				Threshold: p.Config.ProxyHealthThreshold,
+			})
 			// The Gemini Web session cookie is renewed by the site every few
 			// minutes, and the renewed value is what keeps a signed-in
 			// account reaching the models it pays for. Without this loop the
@@ -168,7 +185,14 @@ func ProvideServer(p ServerParams) *http.Server {
 			// Fase 5 (port(serenhope)): web-session executors are grey-zone
 			// ToS surface and ship OFF. One switch re-enables them; see
 			// executor.CheckWebExecutorAllowed for the per-request gate.
-			executor.SetWebExecutorsEnabled(p.Config.EnableWebExecutors)
+			// Seed only when ENABLE_WEB_EXECUTORS is explicit: NewChatHandler
+			// already restored the dashboard toggle, and an unconditional
+			// seed would overwrite it on every restart.
+			executor.SeedWebExecutorsFromEnv(p.Config.EnableWebExecutors)
+			// FreeMilk follows the same restore-then-seed order (#286): the
+			// dashboard toggle is the source of truth, FREEMILK_ENABLED only
+			// seeds a key that was never stored.
+			wireFreeMilkGate(p.Repo, p.Config.FreeMilkEnabled)
 			// FASE 10.1 free-tier tracking: seed the catalog budgets the
 			// tracking needs (INSERT OR IGNORE, so operator overrides
 			// survive) and roll each provider's counter over on its own

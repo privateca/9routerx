@@ -22,11 +22,11 @@ on your own box, and not depend on a third party being up.
 | Setup | Install a binary and run it | Sign up, get an API key |
 | Data location | Local — prompts and keys stay on your box | Sent to a third party |
 | Cost model | Free software; you pay providers directly | They meter and bill usage |
-| Providers/models | 395 registry entries; you bring the keys | Their curated catalog |
+| Providers/models | <!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> registry entries; you bring the keys | Their curated catalog (<!-- GEN:COMP:openrouter:models -->472<!-- /GEN --> model entries listed by its public API) |
 | Dashboard | Embedded Svelte 5 | Their web console |
 | Free tier | Your own provider free tiers | Their free-model lineup (varies) |
 | License | MIT (software) | Proprietary service |
-→ Sources: OpenRouter docs read live 2026-12-08. Pricing specifics change and
+→ Sources: OpenRouter public model API and docs; Last verified: <!-- GEN:COMP:openrouter:checked -->2026-12-15<!-- /GEN -->. Pricing specifics change and
 are deliberately not quoted here.
 ## When NOT to use 9RouterX
 - You want a managed endpoint with no install, no server, no maintenance.

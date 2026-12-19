@@ -46,8 +46,6 @@ const (
 	metaAIModeSwitchDocID = "c32bbe999c48e64e855dc63177d5153f"
 	// metaAIWSAppID is the Meta web client app id sent in the WS URL params.
 	metaAIWSAppID = "1522763855472543"
-	// metaAIWSURL is the WebSocket gateway endpoint.
-	metaAIWSURL = "wss://gateway.meta.ai/ws/clippy"
 	// metaAIWSChatTimeout bounds one WS chat exchange. A hung gateway must
 	// not block the request indefinitely.
 	metaAIWSChatTimeout = 60 * time.Second
@@ -56,12 +54,19 @@ const (
 	// metaAIWSMsgSizeLimit bounds one inbound WS message (the gateway sends
 	// JSON text frames; a runaway reply must not OOM the process).
 	metaAIWSMsgSizeLimit = 4 << 20
+	// metaAIWSReplyBytesLimit bounds the whole reply. The per-message limit
+	// alone leaves the total to the link speed and the exchange timeout.
+	metaAIWSReplyBytesLimit = 8 << 20
 	// metaConvCacheMax caps the continuation cache; entries are ~250 B so
 	// 5000 is ~1.25 MB.
 	metaConvCacheMax = 5000
 	// metaConvCacheTTL bounds how long a cached conversation id stays valid.
 	metaConvCacheTTL = 30 * time.Minute
 )
+
+// metaAIWSURL is the WebSocket gateway endpoint; var so the test suite can aim
+// it at a fake gateway.
+var metaAIWSURL = "wss://gateway.meta.ai/ws/clippy"
 
 // metaAIConversation is a cached (connection, model, history-prefix) -> meta.ai
 // conversation mapping.
@@ -77,7 +82,7 @@ var (
 )
 
 // ForwardMetaWeb handles chat completions for Meta AI via web session.
-// Distinct from muse (Meta Model API) and muse-web (Baidu Yiyan/ERNIE).
+// Distinct from muse (Meta Model API) and yiyan-web (Baidu Yiyan/ERNIE).
 func ForwardMetaWeb(w http.ResponseWriter, req *Request) error {
 	if !CheckWebExecutorAllowed(w, "meta-web") {
 		return &proxy.UpstreamError{
@@ -117,12 +122,12 @@ func ForwardMetaWeb(w http.ResponseWriter, req *Request) error {
 
 	// Normalize OpenAI messages into a folded prompt (new conversation) or a
 	// latest-user-content (continuation).
-	foldedPrompt, latestUser, lastAssistantIndex := renderMetaAiMessages(parsed.Messages)
+	foldedPrompt, latestUser, lastAssistantIndex, historyPrefix := renderMetaAiMessages(parsed.Messages)
 
 	// Conversation continuation cache lookup.
 	var conversationID, branchPath string
 	var isNewConversation bool
-	cacheKey := metaAIContinuationCacheKey(req, model, lastAssistantIndex)
+	cacheKey := metaAIContinuationCacheKey(req, model, historyPrefix, lastAssistantIndex)
 	if cacheKey != "" && latestUser != "" {
 		if cached := metaAILookupConversation(cacheKey); cached != nil {
 			conversationID = cached.conversationID
@@ -217,9 +222,12 @@ func resolveMetaAiWSAuthorization(req *Request, cookieHeader string) string {
 }
 
 // renderMetaAiMessages flattens an OpenAI message array into (folded prompt,
-// latest user content, last assistant index). The folded prompt joins every
-// message as "role: content"; the latest user content is used for continuations.
-func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, latestUser string, lastAssistantIndex int) {
+// latest user content, last assistant index, normalized history prefix). The
+// folded prompt joins every message as "role: content"; the latest user content
+// is used for continuations; the history prefix is the normalized messages up
+// to and including the last assistant turn, which is what a continuation is
+// keyed on.
+func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, latestUser string, lastAssistantIndex int, historyPrefix string) {
 	type normalized struct {
 		role    string
 		content string
@@ -246,7 +254,7 @@ func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, la
 	}
 
 	if len(extracted) == 0 {
-		return "", "", -1
+		return "", "", -1, ""
 	}
 
 	var parts []string
@@ -261,7 +269,14 @@ func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, la
 	if lastUserIndex >= 0 {
 		latestUser = extracted[lastUserIndex].content
 	}
-	return foldedPrompt, latestUser, lastAssistantIndex
+	var prefix strings.Builder
+	for i := 0; i <= lastAssistantIndex; i++ {
+		prefix.WriteString(extracted[i].role)
+		prefix.WriteString(": ")
+		prefix.WriteString(extracted[i].content)
+		prefix.WriteString("\n")
+	}
+	return foldedPrompt, latestUser, lastAssistantIndex, prefix.String()
 }
 
 // extractMetaAiMessageText flattens OpenAI content (string or typed blocks) to
@@ -287,14 +302,32 @@ func extractMetaAiMessageText(content any) string {
 }
 
 // metaAIContinuationCacheKey derives the SHA-256 cache key for a conversation
-// continuation. Returns "" when the request cannot be a continuation (no
-// prior assistant turn or no connection id).
-func metaAIContinuationCacheKey(req *Request, model string, lastAssistantIndex int) string {
+// continuation. Returns "" when the request cannot be a continuation (no prior
+// assistant turn or no connection id).
+//
+// The entry names one meta.ai conversation, so its key has to bind to the
+// conversation it names: the normalized history prefix (through the last
+// assistant turn) and the dispatching API key, not just the connection and the
+// assistant-turn count. Without them any client on the same connection with the
+// same model and turn count continues another client's conversation.
+func metaAIContinuationCacheKey(req *Request, model, historyPrefix string, lastAssistantIndex int) string {
 	if lastAssistantIndex < 0 || req.ConnectionID == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(req.ConnectionID + "\x1f" + model + "\x1f" + fmt.Sprint(lastAssistantIndex)))
-	return hex.EncodeToString(sum[:])
+	h := sha256.New()
+	writeMetaAIKeyField(h, "conn", req.ConnectionID)
+	writeMetaAIKeyField(h, "key", authenticatedKeyID(req.Ctx))
+	writeMetaAIKeyField(h, "model", model)
+	writeMetaAIKeyField(h, "history", historyPrefix)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// writeMetaAIKeyField writes one length-delimited field so a separator inside a
+// value cannot imitate the boundary between fields.
+func writeMetaAIKeyField(h io.Writer, label, value string) {
+	_, _ = fmt.Fprintf(h, "%s:%d:", label, len(value))
+	_, _ = io.WriteString(h, value)
+	_, _ = h.Write([]byte{'\n'})
 }
 
 func metaAILookupConversation(key string) *metaAIConversation {
@@ -451,6 +484,7 @@ func metaAIWSChat(ctx context.Context, wsAuth string, cookieHeader, prompt, conv
 		return result
 	}
 
+	replyBytes := 0
 	for {
 		if dialCtx.Err() != nil {
 			if result.content == "" {
@@ -476,6 +510,12 @@ func metaAIWSChat(ctx context.Context, wsAuth string, cookieHeader, prompt, conv
 				return result
 			}
 			result.error = fmt.Sprintf("meta-web: WS read: %v", err)
+			return result
+		}
+
+		replyBytes += len(raw)
+		if replyBytes > metaAIWSReplyBytesLimit {
+			result.error = fmt.Sprintf("meta-web: WS reply exceeded %d bytes", metaAIWSReplyBytesLimit)
 			return result
 		}
 

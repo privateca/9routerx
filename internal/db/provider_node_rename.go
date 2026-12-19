@@ -47,16 +47,6 @@ func tableExists(tx *sql.Tx, name string) bool {
 	return count > 0
 }
 
-// renamedCustomModel is one kv row before and after the alias rewrite. Both are
-// kept so the caller can rebuild a combo member from the pair, because a combo
-// stores "<alias>/<model>" and only the old half of that pair is searchable.
-type renamedCustomModel struct {
-	oldKey string
-	newKey string
-	alias  string
-	model  string
-}
-
 // RenameProviderNode moves a provider node from one id to another and rewrites
 // every row that refers to it. An equal old and new id reloads the row and
 // changes nothing, so a caller can hand the current id back unchanged.
@@ -99,8 +89,7 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 		return nil, fmt.Errorf("rename provider node %s: move connections: %w", oldID, err)
 	}
 
-	moved, err := renameCustomModels(tx, oldID, newID)
-	if err != nil {
+	if err := renameCustomModels(tx, oldID, newID); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: move custom models: %w", oldID, err)
 	}
 	if err := renameDisabledModels(tx, oldID, newID); err != nil {
@@ -109,7 +98,7 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 	if err := renameModelAliases(tx, oldID, newID); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: move model aliases: %w", oldID, err)
 	}
-	if err := renameComboMembers(tx, oldID, newID, moved); err != nil {
+	if err := renameComboMembers(tx, oldID, newID); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: move combo members: %w", oldID, err)
 	}
 
@@ -155,19 +144,18 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 // affected row is collected before anything is deleted: a row whose key moves
 // and whose value stays is indistinguishable from one that was never touched
 // once the old key is gone.
-func renameCustomModels(tx *sql.Tx, oldID, newID string) ([]renamedCustomModel, error) {
+func renameCustomModels(tx *sql.Tx, oldID, newID string) error {
 	rows, err := tx.Query(`SELECT key, value FROM kv WHERE scope = 'customModels'`)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	type row struct{ key, value string }
 	var inserts, deletes []row
-	var moved []renamedCustomModel
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
 			_ = rows.Close()
-			return nil, err
+			return err
 		}
 		alias, rest, ok := splitCustomModelKey(key)
 		if !ok {
@@ -180,25 +168,19 @@ func renameCustomModels(tx *sql.Tx, oldID, newID string) ([]renamedCustomModel, 
 		newKey := key
 		if alias == oldID {
 			newKey = newID + rest
-			moved = append(moved, renamedCustomModel{
-				oldKey: key,
-				newKey: newKey,
-				alias:  alias,
-				model:  customModelKeyModel(rest),
-			})
 		}
 		deletes = append(deletes, row{key: key})
 		inserts = append(inserts, row{key: newKey, value: rewritten})
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, err
+		return err
 	}
 	rows.Close()
 
 	for _, d := range deletes {
 		if _, err := tx.Exec(`DELETE FROM kv WHERE scope = 'customModels' AND key = ?`, d.key); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, ins := range inserts {
@@ -206,10 +188,10 @@ func renameCustomModels(tx *sql.Tx, oldID, newID string) ([]renamedCustomModel, 
 			`INSERT INTO kv (scope, key, value) VALUES ('customModels', ?, ?)`,
 			ins.key, ins.value,
 		); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return moved, nil
+	return nil
 }
 
 // splitCustomModelKey splits the "<alias>|<modelId>|<kind>" kv key. Rows the
@@ -223,18 +205,6 @@ func splitCustomModelKey(key string) (alias, rest string, ok bool) {
 		return key[:i], key[i:], true
 	}
 	return "", "", false
-}
-
-// customModelKeyModel returns the model id inside the remainder of a split key,
-// i.e. everything between the alias and the trailing kind segment.
-func customModelKeyModel(rest string) string {
-	segments := strings.Split(rest, "|")
-	if len(segments) < 2 {
-		// A "/"-separated key can carry a slash inside the model id, so only
-		// the first segment is the model when there is no kind segment.
-		return strings.TrimPrefix(rest, "/")
-	}
-	return segments[1]
 }
 
 // rewriteCustomModelValue points the providerAlias field at newID. The field is
@@ -346,14 +316,13 @@ func replaceModelPrefix(model, oldID, newID string) (string, bool) {
 // renameComboMembers rewrites every combo member that spelled out a model of
 // the renamed node. A combo stores the address a client asked for, so a member
 // left pointing at the old id 404s the moment the node is renamed.
-func renameComboMembers(tx *sql.Tx, oldID, newID string, moved []renamedCustomModel) error {
-	if len(moved) == 0 {
-		return nil
-	}
-	byModel := make(map[string]string, len(moved))
-	for _, m := range moved {
-		byModel[oldID+"/"+m.model] = newID + "/" + m.model
-	}
+//
+// The rewrite keys off the member's provider segment alone: a member is
+// "<nodeID>/<model>" for any model the node serves, including ones that only
+// came from upstream discovery and have no customModels row to enumerate.
+// Matching the "<oldID>/" prefix per member also keeps a member whose model
+// segment merely contains the old id ("other/old/model") untouched.
+func renameComboMembers(tx *sql.Tx, oldID, newID string) error {
 	// A node can also have been spelled out through a bare model id when the
 	// combo was authored before the node existed; only the fully qualified
 	// forms are rewritten, since the bare form is ambiguous across nodes.
@@ -364,22 +333,31 @@ func renameComboMembers(tx *sql.Tx, oldID, newID string, moved []renamedCustomMo
 	type update struct{ id, models string }
 	var updates []update
 	for rows.Next() {
-		var id, models string
-		if err := rows.Scan(&id, &models); err != nil {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		rewritten := models
+		var members []string
+		if err := json.Unmarshal([]byte(raw), &members); err != nil {
+			continue
+		}
 		changed := false
-		for from, to := range byModel {
-			if strings.Contains(rewritten, from) {
-				rewritten = strings.ReplaceAll(rewritten, from, to)
+		for i, member := range members {
+			if rewritten, ok := replaceModelPrefix(member, oldID, newID); ok {
+				members[i] = rewritten
 				changed = true
 			}
 		}
-		if changed {
-			updates = append(updates, update{id: id, models: rewritten})
+		if !changed {
+			continue
 		}
+		b, err := json.Marshal(members)
+		if err != nil {
+			_ = rows.Close()
+			return err
+		}
+		updates = append(updates, update{id: id, models: string(b)})
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()

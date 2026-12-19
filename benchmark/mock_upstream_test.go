@@ -1,13 +1,83 @@
-//go:build ignore
-
 // 9RouterX — all source code port and modification by https://github.com/yanstd888/ — https://t.me/aiclub_id
 package main
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+// TestMockCountsModelRequestsAndResets pins the contract the comparison script
+// relies on: every completed model request is counted, and /__reset clears the
+// count.
+func TestMockCountsModelRequestsAndResets(t *testing.T) {
+	mux := newMockMux()
+	mockHits.Store(0)
+	t.Cleanup(func() { mockHits.Store(0) })
+
+	for _, path := range []string{"/v1/chat/completions", "/v1/messages", "/v1/responses"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"gpt-4o"}`)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, rec.Code)
+		}
+	}
+
+	stats := func() string {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/__stats", nil))
+		return rec.Body.String()
+	}
+	if got := stats(); got != `{"hits":3}` {
+		t.Fatalf("stats after 3 requests = %s", got)
+	}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/__reset", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reset status = %d", rec.Code)
+	}
+	if got := stats(); got != `{"hits":0}` {
+		t.Fatalf("stats after reset = %s", got)
+	}
+}
+
+// TestMockDoesNotCountAbandonedRequest pins the other half of the contract: a
+// client that timed out is a runner failure, so the mock must not count it.
+// Otherwise a single 30s timeout makes hit_mock != success and voids an
+// otherwise valid run for a reason that is not caching.
+func TestMockDoesNotCountAbandonedRequest(t *testing.T) {
+	mux := newMockMux()
+	mockHits.Store(0)
+	t.Cleanup(func() { mockHits.Store(0) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o"}`)).WithContext(ctx)
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := mockHits.Load(); got != 0 {
+		t.Fatalf("hits after abandoned request = %d, want 0", got)
+	}
+}
+
+// TestMockCounterEndpointsRejectWrongMethods keeps the control endpoints from
+// being hit by a stray GET or a cached POST.
+func TestMockCounterEndpointsRejectWrongMethods(t *testing.T) {
+	mux := newMockMux()
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/__stats"},
+		{http.MethodGet, "/__reset"},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s status = %d, want 405", tc.method, tc.path, rec.Code)
+		}
+	}
+}
 
 func TestMockStreamComesFromJSONBody(t *testing.T) {
 	for _, tc := range []struct {

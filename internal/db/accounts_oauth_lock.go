@@ -2,10 +2,11 @@
 package db
 
 import (
-	json "encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
+
+	json "9routerx/proxy/internal/fastjson"
 )
 
 // OAuth rejection cooldown (OmniRoute #14917).
@@ -80,19 +81,21 @@ func ConnectionOAuthLockUntil(rawData string) (time.Time, bool) {
 	return readTimestampField(raw, "oauthLockedUntil")
 }
 
-// ConnectionBlockedUntil returns the earliest instant the account becomes
+// ConnectionBlockedUntil returns the latest instant the account becomes
 // selectable again across the account-scoped cooldowns, so the selector can
-// ask one question instead of one per park.
+// ask one question instead of one per park. The later stamp wins: the account
+// is selectable only when every park has expired, and returning the earlier
+// one would put it back in rotation while another park is still active.
 func ConnectionBlockedUntil(rawData string) (time.Time, bool) {
 	raw, ok := parseConnData(rawData)
 	if !ok {
 		return time.Time{}, false
 	}
-	earliest, found := readTimestampField(raw, "rateLimitedUntil")
-	if until, ok := readTimestampField(raw, "oauthLockedUntil"); ok && (!found || until.Before(earliest)) {
+	latest, found := readTimestampField(raw, "rateLimitedUntil")
+	if until, ok := readTimestampField(raw, "oauthLockedUntil"); ok && (!found || until.After(latest)) {
 		return until, true
 	}
-	return earliest, found
+	return latest, found
 }
 
 // connectionOAuthState reads the park and the consecutive-rejection count in

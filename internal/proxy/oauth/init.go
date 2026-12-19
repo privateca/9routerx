@@ -2,6 +2,7 @@
 package oauth
 
 import (
+	json "encoding/json/v2"
 	"time"
 
 	"9routerx/proxy/internal/providers"
@@ -72,4 +73,26 @@ func BuildConnectionUpdate(result *TokenResult) map[string]any {
 		m["refreshToken"] = result.RefreshToken
 	}
 	return m
+}
+
+// MergeProviderSpecificData folds a refresh result's provider fields into the
+// connection's existing providerSpecificData without dropping the fields the
+// token response does not repeat (clientId, subject, issuer).
+func MergeProviderSpecificData(existing, updates map[string]any) {
+	if len(updates) == 0 {
+		return
+	}
+	psd := map[string]any{}
+	switch v := existing["providerSpecificData"].(type) {
+	case map[string]any:
+		for k, val := range v {
+			psd[k] = val
+		}
+	case string:
+		_ = json.Unmarshal([]byte(v), &psd)
+	}
+	for k, v := range updates {
+		psd[k] = v
+	}
+	existing["providerSpecificData"] = psd
 }

@@ -475,7 +475,8 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	"qoder":    qoderCapabilities,
 	// Qoder CN serves the identical model catalog from the CN gateway, so it
 	// shares the intl Qoder capability table verbatim.
-	"qoder-cn": qoderCapabilities,
+	"qoder-cn":   qoderCapabilities,
+	"qoder-team": qoderCapabilities,
 	// OpenCode Free (oc): the free lane's MiMo route is OpenRouter-backed and
 	// takes the plain OpenAI reasoning_effort enum verbatim ("none" really
 	// drops thinking). The global *mimo*v2.6* pattern describes Xiaomi's own
@@ -903,6 +904,11 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"gpt-6-luna":    {ContextWindow: 1050000},
 		"gpt-6-1-terra": {ContextWindow: 1050000},
 	},
+	// jetbrains: the Grazie Lite lane serves one free model with xrouter's
+	// declared 1.05M input window and a 128K response budget.
+	"jetbrains": {
+		"gpt-6-luna": {ContextWindow: 1050000, MaxOutput: 128000},
+	},
 	// musat-web: the muse.ai web-session lane. Capabilities are the minimal
 	// honest set for the Muse chat model the UI serves; the wire is shaped for
 	// chat text, so vision and tool-calling stay off until the protocol is
@@ -1298,6 +1304,15 @@ func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 // which is why this is not expressed as a providerCapabilities row (those win
 // over patterns and would drag their thinking format along).
 var providerTokenLimits = map[string]map[string][2]int{
+	// The zcode plan lane declares 1M for the sibling GLM models in
+	// providerCapabilities; glm-5.4 ships without a catalog row, so the
+	// substring table guessed 131072 and the context guard refused
+	// requests the upstream actually serves. Verified live 2026-12-12:
+	// the plan gateway accepted a 211,261-input-token glm-5.4 request and
+	// recalled a needle from the first lines of the prompt.
+	"zcode": {
+		"glm-5.4": {1000000, 131072},
+	},
 	// CodeBuddy's product-config catalog, the same figures codebuddy-cn
 	// declares in providerCapabilities. codebuddy-intl serves the same ids
 	// but resolves its own thinking levels, so only the limits are shared.
@@ -1360,6 +1375,39 @@ var providerTokenLimits = map[string]map[string][2]int{
 	},
 }
 
+// ProviderContextWindow returns the context window the given provider's
+// deployment of a model declares, resolving provider-qualified limits and
+// custom model rows before the provider-blind substring table. A guard that
+// can only see the basename would apply one gateway's figures to every lane
+// serving the same weights — exactly the glm-5.4 case where the plan lane
+// serves far more than the generic guess. Zero means nothing is known.
+func ProviderContextWindow(provider, model string) int {
+	if custom, ok := GetCustomModelCaps(provider, model); ok && custom.ContextWindow > 0 {
+		return custom.ContextWindow
+	}
+	if c, _ := lookupProviderTokenLimits(provider, model); c > 0 {
+		return c
+	}
+	if pCaps, ok := providerCapabilities[provider]; ok {
+		base := model
+		if _, after, found := strings.CutLast(model, "/"); found {
+			base = after
+		}
+		if c, found := pCaps[model]; found && c.ContextWindow > 0 {
+			return c.ContextWindow
+		} else if c, found := pCaps[base]; found && c.ContextWindow > 0 {
+			return c.ContextWindow
+		}
+	}
+	if c, _ := GetModelTokenLimits(provider + "/" + model); c > 0 {
+		return c
+	}
+	if c, _ := GetModelTokenLimits(model); c > 0 {
+		return c
+	}
+	return 0
+}
+
 // lookupProviderTokenLimits returns the limits a provider declares for a model,
 // or (0, 0) when it declares none.
 func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput int) {
@@ -1404,6 +1452,13 @@ func lookupModelTokenLimits(model string) [2]int {
 		return [2]int{200000, 32000}
 	case strings.Contains(m, "o1") || strings.Contains(m, "o3"):
 		return [2]int{200000, 100000}
+	case strings.Contains(m, "glm-5.4"):
+		// glm-5.4 has no models.dev row yet, so without this it fell to the
+		// generic glm guess below (131072) and the context guard refused
+		// prompts the upstream actually serves. Verified live 2026-12-12 on
+		// the zcode plan lane: a 211,261-input-token request completed and
+		// recalled a needle from the prompt's first lines.
+		return [2]int{1000000, 131072}
 	case strings.Contains(m, "deepseek") || strings.Contains(m, "qwen") || strings.Contains(m, "glm") || strings.Contains(m, "kimi"):
 		return [2]int{131072, 8192}
 	// MiMo V2.5/V2.6 declare 1M/128k upstream (*mimo*v2.5*, *mimo*v2.6*); the
@@ -1420,6 +1475,11 @@ func lookupModelTokenLimits(model string) [2]int {
 func GetCapabilitiesForModel(provider, model string) Capabilities {
 	if model == "" {
 		return DefaultCapabilities
+	}
+	// The CommandCode Goat catalogue refreshes its context windows in the
+	// background, so bypass the process-lifetime cache for this provider.
+	if isCommandCodeGoatProvider(provider) {
+		return commandCodeGoatCapabilities(model)
 	}
 
 	key := unique.Make(provider + "||" + model)
@@ -1449,17 +1509,6 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 		capsCacheMu.Unlock()
 		return res
 	}
-	if isCommandCodeGoatProvider(provider) {
-		res := commandCodeGoatCapabilities(model)
-		capsCacheMu.Lock()
-		if len(capsCache) >= capsCacheMax {
-			capsCache = make(map[unique.Handle[string]]Capabilities, capsCacheMax)
-		}
-		capsCache[key] = res
-		capsCacheMu.Unlock()
-		return res
-	}
-
 	// 1. Provider-specific override
 	var res Capabilities
 	resolved := false

@@ -18,7 +18,7 @@ func TestValidateWebCookieProvidersWithoutProbeIsUnsupported(t *testing.T) {
 	calls := staticProbeStub(t, http.StatusOK)
 
 	for _, provider := range []string{
-		"muse-web", "meta-web", "musat-web", "copilot-web",
+		"yiyan-web", "meta-web", "musat-web", "copilot-web",
 		"yuanbao-web", "zai-web", "notion-web", "arena-ai",
 	} {
 		t.Run(provider, func(t *testing.T) {

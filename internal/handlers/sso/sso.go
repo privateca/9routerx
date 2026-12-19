@@ -7,6 +7,7 @@
 package sso
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 )
 
 const (
@@ -75,8 +77,24 @@ func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Issuer URL is required")
 		return
 	}
+	// issuerUrl is caller-supplied and the gateway fetches it, so it passes the
+	// same gate as every other dashboard URL before any request goes out.
+	if err := assertOIDCURLAllowed(r.Context(), issuerURL); err != nil {
+		writeError(w, http.StatusBadRequest, "Issuer URL is not allowed")
+		return
+	}
 	if clientID == "" {
 		writeError(w, http.StatusBadRequest, "Client ID is required")
+		return
+	}
+	// The stored secret belongs to the issuer the operator configured. A
+	// caller-chosen issuer is an arbitrary host, and the probe would post the
+	// secret to whatever token endpoint its discovery document names, so a
+	// different issuer must bring its own secret.
+	if body.ClientSecret == "" && clientSecret != "" &&
+		!sameURLOrigin(issuerURL, handlerutil.GetString(settings, "oidcIssuerUrl")) {
+		writeError(w, http.StatusBadRequest,
+			"The stored client secret belongs to the configured issuer; enter the client secret to test a different issuer")
 		return
 	}
 
@@ -216,7 +234,7 @@ type probeOutcome struct {
 // fetchDiscovery loads <issuer>/.well-known/openid-configuration.
 func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
 	discoveryURL := strings.TrimRight(strings.TrimSpace(issuerURL), "/") + discoveryPath
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := guardedOIDCClient(15 * time.Second)
 	resp, err := client.Get(discoveryURL)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
@@ -226,14 +244,67 @@ func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
 		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
 	}
 	var doc discoveryDocument
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
+	raw := mustRead(resp)
+	if raw == nil {
 		return nil, fmt.Errorf("Failed to read OIDC discovery document from %s", discoveryURL)
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("Failed to parse OIDC discovery document from %s", discoveryURL)
 	}
 	return &doc, nil
+}
+
+// guardedOIDCClient is the client every OIDC discovery and token request goes
+// through. The transport refuses private/reserved dial targets after DNS
+// resolution (rebinding included), and CheckRedirect re-judges each hop
+// because a redirect target is the next URL actually fetched.
+func guardedOIDCClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: proxy.NewSafeTransport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			return assertOIDCURLAllowed(req.Context(), req.URL.String())
+		},
+	}
+}
+
+// assertOIDCURLAllowed judges one URL the SSO flow is about to fetch: cloud
+// metadata endpoints are refused unconditionally, private/loopback targets
+// only under the operator's ALLOW_PRIVATE_NETWORKING opt-in, and a public
+// issuer must be https. The resolved address is the dialer's job.
+func assertOIDCURLAllowed(ctx context.Context, rawURL string) error {
+	if handlerutil.IsCloudMetadataURL(ctx, rawURL) {
+		return fmt.Errorf("URL is not allowed: cloud metadata endpoint")
+	}
+	allowLocal := proxy.IsPrivateNetworkingAllowed()
+	if !allowLocal {
+		if err := handlerutil.AssertPublicURL(rawURL); err != nil {
+			return err
+		}
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid URL")
+	}
+	allowedScheme := u.Scheme == "https" || (allowLocal && u.Scheme == "http")
+	if !allowedScheme {
+		return fmt.Errorf("URL must use https")
+	}
+	return nil
+}
+
+// sameURLOrigin reports whether two URLs share scheme and host (port
+// included), so a stored setting can be compared with a request value.
+func sameURLOrigin(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }
 
 var (
@@ -267,7 +338,21 @@ func probeClientSecret(tokenEndpoint, clientID, clientSecret, redirectURI string
 	form.Set("redirect_uri", redirectURI)
 	form.Set("code_verifier", testCodeVerifier)
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	// The token endpoint comes from the remote discovery document, so it is
+	// judged like the issuer before the client secret is posted to it.
+	if err := assertOIDCURLAllowed(context.Background(), tokenEndpoint); err != nil {
+		return &probeOutcome{
+			tested:  true,
+			valid:   false,
+			message: "Token endpoint is not an allowed URL.",
+		}, nil
+	}
+	client := guardedOIDCClient(15 * time.Second)
+	// The probe carries the client secret: a redirect would replay the form
+	// body to whatever host the endpoint names next.
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	resp, err := client.PostForm(tokenEndpoint, form)
 	if err != nil {
 		return nil, err
@@ -360,10 +445,18 @@ func decodeJSONBody(r *http.Request, dst any) {
 	_ = json.Unmarshal(body, dst)
 }
 
-// mustRead returns the raw response body bytes, empty on failure.
+// maxOIDCResponseBytes caps a discovery or token response. Both are small JSON
+// documents, and the client timeout bounds time, not bytes, so a remote
+// endpoint must not be able to make the daemon buffer an unbounded body.
+const maxOIDCResponseBytes = 1 << 20
+
+// mustRead returns the raw response body bytes, or nil on failure or when the
+// body exceeds maxOIDCResponseBytes. The extra byte read is what tells an
+// oversized document apart from one that fits exactly, so it is rejected
+// rather than decoded truncated.
 func mustRead(resp *http.Response) []byte {
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOIDCResponseBytes+1))
+	if err != nil || int64(len(body)) > maxOIDCResponseBytes {
 		return nil
 	}
 	return body

@@ -256,6 +256,10 @@ func streamChatGPTWebResponse(w http.ResponseWriter, upstream io.Reader, model s
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("chatgpt-web: stream read: %w", err)
+	}
+
 	if isStream {
 		// Terminal chunk
 		termChunk := map[string]any{

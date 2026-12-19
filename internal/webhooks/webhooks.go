@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 )
 
 // Event types this gateway pushes. The strings match internal/telegram's
@@ -97,8 +98,19 @@ const sendTimeout = 10 * time.Second
 // the send; the returned error reads like any other refused destination.
 var defaultClient = &http.Client{
 	Timeout: sendTimeout,
+	// The pre-dial guard resolves the destination, but net/http resolves it
+	// again at connect time: a rebinding hostname answers public for the guard
+	// and private for the dial. The guarded dialer judges the address actually
+	// connected to, closing that window.
+	Transport: proxy.NewSafeTransport(),
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if err := assertPublicURL(req.URL.String()); err != nil {
+			return fmt.Errorf("webhooks: redirect refused: %w", err)
+		}
+		// The address guard alone is not enough: a 307/308 re-sends the POST
+		// body, so a hop to http:// would carry the payload in clear text even
+		// to a public host. ValidateTarget enforces https on the first URL only.
+		if err := assertOutboundScheme(req.URL.String()); err != nil {
 			return fmt.Errorf("webhooks: redirect refused: %w", err)
 		}
 		if len(via) >= 10 {
@@ -229,15 +241,6 @@ func MatchesFilter(filterEvents, eventType string) bool {
 		}
 	}
 	return false
-}
-
-// plainMessage renders Title + Body the way the text-field adapters (Discord,
-// Slack) post it.
-func plainMessage(event Event) string {
-	if event.Body == "" {
-		return event.Title
-	}
-	return event.Title + "\n" + event.Body
 }
 
 // postMessage is Send's body for the JSON adapters: guard the destination,

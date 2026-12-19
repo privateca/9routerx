@@ -1,0 +1,83 @@
+{
+  "starsChecked": "2026-12-15",
+  "checked": "2026-12-15",
+  "competitors": {
+    "9routerx": {
+      "name": "9RouterX",
+      "repo": "yanstd888/9routerx",
+      "url": "https://github.com/yanstd888/9routerx",
+      "stars": 374,
+      "starsChecked": "2026-12-15",
+      "checked": "2026-12-15",
+      "metrics": {},
+      "sources": {}
+    },
+    "9router": {
+      "name": "9Router",
+      "repo": "decolua/9router",
+      "url": "https://github.com/decolua/9router",
+      "stars": 33472,
+      "starsChecked": "2026-12-15",
+      "checked": "2026-12-15",
+      "metrics": {
+        "providers": "40+",
+        "models": "100+"
+      },
+      "sources": {
+        "providers": "README: Connect All AI Code Tools ... to 40+ AI Providers",
+        "models": "README: Connect All AI Code Tools ... & 100+ Models"
+      }
+    },
+    "omniroute": {
+      "name": "OmniRoute",
+      "repo": "cheaper-inference/OmniRoute",
+      "url": "https://github.com/cheaper-inference/OmniRoute",
+      "stars": 94290,
+      "starsChecked": "2026-12-15",
+      "checked": "2026-12-15",
+      "catalogChecked": "2026-12-13",
+      "metrics": {
+        "providers": "516",
+        "freeProviders": "78",
+        "freeModels": "304",
+        "routingStrategies": "22",
+        "freeTokensPerMonth": "~11.8B"
+      },
+      "sources": {
+        "providers": "README: 516 providers, 78 with free access",
+        "freeProviders": "README: 516 providers, 78 with free access",
+        "freeModels": "README: 304 distinct free models",
+        "routingStrategies": "README hero: 22 routing strategies",
+        "freeTokensPerMonth": "README: ~11.8B free tokens a month"
+      }
+    },
+    "litellm": {
+      "name": "LiteLLM",
+      "repo": "BerriAI/litellm",
+      "url": "https://github.com/BerriAI/litellm",
+      "stars": 65094,
+      "starsChecked": "2026-12-15",
+      "checked": "2026-12-15",
+      "metrics": {
+        "providers": "100+"
+      },
+      "sources": {
+        "providers": "README: unified interface to call 100+ LLM providers"
+      }
+    },
+    "openrouter": {
+      "name": "OpenRouter",
+      "repo": "",
+      "url": "https://openrouter.ai",
+      "stars": null,
+      "checked": "2026-12-15",
+      "metrics": {
+        "models": "472"
+      },
+      "sources": {
+        "models": "GET https://openrouter.ai/api/v1/models, counted 472 entries"
+      },
+      "note": "Hosted service; its inference-engine repository is archived, so no public product repository has a comparable star count."
+    }
+  }
+}

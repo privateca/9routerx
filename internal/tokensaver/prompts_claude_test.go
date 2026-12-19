@@ -110,3 +110,18 @@ func TestInjectSystemPromptClaudePreservesCacheControl(t *testing.T) {
 		t.Errorf("expected injected block at index 1 with text %q, got %v", prompt, injectedBlock["text"])
 	}
 }
+
+// The JSON literal `null` decodes into a nil map WITHOUT an error, and
+// writing a key into a nil map panics. The injector must treat it like any
+// other shape it cannot merge into: return the body unchanged, report false.
+func TestInjectSystemPromptClaude_NullBody(t *testing.T) {
+	for _, body := range [][]byte{[]byte(`null`), []byte(` null `), []byte("\nnull\n")} {
+		out, did := InjectSystemPromptClaude(body, "be terse")
+		if did {
+			t.Fatalf("null body must not report a modification, got %q", out)
+		}
+		if string(out) != string(body) {
+			t.Fatalf("null body must be returned unchanged: %q -> %q", body, out)
+		}
+	}
+}

@@ -89,4 +89,23 @@ describe('proxyBadgeInfo', () => {
     ])
     expect(info.maskedProxyUrl).toBe('not a url')
   })
+
+  test('multi-pool binding wins over the single id and lists the pools', () => {
+    const info = proxyBadgeInfo(
+      conn({ proxyPoolId: 'pool-1', proxyPoolIds: ['pool-1', 'pool-2', 'pool-3'] }),
+      [pool(), pool({ id: 'pool-2', name: 'US Proxy' }), pool({ id: 'pool-3', name: 'JP Proxy' })]
+    )
+    expect(info.hasAnyProxy).toBe(true)
+    expect(info.variant).toBe('success')
+    expect(info.displayText).toBe('Pools: 3 pools')
+  })
+
+  test('a multi-pool binding with one inactive member is an error badge', () => {
+    const info = proxyBadgeInfo(conn({ proxyPoolIds: ['pool-1', 'pool-2'] }), [
+      pool(),
+      pool({ id: 'pool-2', name: 'US Proxy', isActive: false })
+    ])
+    expect(info.variant).toBe('error')
+    expect(info.displayText).toBe('Pools: 2 pools')
+  })
 })

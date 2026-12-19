@@ -7,7 +7,9 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -284,49 +286,35 @@ func EnsureToolCallIDs(messages []OpenAIMessage) []OpenAIMessage {
 
 func fixMissingToolResponsesOpenAI(messages []OpenAIMessage) []OpenAIMessage {
 	messages = EnsureToolCallIDs(messages)
-	result := make([]OpenAIMessage, len(messages))
-	copy(result, messages)
-	for i := 0; i < len(result); i++ {
-		msg := result[i]
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-			var toolCallIds []string
-			for _, tc := range msg.ToolCalls {
-				toolCallIds = append(toolCallIds, tc.ID)
+	// One pass over the input, appending to a single output slice: rebuilding
+	// the whole slice per assistant turn made a 10 MB body cost O(N^2) copies.
+	result := make([]OpenAIMessage, 0, len(messages))
+	for i := 0; i < len(messages); i++ {
+		msg := messages[i]
+		result = append(result, msg)
+		if msg.Role != "assistant" || len(msg.ToolCalls) == 0 {
+			continue
+		}
+		respondedIds := make(map[string]bool)
+		j := i + 1
+		for ; j < len(messages); j++ {
+			nextMsg := messages[j]
+			if nextMsg.Role != "tool" || nextMsg.ToolCallID == "" {
+				break
 			}
-			respondedIds := make(map[string]bool)
-			insertPosition := i + 1
-			for j := i + 1; j < len(result); j++ {
-				nextMsg := result[j]
-				if nextMsg.Role == "tool" && nextMsg.ToolCallID != "" {
-					respondedIds[nextMsg.ToolCallID] = true
-					insertPosition = j + 1
-				} else {
-					break
-				}
-			}
-			var missingIds []string
-			for _, id := range toolCallIds {
-				if !respondedIds[id] {
-					missingIds = append(missingIds, id)
-				}
-			}
-			if len(missingIds) > 0 {
-				var missingResponses []OpenAIMessage
-				for _, id := range missingIds {
-					missingResponses = append(missingResponses, OpenAIMessage{
-						Role:       "tool",
-						ToolCallID: id,
-						Content:    "[No response received]",
-					})
-				}
-				temp := make([]OpenAIMessage, 0, len(result)+len(missingResponses))
-				temp = append(temp, result[:insertPosition]...)
-				temp = append(temp, missingResponses...)
-				temp = append(temp, result[insertPosition:]...)
-				result = temp
-				i = insertPosition + len(missingResponses) - 1
+			respondedIds[nextMsg.ToolCallID] = true
+			result = append(result, nextMsg)
+		}
+		for _, tc := range msg.ToolCalls {
+			if !respondedIds[tc.ID] {
+				result = append(result, OpenAIMessage{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    "[No response received]",
+				})
 			}
 		}
+		i = j - 1
 	}
 	return result
 }
@@ -374,6 +362,80 @@ func claudeDisablesParallelToolUse(choiceRaw jsontext.Value) bool {
 	return choiceObj.DisableParallelToolUse
 }
 
+// claudeJSONNumber reads a raw JSON member as a finite float64. Only a JSON
+// number qualifies: a string-encoded "0.9", a bool, null or an absent member
+// all report false, and an out-of-range literal such as 1e400 is rejected
+// rather than forwarded as +Inf.
+func claudeJSONNumber(raw jsontext.Value) (float64, bool) {
+	if len(raw) == 0 || raw.Kind() != '0' {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+// claudePositiveInt validates Claude's required max_tokens: a JSON number that
+// is a whole value above zero. Zero, negatives, fractions and non-numbers are
+// omitted so the upstream applies its own default instead of rejecting the
+// request (CLIProxyAPI 36c837c6 #8214 prior art).
+func claudePositiveInt(raw jsontext.Value) (int, bool) {
+	f, ok := claudeJSONNumber(raw)
+	if !ok || f <= 0 || f != math.Trunc(f) || f > math.MaxInt32 {
+		return 0, false
+	}
+	return int(f), true
+}
+
+// claudeFiniteNumber validates Claude's optional top_p.
+func claudeFiniteNumber(raw jsontext.Value) *float64 {
+	f, ok := claudeJSONNumber(raw)
+	if !ok {
+		return nil
+	}
+	return &f
+}
+
+// claudeStopSequences validates Claude's optional stop_sequences into OpenAI's
+// stop: a non-empty string, or the non-empty string members of an array. An
+// empty result is nil so the field stays absent.
+func claudeStopSequences(raw jsontext.Value) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	switch raw.Kind() {
+	case '"':
+		var s string
+		if json.Unmarshal(raw, &s) != nil || s == "" {
+			return nil
+		}
+		return []string{s}
+	case '[':
+		var items []jsontext.Value
+		if json.Unmarshal(raw, &items) != nil {
+			return nil
+		}
+		seqs := make([]string, 0, len(items))
+		for _, item := range items {
+			if item.Kind() != '"' {
+				continue
+			}
+			var s string
+			if json.Unmarshal(item, &s) != nil || s == "" {
+				continue
+			}
+			seqs = append(seqs, s)
+		}
+		if len(seqs) == 0 {
+			return nil
+		}
+		return seqs
+	}
+	return nil
+}
+
 // TranslateClaudeToOpenAI converts a Claude request payload to an OpenAI request payload.
 func TranslateClaudeToOpenAI(claudeBody []byte) ([]byte, error) {
 	var creq ClaudeRequest
@@ -385,11 +447,15 @@ func TranslateClaudeToOpenAI(claudeBody []byte) ([]byte, error) {
 	oreq.Model = creq.Model
 	oreq.Temperature = creq.Temperature
 	// gpt-5/o-series use max_completion_tokens (PR #3657)
-	if requiresMaxCompletionTokens(creq.Model) {
-		oreq.MaxCompletionTokens = creq.MaxTokens
-	} else {
-		oreq.MaxTokens = creq.MaxTokens
+	if maxTokens, ok := claudePositiveInt(creq.MaxTokens); ok {
+		if requiresMaxCompletionTokens(creq.Model) {
+			oreq.MaxCompletionTokens = &maxTokens
+		} else {
+			oreq.MaxTokens = &maxTokens
+		}
 	}
+	oreq.TopP = claudeFiniteNumber(creq.TopP)
+	oreq.Stop = claudeStopSequences(creq.StopSequences)
 	oreq.Stream = creq.Stream
 
 	sysContent := parseSystemPrompt(creq.System)

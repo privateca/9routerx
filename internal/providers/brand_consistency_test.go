@@ -24,7 +24,7 @@ var webCookieBrandExpectations = map[string]struct {
 	mustContain    string
 	mustNotContain string
 }{
-	"muse-web":       {mustContain: "Yiyan", mustNotContain: "Muse"},
+	"yiyan-web":      {mustContain: "Yiyan", mustNotContain: "Muse"},
 	"perplexity-web": {mustContain: "Perplexity"},
 	"grok-web":       {mustContain: "Grok"},
 	"gemini-web":     {mustContain: "Gemini"},

@@ -214,13 +214,26 @@ func (h *DashboardHandler) runUsageRefresh(ctx context.Context, conn *models.Pro
 	if !canAttemptRefresh(conn, creds.raw) {
 		return usageRefreshOutcome{}
 	}
-	creds = h.adoptStoredUsageCredentials(ctx, conn, creds)
-	result, err := h.refreshUsageCredentials(ctx, conn, creds, nil)
+	// Hold the same per-connection slot every chat-path refresh uses: a
+	// refresh token is single-use, and the panel exchange runs with Force,
+	// bypassing the dedup cache, so racing a chat refresh would spend a token
+	// that path already rotated. The adopt re-read happens inside the slot so
+	// it sees the winner's write rather than a pre-lock snapshot.
+	var outcome usageRefreshOutcome
+	err := oauth.WithRefreshLock(conn.ID, func() error {
+		creds = h.adoptStoredUsageCredentials(ctx, conn, creds)
+		result, err := h.refreshUsageCredentials(ctx, conn, creds, nil)
+		if err != nil {
+			return err
+		}
+		outcome = usageRefreshOutcome{attempted: true, refreshed: result != nil}
+		return nil
+	})
 	if err != nil {
 		h.markDeadGrant(conn, err)
 		return usageRefreshOutcome{attempted: true, err: err}
 	}
-	return usageRefreshOutcome{attempted: true, refreshed: result != nil}
+	return outcome
 }
 
 // refresh exchanges the refresh token and persists the rotated credentials.
@@ -260,6 +273,9 @@ func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, r
 	// its own key — that one is not ours to overwrite.
 	stored, _ := raw["accessToken"].(string)
 	oauth.SyncMirroredAPIKey(raw, conn.Provider, stored, result.AccessToken)
+	if result.APIKey != "" {
+		raw["apiKey"] = result.APIKey
+	}
 	if result.AccessToken != "" {
 		raw["accessToken"] = result.AccessToken
 	}
@@ -273,6 +289,7 @@ func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, r
 	if result.ProjectID != "" {
 		raw["projectId"] = result.ProjectID
 	}
+	oauth.MergeProviderSpecificData(raw, result.ProviderSpecificData)
 	if encoded, err := json.Marshal(raw); err == nil {
 		_ = h.Repo.UpdateConnectionData(conn.ID, string(encoded))
 	}

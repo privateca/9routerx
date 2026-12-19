@@ -29,7 +29,7 @@ maintainer (owner) to run. Not a marketing plan.
 - Root-cause before re-cutting: a version.json / VERSION mismatch fails the
   release gate on purpose (see the v1.8.0 manifest incident).
 
-## 4. A public number is questioned ("is 395 real?")
+## 4. A public number is questioned ("is the provider total real?")
 - Answer with the source, not a defense: the number comes from the provider
   registry and is pinned by `TestDocsCountsMatchSource` (see
   `tools/sitegen/counts.json`).

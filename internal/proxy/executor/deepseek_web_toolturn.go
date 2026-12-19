@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"9routerx/proxy/internal/proxy"
@@ -100,18 +99,7 @@ func deepSeekAccumulate(upstream io.Reader) (*deepSeekStreamAccumulator, error) 
 	return accumulator, nil
 }
 
-// deepSeekToolPlainText returns the answer with the tool-call scaffolding
-// removed when there is one, so the fallback prose path does not show the user a
-// raw JSON object the extractor merely rejected for a trivial reason.
-func deepSeekToolPlainText(accumulator *deepSeekStreamAccumulator) string {
-	return deepSeekStripToolScaffold(accumulator.contentText())
-}
 
-// deepSeekWriteToolCall answers with an OpenAI tool_calls message, keeping any
-// text the model wrote around the calls.
-func deepSeekWriteToolCall(w http.ResponseWriter, req *Request, model string, call deepSeekToolRequest, preamble string) error {
-	return deepSeekWriteToolCalls(w, req, model, []deepSeekToolRequest{call}, preamble)
-}
 
 // deepSeekWriteToolCalls answers with an OpenAI tool_calls message.
 func deepSeekWriteToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string) error {
@@ -376,25 +364,3 @@ func deepSeekFinishReason(message map[string]any) string {
 	return "stop"
 }
 
-// deepSeekStripToolScaffold removes a leading instruction echo.
-//
-// The prompt tells the model to reply with a single JSON object, and models
-// sometimes echo that instruction back before complying. When the answer is not
-// a declared tool call, the echoed scaffolding is noise the user would read, so
-// it is dropped — but only when what follows still has content, so an answer
-// that is *only* the echo is never emptied.
-func deepSeekStripToolScaffold(text string) string {
-	trimmed := strings.TrimSpace(text)
-	if !strings.HasPrefix(trimmed, "{") {
-		return trimmed
-	}
-	end := strings.LastIndex(trimmed, "}")
-	if end > 0 && end < len(trimmed)-1 {
-		tail := strings.TrimSpace(trimmed[end+1:])
-		if tail != "" && !strings.HasPrefix(tail, "{") {
-			return trimmed[:end+1] + "\n" + tail
-		}
-		return trimmed[:end+1]
-	}
-	return trimmed
-}

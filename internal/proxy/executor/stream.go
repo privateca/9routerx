@@ -486,28 +486,6 @@ func codexUsageMap(resp map[string]any) map[string]any {
 	return chunkUsage
 }
 
-// toolCallIndex returns the OpenAI tool-call id + index for a Codex event.
-// It uses the upstream call_id (falling back to a stable fabricated id) and
-// assigns an index on first sight, so all fragments of one call share them.
-func toolCallIndex(state *CodexStreamState, event map[string]any) (string, int) {
-	if state.ToolCallIdx == nil {
-		state.ToolCallIdx = make(map[string]int)
-	}
-	id, _ := event["call_id"].(string)
-	if id == "" {
-		id = state.CurrentToolCallID
-	}
-	if id == "" {
-		id = fmt.Sprintf("call_%d", state.ToolCallCount)
-	}
-	if idx, ok := state.ToolCallIdx[id]; ok {
-		return id, idx
-	}
-	idx := state.ToolCallCount
-	state.ToolCallIdx[id] = idx
-	state.ToolCallCount++
-	return id, idx
-}
 
 func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	responseID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
@@ -686,7 +664,6 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 	// Non-streaming (req.IsStream == false). sseBuf is capped: a slow,
 	// huge, or endless upstream stream must not expand the heap without
 	// bound (same 10MB discipline as proxy.openai non-stream reads).
-	const maxCodexSSEBytes = 10 << 20
 	var sseBuf bytes.Buffer
 	var sseTruncated bool
 	_ = proxy.ScanStream(upstream, func(payload []byte) {
@@ -1066,17 +1043,31 @@ func handleKiroStream(w http.ResponseWriter, req *Request, upstream io.Reader) e
 	return readErr
 }
 
+// maxCodexSSEBytes caps a stream that is folded into one non-streaming
+// answer. A slow, huge, or endless upstream stream must not expand the heap
+// without bound (same 10MB discipline as proxy.openai non-stream reads).
+const maxCodexSSEBytes = 10 << 20
+
 // sseCollectWriter is an http.ResponseWriter that keeps only the body. It lets
 // a handler that must emit SSE internally be reused for a non-streaming
 // request, whose frames are folded afterwards. The header and status are
 // discarded: the non-streaming path owns the real response headers.
 type sseCollectWriter struct {
 	buf bytes.Buffer
+	// overflow records a write refused because the folded stream passed the
+	// cap; the caller turns it into an upstream error.
+	overflow bool
 }
 
-func (w *sseCollectWriter) Header() http.Header         { return http.Header{} }
-func (w *sseCollectWriter) WriteHeader(int)             {}
-func (w *sseCollectWriter) Write(b []byte) (int, error) { return w.buf.Write(b) }
+func (w *sseCollectWriter) Header() http.Header { return http.Header{} }
+func (w *sseCollectWriter) WriteHeader(int)     {}
+func (w *sseCollectWriter) Write(b []byte) (int, error) {
+	if w.buf.Len()+len(b) > maxCodexSSEBytes {
+		w.overflow = true
+		return 0, fmt.Errorf("streamed response exceeds %d bytes", maxCodexSSEBytes)
+	}
+	return w.buf.Write(b)
+}
 
 // handleKiroNonStream answers a `stream:false` request. Kiro's gateway speaks
 // only EventStream, so the frames are produced exactly as they are for a
@@ -1088,7 +1079,12 @@ func handleKiroNonStream(w http.ResponseWriter, req *Request, upstream io.Reader
 	// A clean end of stream surfaces as io.EOF once the last frame is
 	// consumed, which is the normal case here and not a failure; anything
 	// else is a real read error and must not be answered as a completion.
-	if err := handleKiroStream(collect, req, upstream); err != nil && !errors.Is(err, io.EOF) {
+	err := handleKiroStream(collect, req, upstream)
+	if collect.overflow {
+		return proxy.UpstreamFailure(http.StatusBadGateway,
+			fmt.Sprintf("kiro: the streamed response exceeds %d bytes", maxCodexSSEBytes))
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	folded, ok := sseToOpenAIJSON(collect.buf.Bytes())
@@ -1196,7 +1192,12 @@ func ParseCommandCodeError(event map[string]any) (int, string) {
 // commandcode.js comment).
 func handleCommandcodeNonStream(w http.ResponseWriter, req *Request, upstream io.Reader, model string) error {
 	collect := &sseCollectWriter{}
-	if err := handleCommandcodeStream(collect, req, upstream, model); err != nil {
+	err := handleCommandcodeStream(collect, req, upstream, model)
+	if collect.overflow {
+		return proxy.UpstreamFailure(http.StatusBadGateway,
+			fmt.Sprintf("commandcode: the streamed response exceeds %d bytes", maxCodexSSEBytes))
+	}
+	if err != nil {
 		return err
 	}
 	folded, ok := sseToOpenAIJSON(collect.buf.Bytes())
@@ -1214,7 +1215,7 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 	}
 
 	scanner := bufio.NewScanner(upstream)
-	scanner.Buffer(make([]byte, 256*1024), 256*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 
 	var headersWritten bool
 
@@ -1290,6 +1291,10 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("commandcode: stream read: %w", err)
+	}
+
 	if !headersWritten {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -1314,7 +1319,7 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 
 	translator.SetUsage(req.Ctx, commandcodeUsage(state))
 
-	return scanner.Err()
+	return nil
 }
 
 // commandcodeUsage builds the gateway's usage record: real upstream counts

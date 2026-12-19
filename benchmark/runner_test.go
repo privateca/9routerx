@@ -1,16 +1,16 @@
-//go:build ignore
-
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
 package main
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -399,5 +399,188 @@ func TestRunBenchmarkSendsPayloadFileBytes(t *testing.T) {
 	}
 	if got, _ := seen.Load().(string); got != want {
 		t.Fatalf("server saw %q want %q", got, want)
+	}
+}
+
+// TestUniquePayloadChangesUserMessage pins that -unique really changes the
+// bytes the gateway sees, and only the user turn: model and system prompt stay
+// as the matrix defined them.
+func TestUniquePayloadChangesUserMessage(t *testing.T) {
+	base := []byte(`{"model":"bench/gpt-4o","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"Hi"}]}`)
+	first := uniquePayload(base, 0)
+	second := uniquePayload(base, 1)
+	if bytes.Equal(first, second) {
+		t.Fatal("two requests got the same payload")
+	}
+	for seq, got := range map[int][]byte{0: first, 1: second} {
+		var doc struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(got, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Model != "bench/gpt-4o" || len(doc.Messages) != 2 {
+			t.Fatalf("shape changed: %+v", doc)
+		}
+		if doc.Messages[0].Content != "be brief" {
+			t.Fatalf("system prompt changed: %q", doc.Messages[0].Content)
+		}
+		if !bytes.Contains([]byte(doc.Messages[1].Content), []byte("#"+string(rune('0'+seq))+"-")) {
+			t.Fatalf("user message %q carries no nonce for seq %d", doc.Messages[1].Content, seq)
+		}
+	}
+}
+
+// TestUniquePayloadAddsUserMessage covers a payload with no messages array:
+// uniqueness still has to hold, so one user turn is appended.
+func TestUniquePayloadAddsUserMessage(t *testing.T) {
+	var doc struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(uniquePayload([]byte(`{"model":"m"}`), 3), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Messages) != 1 || doc.Messages[0].Role != "user" || doc.Messages[0].Content == "" {
+		t.Fatalf("messages = %+v", doc.Messages)
+	}
+}
+
+// TestUniquePayloadPreservesLargeIntegers pins UseNumber: a seed above 2^53
+// must survive the decode/re-encode round trip exactly.
+func TestUniquePayloadPreservesLargeIntegers(t *testing.T) {
+	in := []byte(`{"seed":9007199254740993,"messages":[{"role":"user","content":"Hi"}]}`)
+	var doc struct {
+		Seed json.Number `json:"seed"`
+	}
+	if err := json.Unmarshal(uniquePayload(in, 1), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Seed.String() != "9007199254740993" {
+		t.Fatalf("seed = %s, want 9007199254740993", doc.Seed)
+	}
+}
+
+// TestUniquePayloadRejectsNull pins that a JSON null body is passed through
+// instead of being replaced by a synthesized user turn.
+func TestUniquePayloadRejectsNull(t *testing.T) {
+	in := []byte(`null`)
+	if got := uniquePayload(in, 1); !bytes.Equal(got, in) {
+		t.Fatalf("uniquePayload(null) = %s, want null", got)
+	}
+}
+
+// TestRunBenchmarkUniqueSendsDistinctBodies checks -unique end to end: every
+// request that reaches the server has different bytes.
+func TestRunBenchmarkUniqueSendsDistinctBodies(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(data))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	res := runBenchmark(Config{Target: srv.URL, APIKey: "synthetic", Requests: 4, Stream: true, Timeout: 5 * time.Second, Unique: true}, 2)
+	if res.SuccessReqs != 4 {
+		t.Fatalf("tally: %+v", res)
+	}
+	seen := map[string]bool{}
+	for _, body := range bodies {
+		if seen[body] {
+			t.Fatalf("duplicate body: %s", body)
+		}
+		seen[body] = true
+		if !bytes.Contains([]byte(body), []byte("#")) {
+			t.Fatalf("body has no nonce: %s", body)
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("saw %d distinct bodies, want 4", len(seen))
+	}
+}
+
+// TestWarmupSendsRequestsAndDiscards pins -warmup: exactly N requests at
+// concurrency 10, and nothing added to the measured results.
+func TestWarmupSendsRequestsAndDiscards(t *testing.T) {
+	var hits int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&hits, 1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	runWarmup(Config{Target: srv.URL, APIKey: "synthetic", Requests: 100, Stream: true, Timeout: 5 * time.Second, Warmup: 5})
+	if got := atomic.LoadInt64(&hits); got != 5 {
+		t.Fatalf("warmup sent %d requests, want 5", got)
+	}
+}
+
+// TestWriteJSONResults pins the machine-readable contract: one object per
+// level, millisecond fields rounded to 0.1, failed folded from transport and
+// semantic errors, and the stream mode echoed.
+func TestWriteJSONResults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.json")
+	err := writeJSONResults(path, []BenchResult{{
+		Concurrency: 10,
+		TotalReqs:   2000,
+		SuccessReqs: 1998,
+		FailedReqs:  1,
+		SemanticErr: 1,
+		RPS:         1234.56,
+		AvgLatency:  7900 * time.Microsecond,
+		P50:         7100 * time.Microsecond,
+		P95:         12 * time.Millisecond,
+		P99:         18300 * time.Microsecond,
+		MaxLatency:  40200 * time.Microsecond,
+		TTFTAvg:     6500 * time.Microsecond,
+		TTFTSamples: 4,
+	}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("rows = %d", len(got))
+	}
+	row := got[0]
+	for key, want := range map[string]float64{
+		"concurrency": 10, "total": 2000, "success": 1998, "failed": 2,
+		"rps": 1234.6, "avg_ms": 7.9, "p50_ms": 7.1, "p95_ms": 12,
+		"p99_ms": 18.3, "max_ms": 40.2, "ttft_avg_ms": 6.5, "ttft_samples": 4,
+	} {
+		if row[key] != want {
+			t.Fatalf("%s = %v, want %v (row %+v)", key, row[key], want, row)
+		}
+	}
+	if row["stream"] != true {
+		t.Fatalf("stream = %v", row["stream"])
+	}
+}
+
+// TestObservedSinceFloorsZero pins the coarse-clock floor: a duration that
+// rounds to zero still counts as one sample instead of reading as missing.
+func TestObservedSinceFloorsZero(t *testing.T) {
+	if got := observedSince(time.Now().Add(time.Hour)); got != time.Nanosecond {
+		t.Fatalf("observedSince(future) = %v, want 1ns", got)
+	}
+	if got := observedSince(time.Now().Add(-time.Second)); got < time.Second {
+		t.Fatalf("observedSince(past) = %v, want >= 1s", got)
 	}
 }

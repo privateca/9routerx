@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/proxy"
 	proxyoauth "9routerx/proxy/internal/proxy/oauth"
@@ -23,7 +24,7 @@ import (
 // deviceProviders lists providers supporting the device-code family.
 // kimi-coding aliases to kimi (dual-auth merge, like upstream).
 var deviceProviders = []string{
-	"qoder", "qoder-cn", "kilocode", "megabrain", "workbuddy", "grok-cli", "github", "ghe-copilot", "kiro", "amazon-q", "kimi", "kimi-coding",
+	"qoder", "qoder-cn", "qoder-team", "kilocode", "megabrain", "workbuddy", "grok-cli", "github", "ghe-copilot", "kiro", "amazon-q", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "muse", "minimax-code", "minimax-code-global", "nous",
 	"glm", "zcode", "freepi",
 }
@@ -195,7 +196,7 @@ func (h *OAuthHandler) HandleDeviceStart(w http.ResponseWriter, r *http.Request)
 
 func deviceStart(ctx context.Context, provider, region, startURL, authMethod string) (map[string]any, error) {
 	switch provider {
-	case "qoder", "qoder-cn":
+	case "qoder", "qoder-cn", "qoder-team":
 		return qoderStart(ctx, provider)
 	case "kilocode":
 		return kilocodeStart(ctx)
@@ -250,7 +251,7 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 // qoderLoginURL is the account-selection page for the provider's own
 // deployment; Qoder CN signs in on qoder.com.cn.
 func qoderLoginURL(provider string) string {
-	if provider == "qoder-cn" {
+	if provider == "qoder-cn" || provider == "qoder-team" {
 		return "https://qoder.com.cn/device/selectAccounts"
 	}
 	return "https://qoder.com/device/selectAccounts"
@@ -556,7 +557,7 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 	var t deviceTokens
 	var err error
 	switch provider {
-	case "qoder", "qoder-cn":
+	case "qoder", "qoder-cn", "qoder-team":
 		t, err = qoderPoll(ctx, provider, session, code)
 	case "kilocode":
 		t, err = kilocodePoll(ctx, code)
@@ -616,12 +617,15 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 	if strings.TrimSpace(t.access) == "" {
 		return savedConn{}
 	}
+	// A PAT login never passes through qoderPoll, so the Teams organization
+	// suffix is applied here too.
+	applyQoderTeamIdentity(provider, &t)
 	email := t.email
 	if email == "" {
 		email = extractEmailFromJWT(t.access)
 	}
 	name := connectionDisplayName(provider, t.name, email, map[string]string{
-		"qoder": "Qoder", "qoder-cn": "Qoder CN", "kilocode": "KiloCode", "megabrain": "MegaBrain", "workbuddy": "WorkBuddy", "grok-cli": "Grok CLI",
+		"qoder": "Qoder", "qoder-cn": "Qoder CN", "qoder-team": "Qoder Teams", "kilocode": "KiloCode", "megabrain": "MegaBrain", "workbuddy": "WorkBuddy", "grok-cli": "Grok CLI",
 		"github": "GitHub", "ghe-copilot": "GHE Copilot", "kiro": "Kiro", "amazon-q": "Amazon Q", "kimi": "Kimi", "muse": "Muse",
 		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy",
 		"zcode": "ZCode",
@@ -691,16 +695,18 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 		var existing string
 		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", id).Scan(&existing)
 		if err == nil && existing != "" {
-			_, _ = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?", name, string(raw), now, id)
+			// Sealing writer: the tokens must never sit in `data` in the clear.
+			if err := h.Repo.ReplaceProviderConnectionPayload(id, name, string(raw)); err != nil {
+				log.Warn("oauth", "save device connection failed", "conn", id, "error", err)
+			}
 		} else {
 			priority := 1
 			if h.Repo != nil {
 				priority = h.Repo.ResolveDefaultPriority(provider)
 			}
-			_, _ = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, ?, 1, ?, ?, ?)",
-				id, provider, name, priority, string(raw), now, now)
+			if err := h.Repo.CreateProviderConnectionFull(id, provider, "oauth", name, &priority, string(raw)); err != nil {
+				log.Warn("oauth", "save device connection failed", "conn", id, "error", err)
+			}
 		}
 	}
 	return savedConn{id, name, email}
@@ -710,10 +716,78 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 
 // qoderOpenAPIBase is the openapi host for the provider's own deployment.
 func qoderOpenAPIBase(provider string) string {
-	if provider == "qoder-cn" {
+	if provider == "qoder-cn" || provider == "qoder-team" {
 		return "https://openapi.qoder.com.cn"
 	}
 	return "https://openapi.qoder.sh"
+}
+
+// qoderIDVal reads an account identifier Qoder may publish as a string or a
+// number under any of several keys.
+func qoderIDVal(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case string:
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		case float64:
+			if v > 0 {
+				return fmt.Sprintf("%.0f", v)
+			}
+		}
+	}
+	return ""
+}
+
+// qoderOrgIdentity reads the organization a Qoder account belongs to. Teams
+// accounts publish it top-level or nested under `organization`; a personal
+// account publishes neither, which keeps a Teams login distinct from the
+// operator's personal qoder-cn row.
+func qoderOrgIdentity(ui map[string]any) (id, name string) {
+	id = qoderIDVal(ui, "organization_id", "organizationId", "orgId", "org_id")
+	name = strVal(ui, "organization_name", "organizationName", "orgName", "org_name")
+	nested, _ := ui["organization"].(map[string]any)
+	if nested != nil {
+		if id == "" {
+			id = qoderIDVal(nested, "id", "org_id", "orgId")
+		}
+		if name == "" {
+			name = strVal(nested, "name", "org_name", "orgName")
+		}
+	}
+	return id, name
+}
+
+// qoderFirstNonEmpty returns the first non-blank value, so an empty org name
+// falls back to the org id rather than producing a dangling separator.
+func qoderFirstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// applyQoderTeamIdentity suffixes a Teams connection's name and email with the
+// organization label. Without it a user's Teams account and their personal
+// qoder-cn account render as the same "user@example.com" row. It is idempotent:
+// a second pass must not append the label twice.
+func applyQoderTeamIdentity(provider string, t *deviceTokens) {
+	if provider != "qoder-team" {
+		return
+	}
+	orgLabel := qoderFirstNonEmpty(strVal(t.extra, "orgName"), strVal(t.extra, "orgId", "organizationId"))
+	if orgLabel == "" {
+		return
+	}
+	if emailSuffix := " (" + orgLabel + ")"; t.email != "" && !strings.HasSuffix(t.email, emailSuffix) {
+		t.email += emailSuffix
+	}
+	if nameSuffix := " · " + orgLabel; t.name != "" && !strings.HasSuffix(t.name, nameSuffix) {
+		t.name += nameSuffix
+	}
 }
 
 func qoderPoll(ctx context.Context, provider string, session map[string]any, nonce string) (deviceTokens, error) {
@@ -745,6 +819,15 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 	if json.Unmarshal(out, &data) != nil {
 		return t, fmt.Errorf("poll_failed: invalid JSON")
 	}
+	// Qoder reports "still authorizing" as a 200 body carrying errorCode
+	// NotFound / DeviceTokenNonceRequired rather than an HTTP 202/404. Keep
+	// those pending; any other errorCode is a real poll failure.
+	if errorCode := strVal(data, "errorCode"); errorCode != "" {
+		if errorCode == "NotFound" || errorCode == "DeviceTokenNonceRequired" {
+			return t, fmt.Errorf("authorization_pending")
+		}
+		return t, fmt.Errorf("poll_failed: %s", errorCode)
+	}
 	token := strVal(data, "token")
 	if token == "" {
 		return t, fmt.Errorf("poll_failed: no token")
@@ -767,8 +850,13 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 		map[string]string{"Authorization": "Bearer " + token, "User-Agent": "Go-http-client/2.0"}); ui != nil {
 		t.name = strVal(ui, "name", "username")
 		t.email = strVal(ui, "email")
-		if oid := strVal(ui, "organization_id"); oid != "" {
-			t.extra["organizationId"] = oid
+		orgID, orgName := qoderOrgIdentity(ui)
+		if orgID != "" {
+			t.extra["organizationId"] = orgID
+			t.extra["orgId"] = orgID
+		}
+		if orgName != "" {
+			t.extra["orgName"] = orgName
 		}
 	}
 	// Upstream falls back to a stable synthetic email so a re-login updates the
@@ -776,6 +864,7 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 	if t.email == "" && uid != "" {
 		t.email = "qoder-user-" + uid
 	}
+	applyQoderTeamIdentity(provider, &t)
 	return t, nil
 }
 

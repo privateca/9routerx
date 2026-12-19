@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"9routerx/proxy/internal/config"
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/headroom"
@@ -204,6 +205,16 @@ func (h *HeadroomHandler) HandleHeadroomExtras(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// headroomDashboardCSP confines the proxied dashboard HTML to an opaque
+// origin. The HTML is upstream-controlled (headroomUrl is operator/ dashboard
+// writable), so without the sandbox its scripts inherit the gateway origin and
+// the dashboard's session; connect-src and form-action keep that origin from
+// being reached or mutated even by an inline script.
+const headroomDashboardCSP = "sandbox allow-scripts; default-src 'none'; " +
+	"script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+	"img-src data: blob:; font-src data:; connect-src 'none'; " +
+	"form-action 'none'; base-uri 'none'"
+
 // HandleHeadroomProxy reverse-proxies the Headroom dashboard (all methods).
 func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Request) {
 	target, err := url.Parse(h.headroomURL())
@@ -251,13 +262,22 @@ func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Req
 	defer resp.Body.Close()
 
 	if sub == "dashboard" && strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
-		html, err := io.ReadAll(resp.Body)
+		html, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
 		if err != nil {
 			writeHeadroomError(w, http.StatusInternalServerError, err.Error(), "")
 			return
 		}
+		if len(html) > constants.MaxUpstreamBodyBytes {
+			// A truncated dashboard would be rewritten and served as a
+			// successful page: refuse instead of returning a prefix.
+			writeHeadroomError(w, http.StatusBadGateway, "dashboard response exceeds the upstream body limit", "")
+			return
+		}
 		resp.Header.Del("Content-Length")
 		copyProxyResponseHeaders(w, resp.Header)
+		// Replace the gateway-wide policy: it allows script-src 'self', which
+		// is exactly the same-origin execution this branch must not permit.
+		w.Header().Set("Content-Security-Policy", headroomDashboardCSP)
 		w.WriteHeader(resp.StatusCode)
 		w.Write([]byte(headroom.RewriteDashboardHTML(string(html))))
 		return

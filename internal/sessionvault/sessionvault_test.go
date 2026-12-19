@@ -252,7 +252,7 @@ func TestListByProviderIsolatesProviders(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	for _, provider := range []string{"deepseek-web", "gemini-web", "chatgpt-web", "muse-web"} {
+	for _, provider := range []string{"deepseek-web", "gemini-web", "chatgpt-web", "yiyan-web"} {
 		if err := s.Store(ctx, provider, "a@x.com", "s-"+provider); err != nil {
 			t.Fatalf("Store %s: %v", provider, err)
 		}
@@ -265,7 +265,7 @@ func TestListByProviderIsolatesProviders(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("unknown provider returned %d entries, want 0", len(entries))
 	}
-	entries, err = s.ListByProvider(ctx, "muse-web")
+	entries, err = s.ListByProvider(ctx, "yiyan-web")
 	if err != nil {
 		t.Fatalf("ListByProvider muse: %v", err)
 	}

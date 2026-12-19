@@ -15,6 +15,9 @@ func TestForwardCommandcodeGoat_RoutesToMessagesForClaude(t *testing.T) {
 		gotPath = r.URL.Path
 		gotAuth = r.Header.Get("Authorization")
 		gotVersion = r.Header.Get("anthropic-version")
+		if version := r.Header.Get("x-command-code-version"); version != "" {
+			t.Errorf("CommandCode CLI version header = %q, want absent on commandcode-goat lane", version)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
@@ -59,6 +62,9 @@ func TestForwardCommandcodeGoat_RoutesToChatForOpenModel(t *testing.T) {
 		gotPath = r.URL.Path
 		gotAuth = r.Header.Get("Authorization")
 		gotZDR = r.Header.Get("x-cmd-zdr")
+		if version := r.Header.Get("x-command-code-version"); version != "" {
+			t.Errorf("CommandCode CLI version header = %q, want absent on commandcode-goat lane", version)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))

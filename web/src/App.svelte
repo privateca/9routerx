@@ -13,7 +13,7 @@
     type ProviderNode,
     type Settings
   } from './api/client'
-  import { parseProviderShareHash, type ProviderShareLink } from './lib/providerShare'
+  import { pendingShareLinks, type ProviderShareLink } from './lib/providerShare'
   import LoginView from './components/LoginView.svelte'
   import SkillsView from './components/SkillsView.svelte'
   import FreeTierView from './components/FreeTierView.svelte'
@@ -90,6 +90,7 @@
   // The receiver modal is the only place a link is confirmed and written.
   let pendingAddLinks = $state<ProviderShareLink[]>([])
   let isImportOpen = $state(false)
+  let isFreeProvidersOpen = $state(false)
   let requireLogin = $state(false)
 
   // N13: the first-run setup card renders itself and decides from the
@@ -224,9 +225,9 @@
     // pending link must not outlive the tab it was opened in.
     const stashed = sessionStorage.getItem('9routerx_pending_add')
     if (stashed) sessionStorage.removeItem('9routerx_pending_add')
-    const parsed = parseProviderShareHash(stashed || window.location.hash)
-    if (Array.isArray(parsed)) pendingAddLinks = parsed
-    else if (parsed) pendingAddLinks = [parsed]
+    // A malformed link is ignored instead of thrown: an exception here would
+    // abort the mount before checkAuth, leaving the spinner up forever.
+    pendingAddLinks = pendingShareLinks(stashed || window.location.hash)
     // ?import=1 opens the paste surface directly. It is stashed for the same
     // reason the fragment is: navigate('login', true) drops the query string, so
     // an operator who arrives unauthenticated would otherwise land on the
@@ -333,7 +334,9 @@
     connections.filter((c) => c.isActive === 1 && !!c.lastError).length
   )
   let selectedMediaCatalogItem = $derived.by(() => {
-    if (!selectedMedia) return null
+    // On a direct reload the header reads this before the catalog is populated.
+    // The catalog is a plain array, so track the end of the initial load.
+    if (isLoading || !selectedMedia) return null
     return PROVIDER_CATALOG.find((p) => p.id === selectedMedia!.providerId) || null
   })
   let selectedProviderMeta = $derived.by(() => {
@@ -496,6 +499,24 @@
       />
       {/await}
     {/if}
+    {#if isFreeProvidersOpen}
+      {#await import('./components/connections/FreeProvidersModal.svelte')}
+        <span></span>
+      {:then mod}
+      <mod.default
+        isOpen
+        onClose={() => (isFreeProvidersOpen = false)}
+        onSelectBuiltIn={(providerId) => {
+          isFreeProvidersOpen = false
+          navigate('connections', false, providerId)
+        }}
+        onAddProvider={(link) => {
+          isFreeProvidersOpen = false
+          pendingAddLinks = [link]
+        }}
+      />
+      {/await}
+    {/if}
     <!-- C2: skip link — first focusable element, jumps past the sidebar to
          the main content column. Visually hidden until focused. -->
     <a
@@ -646,6 +667,7 @@
                   onSelectProvider={(id) => navigate('connections', false, id)}
                   onBackToOverview={() => navigate('connections', false, null)}
                   onImport={() => (isImportOpen = true)}
+                  onBrowseFreeProviders={() => (isFreeProvidersOpen = true)}
                 />
               {/await}
             {:else if activeTab === 'combos'}

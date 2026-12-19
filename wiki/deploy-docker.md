@@ -6,14 +6,16 @@ section: Under the Hood
 # Deploy with Docker
 Run 9RouterX from a container. The image listens on port `20128` and keeps all
 state in a single data volume, so an upgrade is a pull and restart.
-**Short answer:** `docker run -p 20128:20128 -v 9router-data:/data ghcr.io/yanstd888/9routerx:latest`,
-then open `http://127.0.0.1:20128`.
+**Short answer:** `docker run -p 20128:20128 -e HOST=0.0.0.0 -e DATA_DIR=/data -v 9router-data:/data ghcr.io/yanstd888/9routerx:latest`,
+then open `http://127.0.0.1:20128`. `HOST=0.0.0.0` is required: the gateway
+listens on loopback by default, which a published port cannot reach.
 ## Quick run
 ```bash
 docker run -d --name 9routerx \
   -p 20128:20128 \
   -v 9router-data:/data \
-  -e PORT=20128 -e DATA_DIR=/data \
+  -e PORT=20128 -e DATA_DIR=/data -e HOST=0.0.0.0 \
+  -e INITIAL_PASSWORD=your-secure-password \
   --restart unless-stopped \
   ghcr.io/yanstd888/9routerx:latest
 ```
@@ -25,7 +27,9 @@ The repository ships a `docker-compose.yml`:
 docker compose up -d
 ```
 It maps `20128:20128`, mounts the `9router-data` volume at `/data`, and sets
-`restart: unless-stopped`.
+`restart: unless-stopped`. It does not set `HOST`, so add `HOST=0.0.0.0` under
+`environment:` before relying on the published port; without it the gateway
+listens on the container's loopback only.
 ## Persistence
 Everything the gateway stores (SQLite database, settings, sealed credentials
 when `ROUTER_MASTER_KEY` is set) lives under `/data`. **Keep the volume** across

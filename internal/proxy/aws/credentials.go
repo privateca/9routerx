@@ -116,7 +116,6 @@ type Resolver struct {
 	now    func() time.Time
 	mu     sync.Mutex
 	cache  map[string]*cacheEntry
-	region string
 }
 
 // NewResolver builds a Resolver using the AWS SDK's shared-config profile loader.

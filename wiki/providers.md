@@ -6,13 +6,13 @@ section: Using the Gateway
 
 # Providers
 
-9RouterX has <!-- GEN:PROVIDERCOUNT total -->399<!-- /GEN --> built-in provider entries: <!-- GEN:PROVIDERCOUNT apikey -->317<!-- /GEN --> in the API-key category, <!-- GEN:PROVIDERCOUNT oauth -->35<!-- /GEN --> in
-OAuth, <!-- GEN:PROVIDERCOUNT freeAll -->33<!-- /GEN --> in the free categories, and <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> in web-cookie. These are catalog groups,
+9RouterX has <!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> built-in provider entries: <!-- GEN:PROVIDERCOUNT apikey -->318<!-- /GEN --> in the API-key category, <!-- GEN:PROVIDERCOUNT oauth -->38<!-- /GEN --> in
+OAuth, <!-- GEN:PROVIDERCOUNT freeAll -->34<!-- /GEN --> in the free categories, and <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> in web-cookie. These are catalog groups,
 not counts of guaranteed authentication flows; for example, `muse` is grouped
 under OAuth but uses API-key authentication. The grouped catalog also includes
 two custom endpoint templates, which are not built-in providers.
 
-The static catalog contains 245 free models across 37 providers, including 24
+The static catalog contains <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->
 keyless models. Antigravity requires one Google OAuth login; OpenCode offers
 zero-login access. Catalog inclusion does not guarantee current upstream
 availability or quota. Provider-specific credentials and dispatch paths remain
@@ -59,16 +59,17 @@ Support depends on the actual route:
 |---|---|---|---|
 | `grok-web` | Generic, captures `sso` | Domain cookies | Persistent; reset supported |
 | `perplexity-web` | Generic, captures `__Secure-next-auth.session-token` | Domain cookies | Persistent; reset supported |
-| `muse-web` | Generic Baidu Yiyan/ERNIE, captures `BDUSS` on `baidu.com` | Domain cookies | Persistent; reset supported |
+| `yiyan-web` | Generic Baidu Yiyan/ERNIE, captures `BDUSS` on `baidu.com` | Domain cookies | Persistent; reset supported |
 | `chatgpt-web` | Generic runtime lane | Domain cookies | Persistent; reset supported; not a seventh catalog entry |
 | `gemini-web` | Dedicated, captures `__Secure-1PSID` and `__Secure-1PSIDTS` | Dedicated | Temporary; reset returns `400` |
 | `deepseek-web` | Dedicated, captures user token and cookies | Dedicated | Temporary, including renewal; reset does not clear the profile used by this flow |
 | `claude-web` | Dedicated, captures `sessionKey` | Not configured (`404`) | Temporary; reset returns `400` |
 
-`muse-web` is a historical compatibility ID for **Baidu Yiyan/ERNIE**, not Meta
-Muse. `chatgpt-web` has runtime configuration and an executor, but no
-`ProviderRegistry` entry in the dashboard catalog. Claude Web is unofficial,
-opt-in, and unverified against a live session.
+`yiyan-web` is **Baidu Yiyan/ERNIE**, not Meta Muse. `muse-web` is its
+pre-rename ID and stays a compatibility alias for saved model IDs, stored
+connections and old dashboard links. `chatgpt-web` has runtime configuration
+and an executor, but no `ProviderRegistry` entry in the dashboard catalog.
+Claude Web is unofficial, opt-in, and unverified against a live session.
 
 ### Persistent profiles and Xvfb
 

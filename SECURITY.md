@@ -67,6 +67,6 @@ the latest stable release.
   and GitHub Releases for `yanstd888/9routerx` — report any other URL in a
   running binary as suspicious.
 
-Full hardening guidance: [`README.md`](README.md#-dashboard-login--fresh-install)
+Full hardening guidance: [`README.md`](README.md#security-and-privacy)
 (auth and remote access) and [`ARCHITECTURE.md`](ARCHITECTURE.md) (proxy
 internals).

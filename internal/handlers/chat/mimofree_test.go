@@ -3,6 +3,7 @@ package chat
 
 import (
 	json "encoding/json/v2"
+	"net/url"
 	"testing"
 )
 
@@ -108,6 +109,23 @@ func TestInjectMimoMarker_StillInjectsMarker(t *testing.T) {
 	first, _ := messages[0].(map[string]any)
 	if first["role"] != "system" || first["content"] != mimoSystemMarker {
 		t.Errorf("first message = %v, want the anti-abuse system marker", first)
+	}
+}
+
+func TestMimoFreeURLsUseResolvableHost(t *testing.T) {
+	urls := map[string]string{
+		"bootstrap": mimoBootstrapURL,
+		"chat":      mimoChatURL,
+	}
+	for name, raw := range urls {
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			t.Errorf("%s URL %q does not parse: %v", name, raw, err)
+			continue
+		}
+		if parsed.Host != "api.xiaomimimo.com" {
+			t.Errorf("%s host = %q, want api.xiaomimimo.com", name, parsed.Host)
+		}
 	}
 }
 

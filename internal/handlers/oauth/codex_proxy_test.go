@@ -599,6 +599,39 @@ func TestCodexLoopback_completesLoginEndToEnd(t *testing.T) {
 	}
 }
 
+func TestCodexProxy_chatgptCallbackCarriesClientIDAndNonce(t *testing.T) {
+	proxy := &codexProxy{port: 0, sessions: map[string]*codexSession{}}
+	defer proxy.stop()
+
+	var got codexSession
+	if err := proxy.start("20130", func(_ context.Context, _ string, sess *codexSession) (pkceExchangeResult, error) {
+		got = *sess
+		return pkceExchangeResult{ConnectionID: "cg-1", Email: "dev@example.com", Name: "ChatGPT"}, nil
+	}); err != nil {
+		t.Fatalf("start loopback: %v", err)
+	}
+	proxy.registerSession(&codexSession{
+		state:        "state-cg",
+		codeVerifier: "verifier-cg",
+		redirectURI:  chatGPTRedirectURI,
+		provider:     "chatgpt",
+		nonce:        "nonce-cg",
+	})
+
+	resp, err := http.Get("http://" + proxy.addr + "/auth/callback?code=code-cg&state=state-cg&client_id=oaiapp_test")
+	if err != nil {
+		t.Fatalf("loopback request: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(strings.ToLower(string(body)), "connected") {
+		t.Fatalf("callback = %d %s, want a successful result page", resp.StatusCode, body)
+	}
+	if got.provider != "chatgpt" || got.clientID != "oaiapp_test" || got.nonce != "nonce-cg" || got.redirectURI != chatGPTRedirectURI {
+		t.Errorf("exchange session = %+v, want chatgpt/oaiapp_test/nonce-cg/%s", got, chatGPTRedirectURI)
+	}
+}
+
 func TestIsAddrInUse(t *testing.T) {
 	if isAddrInUse(errors.New("some other failure")) {
 		t.Error("unrelated errors must not be reported as a busy port")
@@ -623,6 +656,23 @@ func TestCodexProxy_stopFailsPendingSessions(t *testing.T) {
 	sess, _ = p.lookup("state-done")
 	if sess.status != "done" {
 		t.Errorf("completed session must not be disturbed by stop, got %q", sess.status)
+	}
+}
+
+func TestCodexProxy_cancelLeavesOtherPendingSessions(t *testing.T) {
+	p := &codexProxy{sessions: map[string]*codexSession{}}
+	p.register("state-a", "verifier-1", codexRedirectURI, "")
+	p.register("state-b", "verifier-2", codexRedirectURI, "")
+
+	p.cancel("state-a")
+
+	sess, _ := p.lookup("state-a")
+	if sess.status != "error" || sess.errMsg == "" {
+		t.Fatalf("cancelled session = %+v, want error with a message", sess)
+	}
+	sess, _ = p.lookup("state-b")
+	if sess.status != "pending" {
+		t.Fatalf("other pending session = %q, want pending", sess.status)
 	}
 }
 
@@ -654,5 +704,86 @@ func TestValidateCodexConnectionData(t *testing.T) {
 	}
 	if fail := validateCodexConnectionData("claude", map[string]any{}); fail != nil {
 		t.Errorf("other providers must not be affected, got %v", fail)
+	}
+}
+
+// TestHandleCodexStartProxyRejectsUnissuedState pins the state and verifier to
+// the values this server minted in HandlePKCEAuthorize. Otherwise a cross-site
+// link can register its own pair and plant a login for an account it owns
+// (X-fb59c8c620).
+func TestHandleCodexStartProxyRejectsUnissuedState(t *testing.T) {
+	handler := NewOAuthHandler(nil)
+	prevPort := codexLoopback.port
+	codexLoopback.port = 0
+	t.Cleanup(func() {
+		codexLoopback.stop()
+		codexLoopback.port = prevPort
+	})
+
+	q := url.Values{
+		"app_port":      {"20130"},
+		"state":         {"attacker-state"},
+		"code_verifier": {"attacker-verifier"},
+		"redirect_uri":  {codexRedirectURI},
+	}
+	rec := httptest.NewRecorder()
+	handler.HandleCodexStartProxy(rec, httptest.NewRequest("GET", "/api/oauth/codex/start-proxy?"+q.Encode(), nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for an unissued state/verifier: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleCodexStartProxyAcceptsIssuedState is the positive half: the pair
+// the authorize handler minted still starts the login.
+func TestHandleCodexStartProxyAcceptsIssuedChatGPTState(t *testing.T) {
+	handler := NewOAuthHandler(nil)
+	prevPort := codexLoopback.port
+	codexLoopback.port = 0
+	t.Cleanup(func() {
+		codexLoopback.stop()
+		codexLoopback.port = prevPort
+	})
+
+	rememberIssuedPKCE("issued-cg", "verifier-cg", "nonce-cg")
+	q := url.Values{
+		"app_port":      {"20130"},
+		"state":         {"issued-cg"},
+		"code_verifier": {"verifier-cg"},
+		"redirect_uri":  {chatGPTRedirectURI},
+	}
+	rec := httptest.NewRecorder()
+	handler.HandleCodexStartProxy(rec, httptest.NewRequest("GET", "/api/oauth/codex/start-proxy?"+q.Encode(), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	sess, ok := codexLoopback.lookup("issued-cg")
+	if !ok || sess.provider != "chatgpt" || sess.nonce != "nonce-cg" {
+		t.Errorf("registered session = %+v, want chatgpt with nonce-cg", sess)
+	}
+}
+
+func TestHandleCodexStartProxyAcceptsIssuedState(t *testing.T) {
+	handler := NewOAuthHandler(nil)
+	prevPort := codexLoopback.port
+	codexLoopback.port = 0
+	t.Cleanup(func() {
+		codexLoopback.stop()
+		codexLoopback.port = prevPort
+	})
+
+	rememberIssuedPKCE("issued-state", "issued-verifier")
+	q := url.Values{
+		"app_port":      {"20130"},
+		"state":         {"issued-state"},
+		"code_verifier": {"issued-verifier"},
+		"redirect_uri":  {codexRedirectURI},
+	}
+	rec := httptest.NewRecorder()
+	handler.HandleCodexStartProxy(rec, httptest.NewRequest("GET", "/api/oauth/codex/start-proxy?"+q.Encode(), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := codexLoopback.lookup("issued-state"); !ok {
+		t.Error("the issued login was not registered")
 	}
 }

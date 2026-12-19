@@ -32,6 +32,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # Stage 3: Minimal runtime image for target platform
 FROM alpine:3.21
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="9RouterX" \
+      org.opencontainers.image.description="9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover." \
+      org.opencontainers.image.source="https://github.com/yanstd888/9routerx" \
+      org.opencontainers.image.url="https://github.com/yanstd888/9routerx" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${VERSION}"
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=builder /app/9routerx /usr/local/bin/9routerx
 EXPOSE 20128

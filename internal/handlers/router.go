@@ -81,8 +81,6 @@ func SetupRoutes(r interface {
 	r.Get("/api/v1/models/*", chatH.HandleModelLookup)
 	r.Get("/api/models", chatH.HandleModels)
 	r.Get("/api/models/*", chatH.HandleModelLookup)
-	r.Get("/api/models/catalog-sync", chatH.HandleCatalogSyncStatus)
-	r.Post("/api/models/catalog-sync", chatH.HandleCatalogSyncTrigger)
 	r.Post("/chat/completions", chatH.HandleChatCompletions)
 	r.Post("/messages", chatH.HandleMessages)
 	r.Post("/messages/count_tokens", chatH.HandleCountTokens)
@@ -130,13 +128,7 @@ func SetupRoutes(r interface {
 	// from the session cookie the SPA actually sends.
 
 	// Usage Real-time SSE Stream & Stats Domain: the /usage/* and /api/usage/*
-	// routes live in SetupDashboardRoutes — a copy here would be shadowed by
-	// that later registration (chi replaces the endpoint on a duplicate
-	// pattern), except /usage/chart which exists nowhere else.
-	r.Get("/usage/chart", HandleUsageChart(repo))
-
-	// Debug Tracing Domain (p50/p95 latency per provider+model)
-	r.Get("/debug/traces", HandleDebugTraces)
+	// routes live in SetupDashboardRoutes.
 	return chatH
 }
 
@@ -184,7 +176,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// the provider itself stays opt-in behind CLAUDE_WEB_ENABLED).
 	r.Post("/api/providers/claude-web/browser-login", dashH.HandleClaudeWebBrowserLogin)
 	// B: the generic web-login flows for every provider with a WebLoginConfig
-	// (grok-web, perplexity-web, chatgpt-web, muse-web). Providers without a
+	// (grok-web, perplexity-web, chatgpt-web, yiyan-web). Providers without a
 	// config answer 404 by name; the concrete gemini/deepseek mounts above
 	// keep winning their segments.
 	r.Post("/api/providers/{id}/browser-login", dashH.HandleProviderWebBrowserLogin)
@@ -223,6 +215,12 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/usage/stats", HandleUsageStats(repo))
 	r.Get("/usage/stats", HandleUsageStats(repo))
 	r.Get("/api/usage/chart", HandleUsageChart(repo))
+	// The unprefixed chart alias and the debug trace ring are operator reads
+	// like the /api/usage/* pair: they report install-wide tokens, cost, model
+	// mix and per-provider latency. They were mounted in the engine-key group,
+	// so any one gateway key could read every other key's traffic.
+	r.Get("/usage/chart", HandleUsageChart(repo))
+	r.Get("/debug/traces", HandleDebugTraces)
 	r.Get("/api/usage/dashboard", HandleUsageDashboard(repo))
 	r.Get("/api/usage/request-details", HandleRequestDetails(repo))
 	r.Get("/api/usage/export", HandleUsageExport(repo))
@@ -414,6 +412,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/settings", dashH.HandleGetSettings)
 	r.Put("/api/settings", dashH.HandleUpdateSettings)
 	r.Patch("/api/settings", dashH.HandleUpdateSettings)
+	r.Put("/api/settings/freemilk-toggle", dashH.HandleToggleFreeMilk)
 	r.Put("/settings", dashH.HandleUpdateSettings)
 	r.Patch("/settings", dashH.HandleUpdateSettings)
 
@@ -594,6 +593,9 @@ func mountOAuthRoutes(r interface {
 	r.Get("/api/oauth/openference/start-proxy", oauthH.HandleOpenferenceStartProxy)
 	r.Get("/api/oauth/openference/poll-status", oauthH.HandleOpenferencePollStatus)
 	r.Get("/api/oauth/openference/stop-proxy", oauthH.HandleOpenferenceStopProxy)
+	r.Get("/api/oauth/jetbrains/start-proxy", oauthH.HandleJetBrainsStartProxy)
+	r.Get("/api/oauth/jetbrains/poll-status", oauthH.HandleJetBrainsPollStatus)
+	r.Get("/api/oauth/jetbrains/stop-proxy", oauthH.HandleJetBrainsStopProxy)
 	r.Get("/api/oauth/devin-desktop/authorize", oauthH.HandleDevinAuthorize)
 	r.Post("/api/oauth/devin-desktop/import", oauthH.HandleDevinImport)
 	r.Post("/api/oauth/devin-desktop/exchange", oauthH.HandleDevinExchange)
@@ -608,6 +610,8 @@ func mountOAuthRoutes(r interface {
 	r.Post("/api/oauth/windsurf/exchange", oauthH.HandleWindsurfExchange)
 	r.Get("/api/oauth/zed/authorize", oauthH.HandleZedAuthorize)
 	r.Post("/api/oauth/zed/exchange", oauthH.HandleZedExchange)
+	r.Get("/api/oauth/freemilk/authorize", oauthH.HandleFreeMilkAuthorize)
+	r.Post("/api/oauth/freemilk/exchange", oauthH.HandleFreeMilkExchange)
 	r.Post("/api/oauth/device/start", oauthH.HandleDeviceStart)
 	r.Post("/api/oauth/device/poll", oauthH.HandleDevicePoll)
 	r.Post("/api/oauth/cursor/import", oauthH.HandleCursorImport)
@@ -792,6 +796,11 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		r.Post("/api/version/update", chatH.HandleTriggerUpdate)
 		r.Post("/api/version/auto-update", chatH.HandleToggleAutoUpdate)
 		r.Post("/api/version/shutdown", HandleShutdown)
+		// Catalog sync rewrites process-wide model state and reports its errors,
+		// so it is a control-plane surface, not something an inference key may
+		// drive. Registered here rather than in SetupRoutes (RequireApiKey).
+		r.Get("/api/models/catalog-sync", chatH.HandleCatalogSyncStatus)
+		r.Post("/api/models/catalog-sync", chatH.HandleCatalogSyncTrigger)
 		// Updater observability: last check, cache, decision, raw response.
 		// Admin session/CLI token AND UPDATE_DEBUG_ENDPOINT=1 — the handler
 		// answers 404 on a default install (internal/handlers/dashboard/update.go).

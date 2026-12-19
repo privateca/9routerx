@@ -53,6 +53,8 @@ func promptEstimateFor(sessionKey string) int {
 	if sessionKey == "" {
 		return 0
 	}
+	statesMu.Lock()
+	defer statesMu.Unlock()
 	est, ok := promptEstimates[sessionKey]
 	if !ok {
 		return 0
@@ -64,6 +66,16 @@ func promptEstimateFor(sessionKey string) int {
 // maxPendingJSON bounds a single buffered fragment so a hostile/endless
 // stream cannot grow the map without limit.
 const maxPendingJSON = 1 << 20 // 1 MiB
+
+// maxToolArgBuffer bounds one tool call's accumulated arguments and
+// maxToolArgBytes bounds all tool calls of one stream together, so a hostile
+// or endless upstream stream cannot grow gateway memory without limit. The
+// per-tool cap matches the request-body limit; the stream cap leaves room for
+// several large parallel calls.
+const (
+	maxToolArgBuffer = 10 << 20 // 10 MiB
+	maxToolArgBytes  = 32 << 20 // 32 MiB
+)
 
 // sessionCounter makes every stream session key unique.
 //
@@ -104,7 +116,16 @@ func pruneStaleStatesLocked() {
 	}
 	now := time.Now()
 	for k, v := range states {
-		if v == nil || v.CreatedAt.IsZero() || now.Sub(v.CreatedAt) > 10*time.Minute {
+		if v == nil {
+			delete(states, k)
+			delete(pendingJSON, k)
+			continue
+		}
+		lastUsed := v.LastUsedAt
+		if lastUsed.IsZero() {
+			lastUsed = v.CreatedAt
+		}
+		if lastUsed.IsZero() || now.Sub(lastUsed) > 10*time.Minute {
 			delete(states, k)
 			delete(pendingJSON, k)
 		}
@@ -205,10 +226,11 @@ func SeedStreamState(sessionKey, model string) {
 	}
 	states[sessionKey] = &StreamState{
 		CreatedAt:      time.Now(),
+		LastUsedAt:     time.Now(),
 		MessageId:      "",
 		Model:          model,
 		ToolCalls:      make(map[int]ToolCallState),
-		ToolArgBuffers: make(map[int]string),
+		ToolArgBuffers: make(map[int][]byte),
 	}
 }
 

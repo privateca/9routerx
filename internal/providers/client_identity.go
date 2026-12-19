@@ -3,21 +3,10 @@ package providers
 
 // Upstream ships one version constant per client family and derives every
 // identity header from it (open-sse/providers/registry/codex.js CODEX_CLI_VERSION,
-// open-sse/config/grokCli.js GROK_CLI_VERSION). These are the same two values,
-// so the Go port has exactly one literal per family instead of one per call
-// site — the previous layout hardcoded "0.2.99" and "0.2.93" in six files,
-// which is how the grok-cli proxy ended up rejecting every request with
-// HTTP 426 once cli-chat-proxy required 1.0.13.
+// open-sse/config/grokCli.js GROK_CLI_VERSION). Codex is layered (env override,
+// background npm refresh, static pin) and lives in codex_version.go; the rest
+// stay one literal per family here instead of one per call site.
 const (
-	// CodexCLIVersion is the codex CLI identity OpenAI's backend sees.
-	CodexCLIVersion = "0.159.0"
-	// CodexCLIUserAgent is the User-Agent header the codex backend expects.
-	CodexCLIUserAgent = "codex_cli_rs/" + CodexCLIVersion
-	// CodexCLIVersionHeader carries the same value in the `version` header,
-	// which upstream sends alongside the User-Agent. Omitting it is what
-	// leaves newer Codex models gated (upstream decolua/9router ca6e8407).
-	CodexCLIVersionHeader = CodexCLIVersion
-
 	// GrokCLIVersion is the @xai-official/grok identity cli-chat-proxy.grok.com
 	// validates; anything below GrokCLIMinimumVersion is refused with HTTP 426.
 	GrokCLIVersion = "1.0.44"

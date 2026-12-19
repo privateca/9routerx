@@ -6,8 +6,10 @@ import (
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/providers"
 )
 
@@ -74,6 +76,37 @@ func TestSyncSkipsProviderWithoutCatalogue(t *testing.T) {
 	}
 }
 
+// TestSyncPassthroughSkipsInvalidModelIDs: the upstream catalogue is
+// provider-controlled, and a stored custom-model id carrying the "|" key
+// separator (or spaces, reserved chars, unbounded length) cannot be split back
+// and skips the name-collision guard, so sync applies the same id rules as the
+// dashboard save paths.
+func TestSyncPassthroughSkipsInvalidModelIDs(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	t.Cleanup(cleanup)
+	h := NewDashboardHandler(repo)
+	conn := &models.ProviderConnection{ID: "conn-dahl", Provider: "dahl"}
+	ids := []string{"good-model", "bad|model", "with space", strings.Repeat("x", 201)}
+
+	added, err := h.upsertPassthroughRows(t.Context(), conn, ids)
+	if err != nil {
+		t.Fatalf("upsertPassthroughRows: %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("added = %d, want 1 (only the valid id)", added)
+	}
+	entries, err := repo.GetKVScope("customModels")
+	if err != nil {
+		t.Fatalf("read customModels: %v", err)
+	}
+	if _, ok := entries[customModelKey("dahl", "good-model", "llm")]; !ok {
+		t.Errorf("valid id was not stored: %v", entries)
+	}
+	if len(entries) != 1 {
+		t.Errorf("invalid ids were persisted: %v", entries)
+	}
+}
+
 // TestSyncReportsCatalogueRejectionAsFailure pins F4: a 400 from a provider
 // that HAS a catalogue path is a misconfiguration (missing base URL, missing
 // key), not "not listable". It must count as failed, not skipped.
@@ -97,5 +130,15 @@ func TestSyncReportsCatalogueRejectionAsFailure(t *testing.T) {
 
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("sync status = %d, want 502 (a rejected catalogue is a failure); body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCatalogModelIDPreservesAliases(t *testing.T) {
+	var id catalogModelID
+	if err := json.Unmarshal([]byte(`{"id":"org/local","upstreamModelId":"org/base"}`), &id); err != nil {
+		t.Fatal(err)
+	}
+	if id != "org/local" {
+		t.Fatalf("alias replaced by %q", id)
 	}
 }

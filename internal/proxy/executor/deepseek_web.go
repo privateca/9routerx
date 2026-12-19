@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/proxy"
 )
@@ -58,6 +59,12 @@ func deepSeekFirstMessageFingerprint(messages []deepSeekMessage) string {
 // fingerprint, whether the conversation is pinned to one upstream session with
 // only its new tail sent, and how many turns one account may run at once.
 func ForwardDeepSeekWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "deepseek-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"deepseek-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	var envelope deepSeekRequestEnvelope
 	if err := json.Unmarshal(req.Body, &envelope); err != nil {
 		return fmt.Errorf("deepseek-web: parse request: %w", err)
@@ -267,7 +274,7 @@ func deepSeekAcquireSession(
 	session := deepSeekSession{claim: deepSeekSessionClaim{tail: prompt}}
 
 	if stealth.persistSession {
-		session.key = deepSeekSessionKey(userToken, req.SessionID, firstMessageFingerprint)
+		session.key = deepSeekSessionKey(userToken, authenticatedKeyID(req.Ctx), req.SessionID, firstMessageFingerprint)
 		session.claim = deepSeekSessions.claim(session.key, prompt)
 	}
 
@@ -424,7 +431,7 @@ func deepSeekStreamToClient(w http.ResponseWriter, req *Request, upstream io.Rea
 	// and never the tags.
 	var scrubber deepSeekDSMLScrubber
 	thinkingSent, contentSent, roleAnnounced := 0, 0, false
-	scanErr := proxy.ScanStream(upstream, func(payload []byte) {
+	scanErr := proxy.ScanStream(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes), func(payload []byte) {
 		if emitErr != nil {
 			return
 		}
@@ -554,7 +561,7 @@ func deepSeekCollectToClient(w http.ResponseWriter, req *Request, upstream io.Re
 // answer has to outlive the read: it decides whether the conversation can be
 // continued and whether the account has to be cooled down.
 func deepSeekDrain(upstream io.Reader, accumulator *deepSeekStreamAccumulator) error {
-	return proxy.ScanStream(upstream, func(payload []byte) {
+	return proxy.ScanStream(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes), func(payload []byte) {
 		accumulator.consume(payload)
 	})
 }

@@ -1,116 +1,91 @@
-# 9RouterX — Router AI Gratis & Penghemat Token (Satu Binary)
+# 9RouterX — Gateway LLM Self-Hosted dan Penghemat Token dalam Satu Binary Go
 
-**Gateway AI lokal berperforma tinggi dan router LLM yang kompatibel dengan OpenAI/Anthropic, dikompilasi menjadi satu binary Go.**
+**9RouterX adalah gateway LLM self-hosted dan penghemat token dalam satu binary Go yang merutekan Claude Code, Cursor, dan Codex ke ratusan penyedia dengan failover otomatis.**
 
-> Ini terjemahan Bahasa Indonesia dari [README utama](../../../README.md). Dokumen utama tetap berbahasa Inggris; halaman ini untuk kenyamanan pembaca Indonesia. Bila ada perbedaan, README Inggris adalah acuan.
+> Ini ringkasan Bahasa Indonesia dari [README utama](../../../README.md). Dokumen utama tetap berbahasa Inggris; bila ada perbedaan, README Inggris adalah acuan.
 
-## Ringkasan
+## Apa itu 9RouterX?
 
-9RouterX adalah alternatif **self-hosted** untuk 9Router dan LiteLLM — satu binary Go native yang Anda miliki sendiri: tata kelola keuangan per-kunci, semantic cache, dan 245 model gratis (24 tanpa kunci) yang berjalan lokal di port `20128`.
+9RouterX adalah gateway LLM open-source (MIT) yang Anda jalankan sendiri, ditulis dalam Go. Satu proses melayani Chat Completions yang kompatibel dengan OpenAI, Anthropic Messages, Responses API, embeddings, katalog model, dan chat yang kompatibel dengan Ollama di port `20128`, ditambah server MCP dan rute A2A opsional. Registri berisi **<!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> penyedia AI** bawaan, dan katalog gratis memuat **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). Dashboard Svelte 5 dan database SQLite tertanam di binary yang sama.
 
-- Potong konsumsi token output tool sebesar **20–40%**.
-- Otomatisasi failover bertingkat (**Langganan → Murah → Gratis**).
-- Routing ke **394 penyedia AI** dan **245 model gratis** tanpa overhead runtime Node.js.
+9RouterX melanjutkan port Go dari [9Router](https://github.com/decolua/9router) dan tetap kompatibel dengan direktori data SQLite-nya. Proyek ini independen, **tidak berafiliasi dengan 9Router, OpenRouter, LiteLLM, maupun OmniRoute**. Anda bertanggung jawab atas ketentuan layanan setiap penyedia.
+
+## Mengapa 9RouterX
+
+- **Rate limit menghentikan agen di tengah jalan:** combo pindah otomatis dari akun langganan ke kunci API murah lalu ke model gratis atau tanpa kunci, dan circuit breaker menahan trafik ke upstream yang sedang gagal.
+- **Output tool memboroskan token input:** Token Saver memampatkan output tool (`git diff`, log tes, `docker logs`) sebelum dibaca model, hingga 40% pada beban kerja yang banyak memakai tool.
+- **Kunci agen bisa belanja tanpa batas:** setiap kunci `sk-...` lokal bisa diberi batas USD harian, rate limit, allowlist CIDR, dan izin endpoint.
+- **Tanpa tumpukan runtime:** tanpa Node.js, Python, PostgreSQL, atau Redis. Satu binary untuk Linux, macOS, dan Windows.
 
 ## Quick Start
 
-Pasang 9RouterX, buat kunci API gateway lokal Anda di dashboard pada port `20128`, lalu jalankan completion pertama Anda dalam 3 langkah.
-
-### 1. Pasang 9RouterX
-
-> **Meningkatkan dari 9Router?** Data SQLite Anda yang sudah ada dibawa otomatis. Jalankan `9routerx service take-over` untuk menggantikan proses gateway lama beserta service autostart sistemnya dalam satu langkah.
-
-**Opsi A — Lewat npm (Disarankan untuk Linux, macOS, dan Windows; butuh Node.js >= 18 hanya untuk pemasangan wrapper):**
+**1. Pasang** dengan salah satu perintah:
 
 ```bash
-npm install -g 9routerx
+npm install -g 9routerx    # npm membawa binary native untuk platform Anda
+curl -fsSL https://raw.githubusercontent.com/yanstd888/9routerx/main/install.sh | bash    # Linux / macOS
+irm https://raw.githubusercontent.com/yanstd888/9routerx/main/install.ps1 | iex           # Windows PowerShell
 ```
 
-**Opsi B — Lewat Skrip Installer Resmi (Linux / macOS / Windows):**
+**2. Jalankan** gateway dengan `9routerx` lalu buka `http://127.0.0.1:20128`. Login **lokal** pertama memakai `123456` kecuali Anda men-set `INITIAL_PASSWORD`; ubah di **Settings → Profile**. Login jarak jauh dengan kata sandi bawaan ditolak sampai kata sandi diganti.
 
-```bash
-# Linux & macOS
-curl -fsSL https://raw.githubusercontent.com/yanstd888/9routerx/main/install.sh | bash
-```
+**3. Buat kunci klien** di **Settings → API Keys → Create Key**. Tanpa kunci sama sekali, setiap request API dijawab `401`.
 
-```powershell
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/yanstd888/9routerx/main/install.ps1 | iex
-```
-
-**Opsi C — Binary Standalone Siap Pakai:**
-
-Unduh `9routerx-linux-amd64`, `9routerx-linux-arm64`, `9routerx-darwin-amd64`, `9routerx-darwin-arm64`, atau `9routerx-windows-amd64.exe` dari [GitHub Releases](https://github.com/yanstd888/9routerx/releases). Ini aset yang bisa dieksekusi, bukan arsip; verifikasi dengan `SHA256SUMS.txt`.
-
-### 2. Jalankan & Buat Kunci API
-
-```bash
-9routerx
-# Dashboard: http://localhost:20128 (Kata sandi bawaan: 123456 — ubah di Settings → Profile)
-# Lanjut: Settings → API Keys → Create Key → salin kunci Anda (sk-...)
-```
-
-- **Login Bawaan:** Login pertama memakai kata sandi kompatibilitas `123456`. Segera ubah di **Settings → Profile**.
-- **Catatan Auth Gateway:** `RequireApiKey` memvalidasi kunci klien terhadap database SQLite lokal Anda (`0 kunci terkonfigurasi = 401 Authentication required`). Selalu buat minimal satu kunci API gateway (`sk-...`) di **Settings → API Keys** sebelum mengirim request.
-
-### 3. Kirim Request Pertama Anda (OpenCode Tanpa Kunci, Tanpa Login Upstream)
-
-Setelah Anda membuat kunci gateway lokal (`sk-KUNCI-ANDA`), uji langsung dengan `oc/big-pickle` dari OpenCode Free tanpa login upstream apa pun.
+**4. Kirim request.** `oc/big-pickle` dari OpenCode Free tidak butuh login upstream:
 
 ```bash
 curl http://127.0.0.1:20128/v1/chat/completions \
+  -H "Authorization: Bearer sk-YOUR-KEY" \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer sk-KUNCI-ANDA" \
-  -d '{
-    "model": "oc/big-pickle",
-    "messages": [
-      {"role": "user", "content": "Verifikasi gateway lokal 9RouterX di port 20128 dalam satu kalimat."}
-    ]
-  }'
+  -d '{"model":"oc/big-pickle","messages":[{"role":"user","content":"Verifikasi gateway 9RouterX dalam satu kalimat."}]}'
 ```
 
-## Koneksi Penyedia (Providers)
+Binary siap pakai untuk <!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN --> target build tersedia di [GitHub Releases](https://github.com/yanstd888/9routerx/releases); verifikasi dengan `SHA256SUMS.txt`.
 
-Buka dashboard di `http://localhost:20128`, masuk ke **Providers**, lalu tambahkan koneksi untuk penyedia yang Anda pakai:
+## Menghubungkan Klien
 
-- **Kunci API (API key):** tempel kunci dari penyedia (OpenAI, DeepSeek, Groq, dan lainnya).
-- **OAuth / langganan:** masuk lewat alur OAuth penyedia (Antigravity, Claude, dan lainnya) sekali saja.
-- **Tanpa kunci (keyless):** sebagian model gratis bisa dipakai tanpa kunci sama sekali.
+```bash
+# Claude Code (Anthropic Messages)
+export ANTHROPIC_BASE_URL="http://127.0.0.1:20128"
+export ANTHROPIC_API_KEY="sk-YOUR-KEY"
 
-Setiap koneksi punya prioritas dan status aktif. 9RouterX memakai urutan itu untuk memilih akun saat sebuah model diminta.
+# Codex, OpenCode, OpenClaw, dan klien lain yang kompatibel dengan OpenAI
+export OPENAI_BASE_URL="http://127.0.0.1:20128/v1"
+export OPENAI_API_KEY="sk-YOUR-KEY"
+```
 
-## Combo (Failover Bertingkat)
+Bila klien gagal tersambung lewat `localhost` (sebagian klien mencoba IPv6 `::1` lebih dulu), pakai `http://127.0.0.1:20128`. Pengaturan per klien: [client setup](https://yanstd888.github.io/9routerx/client-setup.html).
 
-**Combo** adalah rantai model yang dicoba berurutan saat model utama gagal atau kehabisan kuota. Strategi fallback bawaannya adalah **Langganan → Murah → Gratis**:
+## Penyedia dan Combo (Failover Bertingkat)
 
-1. Coba model langganan Anda lebih dulu.
-2. Bila kuota habis, turun ke model murah.
-3. Bila tetap gagal, lanjut ke model gratis.
-
-Buat combo di dashboard (**Combos → Create**), pilih model-modelnya, lalu arahkan klien Anda ke nama combo tersebut. Bila satu model gagal, 9RouterX otomatis mencoba kandidat berikutnya tanpa Anda perlu mengubah konfigurasi klien.
+Buka **Providers** di dashboard lalu tambahkan koneksi: kunci API, OAuth/langganan, atau model tanpa kunci. **Combo** adalah rantai model yang dicoba berurutan; rantai yang umum adalah **Langganan → Murah → Gratis**. Respons `429` menandai koneksi itu tidak tersedia selama jendela rate limit-nya, dan circuit breaker per upstream menahan trafik sampai probe berhasil. Failover tidak bisa menambah kapasitas: bila semua kandidat terbatas, request gagal atau menunggu reset terdekat. Detail: [Failover & Rate Limits](https://yanstd888.github.io/9routerx/failover-rate-limits.html).
 
 ## Katalog Penyedia AI Gratis & Model Tanpa Kunci
 
-9RouterX mendukung **394 penyedia AI** dan **245 model gratis** (24 di antaranya tanpa kunci). Model gratis bisa dipakai tanpa kunci API berbayar — berguna untuk mencoba gateway tanpa biaya.
+Katalog bawaan memuat **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). OpenCode dan endpoint Blackbox tidak butuh login; Antigravity butuh satu kali login Google OAuth (gratis). Tabel lengkap per penyedia ada di bagian [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) di README Inggris.
 
-Buka **Free Providers** di dashboard untuk melihat katalog lengkap, atau lihat bagian [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) di README Inggris.
+Katalog layanan AI gratis di luar LLM (chat, coding, gambar, video, audio, GPU, kredit, dan lainnya) ada di [awesome-free-ai](https://github.com/yanstd888/awesome-free-ai).
 
-## Variabel Lingkungan Opsional
+## Deployment dengan Docker
 
-Beberapa perilaku bisa diatur lewat variabel lingkungan (env). Semua **default-OFF** — tidak di-set berarti perilaku lama dipertahankan:
+```bash
+docker run -d --name 9routerx --restart unless-stopped \
+  -p 20128:20128 -v ~/.9router:/data \
+  -e DATA_DIR=/data -e HOST=0.0.0.0 \
+  -e INITIAL_PASSWORD=your-secure-password \
+  ghcr.io/yanstd888/9routerx:latest
+```
 
-| Variabel | Efek |
-| :--- | :--- |
-| `9ROUTERX_MAX_REQUEST_BODY_BYTES` | Batas atas global body request JSON dalam byte (`10MB` bawaan). |
-| `9ROUTERX_REQUEST_REDACTION` | Samar nilai sensitif (token bearer, kunci API) di log detail request. Tidak di-set = detail penuh disimpan (default). |
-| `9ROUTERX_RESPONSE_COMPRESSION` | Kompres gzip respons non-streaming. Tidak di-set = tanpa kompresi (default). |
-| `9ROUTERX_TOOL_CATALOG_SHRINK` | Kompres array `tools` pada request chat untuk memangkas token. Tidak di-set = katalog dikirim apa adanya (default). |
+`HOST=0.0.0.0` wajib: bila `HOST` tidak di-set, gateway hanya mendengarkan `127.0.0.1`, baik native maupun di dalam container (image tidak men-set `HOST`), sehingga port yang dipublikasikan tidak bisa dijangkau. Pindah dari 9Router? Data SQLite yang sama terbawa otomatis; jalankan `9routerx service take-over` dan jangan jalankan keduanya pada file SQLite yang sama. Variabel lingkungan opsional: [Operations](https://yanstd888.github.io/9routerx/operations.html#optional-runtime-environment).
 
-Lihat tabel lengkap di README Inggris.
+## Keamanan
+
+9RouterX mendengarkan loopback `127.0.0.1:20128` secara bawaan. Request klien diautentikasi dengan kunci `sk-...` lokal. Set `ROUTER_MASTER_KEY` (32 byte acak, Base64) agar kredensial penyedia dan sesi browser tersegel; simpan cadangannya, karena kehilangan kunci berarti kredensial harus dimasukkan ulang. Jalur web-cookie (mis. `claude-web`) mati secara bawaan, tidak resmi, dan berisiko terhadap ketentuan layanan penyedia. Lihat [Credential encryption](../../../README.md#credential-encryption) dan [Security](https://yanstd888.github.io/9routerx/security.html).
 
 ## Dokumentasi Lanjutan
 
-- Panduan instalasi & migrasi: [wiki — installation](https://yanstd888.github.io/9routerx/installation.html)
+- Wiki lengkap: [yanstd888.github.io/9routerx](https://yanstd888.github.io/9routerx/) — [instalasi](https://yanstd888.github.io/9routerx/installation.html), [Token Saver](https://yanstd888.github.io/9routerx/token-saver.html), [Combos](https://yanstd888.github.io/9routerx/combos.html), [FAQ](https://yanstd888.github.io/9routerx/faq.html)
+- Panduan singkat: [quickstart.md](quickstart.md)
 - README utama (Inggris): [README.md](../../../README.md)
 - Kontribusi: [CONTRIBUTING.md](../../../CONTRIBUTING.md)
 

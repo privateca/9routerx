@@ -23,7 +23,6 @@ const (
 
 	// geminiWebAppURL is the page whose inline `WIZ_global_data` carries the
 	// per-session tokens (`cfb2h`, `FdrFJe`) every later call echoes back.
-	geminiWebAppURL = geminiWebOrigin + "/app"
 
 	// geminiWebStreamPath is StreamGenerate. It is a POST of an
 	// `application/x-www-form-urlencoded` body holding a nested JSON array;

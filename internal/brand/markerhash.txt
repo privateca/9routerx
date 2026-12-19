@@ -8,10 +8,12 @@
 .github/workflows/release.yml
 .golangci.yml
 README.md
+benchmark/main.go
 benchmark/mock_upstream.go
 benchmark/mock_upstream_test.go
 benchmark/run_benchmark.sh
 benchmark/run_comparison.sh
+benchmark/run_gateway_comparison.sh
 benchmark/runner.go
 benchmark/runner_test.go
 build.sh

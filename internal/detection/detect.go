@@ -234,20 +234,22 @@ func ExtractToolCallsFromOpenAIMessages(messages []OpenAIMessage) []ToolCallItem
 				case "tool_result":
 					toolUseID, _ := bm["tool_use_id"].(string)
 					isErr, _ := bm["is_error"].(bool)
-					var contentStr string
+					var contentSB strings.Builder
 					switch c := bm["content"].(type) {
 					case string:
-						contentStr = c
+						contentSB.WriteString(c)
 					case []any:
 						for _, sub := range c {
 							if subMap, ok := sub.(map[string]any); ok {
 								if text, ok := subMap["text"].(string); ok {
-									contentStr += text + " "
+									contentSB.WriteString(text)
+									contentSB.WriteString(" ")
 								}
 							}
 						}
 					}
 
+					contentStr := contentSB.String()
 					if isGenuineError(contentStr, isErr) {
 						if targetIdx, ok := toolIndexByID[toolUseID]; ok && targetIdx < len(tools) {
 							tools[targetIdx].Error = contentStr

@@ -80,6 +80,65 @@ func WantsThinkingSummaries(body []byte) bool {
 	return display == "summarized"
 }
 
+// SanitizeClaudeThinking normalizes the thinking object for the Anthropic
+// Messages API:
+//   - removes `display` when thinking is disabled (Anthropic rejects the pair);
+//   - clamps experimental display values: adaptive thinking accepts only
+//     'summarized' or 'omitted', and non-adaptive thinking rejects
+//     'updates'/'highlights'.
+func SanitizeClaudeThinking(reqMap map[string]any) bool {
+	thinking, ok := reqMap["thinking"].(map[string]any)
+	if !ok || thinking == nil {
+		return false
+	}
+	tType, _ := thinking["type"].(string)
+	if tType == "disabled" {
+		if _, has := thinking["display"]; has {
+			delete(thinking, "display")
+			return true
+		}
+		return false
+	}
+	if d, ok := thinking["display"].(string); ok && d != "" {
+		norm := strings.ToLower(strings.TrimSpace(d))
+		if norm == "summarized" || norm == "omitted" {
+			return false
+		}
+		if tType == "adaptive" {
+			switch norm {
+			case "none", "off", "hidden", "false":
+				thinking["display"] = "omitted"
+			default:
+				thinking["display"] = "summarized"
+			}
+			return true
+		}
+		if norm == "updates" || norm == "highlights" {
+			thinking["display"] = "summarized"
+			return true
+		}
+	}
+	return false
+}
+
+// SanitizeClaudeThinkingBody runs SanitizeClaudeThinking on raw JSON bytes and
+// keeps the body byte-identical when nothing changed.
+func SanitizeClaudeThinkingBody(body []byte) []byte {
+	var reqMap map[string]any
+	if err := json.Unmarshal(body, &reqMap); err != nil {
+		return body
+	}
+	if !SanitizeClaudeThinking(reqMap) {
+		return body
+	}
+	// Sorted keys keep the cached prompt prefix byte-stable across turns.
+	out, err := json.Marshal(reqMap, json.Deterministic(true))
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 // claudeLevelBudget is upstream's LEVEL_TO_BUDGET (open-sse/translator/concerns/
 // thinking.js), used for models that take an explicit thinking budget.
 var claudeLevelBudget = map[string]int{

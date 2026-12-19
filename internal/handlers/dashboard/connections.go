@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -29,7 +30,7 @@ import (
 // endpoint is reachable with a low-privilege client API key — full rows must
 // never leave the server (same sanitizer as the paged providers endpoint).
 func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.Request) {
-	conns, err := h.Repo.GetProviderConnections("", false)
+	conns, err := h.Repo.ListProviderConnections(r.Context(), nil, false)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -68,7 +69,9 @@ func (h *DashboardHandler) HandleGetProvidersClient(w http.ResponseWriter, r *ht
 		pageSize = maxProvidersPageSize
 	}
 
-	conns, err := h.Repo.GetProviderConnections("", false)
+	// Restrict the read before opening vault slots. Options and totals still
+	// need every usage-supported provider, even on a filtered page.
+	conns, err := h.Repo.ListProviderConnections(r.Context(), usageSupportedProviders, false)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -147,9 +150,9 @@ const (
 var usageSupportedProviders = []string{
 	"antigravity", "claude", "codebuddy-cn", "codebuddy-intl", "codex",
 	"commandcode", "deepseek", "gemini-cli", "gemini-web", "github", "glm", "glm-cn",
-	"grok-cli", "groq", "kimi", "kiro", "minimax", "minimax-cn", "minimax-code",
+	"grok-cli", "groq", "jetbrains", "kimi", "kiro", "minimax", "minimax-cn", "minimax-code",
 	"minimax-code-global", "ollama",
-	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "trae",
+	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "qoder-team", "trae",
 	"vercel-ai-gateway", "xiaomi-mimo", "zed",
 	"zcode",
 }
@@ -159,7 +162,7 @@ var usageSupportedProviders = []string{
 var usageApikeyProviders = []string{
 	"codebuddy-cn", "codebuddy-intl", "commandcode", "deepseek", "gemini-web", "glm",
 	"glm-cn", "groq", "kimi", "kiro", "minimax", "minimax-cn", "ollama",
-	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "vercel-ai-gateway",
+	"opencode-go", "opencode-zen", "qoder", "qoder-cn", "qoder-team", "vercel-ai-gateway",
 	"xiaomi-mimo",
 }
 
@@ -291,6 +294,18 @@ func connectionSecretHint(data map[string]any) string {
 	return ""
 }
 
+// maskURLUserInfo replaces embedded user:password with a marker, keeping the
+// scheme, host and port the dashboard renders. The read scope is refused
+// secret material, and a proxy URL's userinfo is exactly that.
+func maskURLUserInfo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = url.User("***")
+	return u.String()
+}
+
 // sanitizeProviderConnection mirrors upstream sanitize(): only safe fields,
 // secrets in data JSON never leave the server.
 func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
@@ -336,10 +351,8 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 		if v, ok := data[f]; ok && v != nil {
 			if f == "lastError" {
 				if m, isMap := v.(map[string]any); isMap {
-					if msg, ok := m["message"].(string); ok && msg != "" {
+					if msg := providerErrorMessage(m); msg != "" {
 						safe[f] = msg
-					} else if errText, ok := m["error"].(string); ok && errText != "" {
-						safe[f] = errText
 					} else if b, err := json.Marshal(m); err == nil {
 						safe[f] = string(b)
 					} else {
@@ -377,12 +390,23 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 			"profileArn", "accessKeyId", "profile",
 		} {
 			if v, ok := psd[f]; ok && v != nil {
+				if f == "connectionProxyUrl" {
+					if s, isStr := v.(string); isStr {
+						out[f] = maskURLUserInfo(s)
+						continue
+					}
+				}
 				out[f] = v
 			}
 		}
 		if len(out) > 0 {
 			safe["providerSpecificData"] = out
 		}
+	}
+	// The add-key modal stores the binding at the top level. Mirror the
+	// resolver's precedence in the nested field the dashboard reads.
+	if poolID, _ := data["proxyPoolId"].(string); poolID != "" && poolID != "__none__" {
+		mergeMapField(safe, "providerSpecificData", map[string]any{"proxyPoolId": poolID})
 	}
 	// Effective status: the toggle being on is not evidence the account
 	// works. Derived from testStatus + live cooldown + stored lastError with
@@ -422,6 +446,48 @@ type createConnectionRequest struct {
 	// existing connection is refreshed in place instead of a second row being
 	// inserted for the same account.
 	Replace bool `json:"replace"`
+}
+
+// normalizeProxyPoolIDs validates an ordered multi-pool binding:
+// providerSpecificData.proxyPoolIds is an array of existing pool ids, at most
+// 16 after deduplication. Order is preserved (it is the rotation order), empty
+// and "__none__" entries are dropped, and an empty result is a valid unbind.
+func (h *DashboardHandler) normalizeProxyPoolIDs(raw any) ([]string, error) {
+	var entries []string
+	switch v := raw.(type) {
+	case nil:
+		return nil, nil
+	case []string:
+		entries = v
+	case []any:
+		for _, e := range v {
+			s, ok := e.(string)
+			if !ok {
+				return nil, fmt.Errorf("proxyPoolIds must be an array of strings")
+			}
+			entries = append(entries, s)
+		}
+	default:
+		return nil, fmt.Errorf("proxyPoolIds must be an array of strings")
+	}
+	out := make([]string, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, id := range entries {
+		id = strings.TrimSpace(id)
+		if id == "" || id == "__none__" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if len(out) >= 16 {
+			return nil, fmt.Errorf("proxyPoolIds exceeds 16 entries")
+		}
+		pool, err := h.Repo.GetProxyPool(id)
+		if err != nil || pool == nil {
+			return nil, fmt.Errorf("proxy pool not found: %s", id)
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 // isCompatibleNodeProviderID reports whether providerID names a custom
@@ -493,6 +559,18 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 		dataMap["apiKey"] = apiKey
 	}
 	if len(req.ProviderSpecificData) > 0 {
+		if rawIDs, present := req.ProviderSpecificData["proxyPoolIds"]; present {
+			ids, verr := h.normalizeProxyPoolIDs(rawIDs)
+			if verr != nil {
+				handlerutil.WriteJSONError(w, http.StatusBadRequest, verr.Error())
+				return
+			}
+			if len(ids) == 0 {
+				delete(req.ProviderSpecificData, "proxyPoolIds")
+			} else {
+				req.ProviderSpecificData["proxyPoolIds"] = ids
+			}
+		}
 		dataMap["providerSpecificData"] = req.ProviderSpecificData
 	}
 	if req.TestStatus != "" {
@@ -881,6 +959,18 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 
 		if hasPSD {
 			if psd, ok := rawBody["providerSpecificData"].(map[string]any); ok {
+				if rawIDs, present := psd["proxyPoolIds"]; present {
+					ids, verr := h.normalizeProxyPoolIDs(rawIDs)
+					if verr != nil {
+						handlerutil.WriteJSONError(w, http.StatusBadRequest, verr.Error())
+						return
+					}
+					if len(ids) == 0 {
+						delete(psd, "proxyPoolIds")
+					} else {
+						psd["proxyPoolIds"] = ids
+					}
+				}
 				mergeMapField(dataMap, "providerSpecificData", psd)
 			}
 		}
@@ -996,7 +1086,16 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": conns})
+	// Same sanitized shape as every other connection read: Data carries
+	// apiKey/accessToken/refreshToken and must not leave the server here.
+	safe := make([]map[string]any, 0, len(conns))
+	for _, c := range conns {
+		if c == nil {
+			continue
+		}
+		safe = append(safe, sanitizeProviderConnection(c))
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": safe})
 }
 
 func mergeMapField(target map[string]any, key string, source map[string]any) {
@@ -1146,6 +1245,10 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		h.writeDevinConnectionModels(w, r, conn)
 		return
 	}
+	if conn.Provider == "nous" {
+		h.writeNousModels(w, r, conn)
+		return
+	}
 	var connData struct {
 		APIKey               string         `json:"apiKey"`
 		AccessToken          string         `json:"accessToken"`
@@ -1174,7 +1277,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.APIKey
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no valid token found")
 			return
 		}
 		projectID := "antigravity"
@@ -1196,7 +1299,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, token)
 			return
 		}
 		var agResp struct {
@@ -1250,7 +1353,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.APIKey
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no valid token found")
 			return
 		}
 		projectID := ""
@@ -1271,7 +1374,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, token)
 			return
 		}
 		var resp struct {
@@ -1326,7 +1429,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.APIKey
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no valid token found")
 			return
 		}
 		// OAuth connections present the 9Router identity plus the WorkOS bearer
@@ -1351,7 +1454,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, token)
 			return
 		}
 		var models []any
@@ -1406,7 +1509,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			if errors.As(err, &usErr) && usErr.Status != 0 {
 				status = usErr.Status
 			}
-			handlerutil.WriteJSONError(w, status, "failed to fetch Copilot models: "+err.Error())
+			handlerutil.WriteJSONError(w, catalogErrorStatus(status), "failed to fetch Copilot models: "+err.Error())
 			return
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1481,7 +1584,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 	}
 	// Qoder's catalogue lives behind a COSY-signed gateway endpoint rather than
 	// a plain /models URL, so it needs its own branch.
-	if conn.Provider == "qoder" || conn.Provider == "qoder-cn" {
+	if conn.Provider == "qoder" || conn.Provider == "qoder-cn" || conn.Provider == "qoder-team" {
 		token := connData.APIKey
 		if token == "" {
 			token = connData.AccessToken
@@ -1524,7 +1627,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.AccessToken
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key configured")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no API key configured")
 			return
 		}
 		headers := map[string]string{"Authorization": "Bearer " + token}
@@ -1538,7 +1641,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, connData.APIKey, connData.AccessToken, connData.RefreshToken)
 			return
 		}
 		var listResp struct {
@@ -1552,14 +1655,6 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		}
 		if conn.Provider == "aimlapi" {
 			items = providers.FilterAimlapiChatModels(items)
-		}
-		if conn.Provider == "nous" {
-			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-				"provider":     conn.Provider,
-				"connectionId": conn.ID,
-				"models":       providers.NormalizeRoutedNousModels(items),
-			})
-			return
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 			"provider":     conn.Provider,
@@ -1591,6 +1686,24 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		return
 	}
 	baseURL = strings.TrimSuffix(baseURL, "/")
+	// The stored baseUrl is write-scope input; the probe carries the stored key.
+	// Metadata is refused either way, and private or loopback targets only
+	// under the operator's existing opt-ins (or, for loopback, a dashboard
+	// request that comes from the same machine, the rule the provider-node
+	// write path applies). The guarded probe client below re-judges the
+	// resolved address at dial time, so a rebind between this check and the
+	// dial still fails.
+	if handlerutil.IsCloudMetadataURL(r.Context(), baseURL) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "base URL is not allowed")
+		return
+	}
+	allowLocal := probeAllowLocal(r)
+	if !allowLocal {
+		if err := handlerutil.AssertPublicURL(baseURL); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "base URL is not allowed")
+			return
+		}
+	}
 	headers := map[string]string{"Content-Type": "application/json"}
 	if isAnthropic {
 		baseURL = strings.TrimSuffix(baseURL, "/messages")
@@ -1600,14 +1713,14 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 	} else {
 		headers["Authorization"] = "Bearer " + connData.APIKey
 	}
-	status, body, err := validateProbeDo(r.Context(), http.MethodGet, baseURL+"/models", headers, nil)
+	status, body, err := validateProbeDo(probeContextFor(r, allowLocal), http.MethodGet, baseURL+"/models", headers, nil)
 	if err != nil {
 		statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
 		handlerutil.WriteJSONError(w, statusCode, "failed to fetch models: "+errMsg)
 		return
 	}
 	if status != http.StatusOK {
-		handlerutil.WriteJSONError(w, status, "failed to fetch models: "+http.StatusText(status))
+		writeCatalogError(w, status, body, connData.APIKey)
 		return
 	}
 	var parsed struct {

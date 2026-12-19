@@ -21,7 +21,7 @@ func canListConnectionModels(provider string) bool {
 		return true
 	}
 	switch provider {
-	case "devin-desktop", "antigravity", "gemini-cli", "qoder", "qoder-cn", "zed", "ghe-copilot":
+	case "devin-desktop", "antigravity", "gemini-cli", "qoder", "qoder-cn", "qoder-team", "zed", "ghe-copilot":
 		return true
 	}
 	if isClineFamily(provider) || isGitHubProvider(provider) || isCodebuddyFamily(provider) || isWorkbuddyFamily(provider) {

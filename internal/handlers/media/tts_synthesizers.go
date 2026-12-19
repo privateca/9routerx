@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"9routerx/proxy/internal/constants"
 )
 
 var (
@@ -78,7 +80,7 @@ func getBingToken(ctx context.Context, client *http.Client) (string, string, str
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return "", "", "", fmt.Errorf("read bing response: %w", err)
 	}
@@ -156,13 +158,18 @@ func SynthesizeEdgeTTS(ctx context.Context, client *http.Client, text, voice str
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		errText, _ := io.ReadAll(resp.Body)
+		errText, _ := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 		return nil, fmt.Errorf("bing speech returned %d: %s", resp.StatusCode, string(errText))
 	}
 
-	audio, err := io.ReadAll(resp.Body)
+	audio, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read speech response: %w", err)
+	}
+	if len(audio) > constants.MaxUpstreamBodyBytes {
+		// The size check below would pass on a truncated prefix and the
+		// caller would serve partial audio as a complete 200.
+		return nil, fmt.Errorf("bing speech response exceeds %d bytes", constants.MaxUpstreamBodyBytes)
 	}
 	// Upstream parity (edgeTts.js): payloads under 1KiB are error pages, not audio.
 	if len(audio) < 1024 {
@@ -191,7 +198,7 @@ func getGoogleTTSToken(ctx context.Context, client *http.Client) (string, string
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return "", "", fmt.Errorf("read google translate page: %w", err)
 	}
@@ -266,7 +273,7 @@ func SynthesizeGoogleTTS(ctx context.Context, client *http.Client, text, voice s
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("read google TTS response: %w", err)
 	}

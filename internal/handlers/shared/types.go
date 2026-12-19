@@ -29,6 +29,7 @@ type ConnectionData struct {
 	AccessToken            string         `json:"accessToken"`
 	BaseURL                string         `json:"baseUrl,omitempty"`
 	ProxyPoolID            string         `json:"proxyPoolId,omitempty"`
+	ProxyPoolIDs           []string       `json:"proxyPoolIds,omitempty"` // ordered multi-pool binding (providerSpecificData.proxyPoolIds); wins over ProxyPoolID
 	ConnectionProxyEnabled bool           `json:"connectionProxyEnabled,omitempty"`
 	ConnectionProxyURL     string         `json:"connectionProxyUrl,omitempty"`
 	ConnectionNoProxy      string         `json:"connectionNoProxy,omitempty"`

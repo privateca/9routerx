@@ -42,8 +42,8 @@ func TestSecurityLogEndpoints(t *testing.T) {
 		}
 
 		var resp struct {
-			Events []securitylog.Entry `json:"events"`
-			Total  int                 `json:"total"`
+			Events  []securitylog.Entry `json:"events"`
+			Total   int                 `json:"total"`
 			Summary struct {
 				Counts          map[string]int `json:"counts"`
 				Classifications map[string]int `json:"classifications"`

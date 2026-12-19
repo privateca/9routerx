@@ -40,7 +40,12 @@ func injectCustomSlot(body []byte, text string, claudeNative bool, s slot) ([]by
 		return body, false
 	}
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	// Numbered decode: an injected body is re-marshaled whole, and a plain
+	// any-decode would round >2^53 integers in it through float64.
+	if err := unmarshalNumbered(body, &req); err != nil {
+		return body, false
+	}
+	if req == nil {
 		return body, false
 	}
 	if claudeNative || req["system"] != nil {

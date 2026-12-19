@@ -117,6 +117,7 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 		return
 	}
@@ -181,7 +182,7 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 	io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		latencyMs := time.Since(start).Milliseconds()
 		logInfo := &shared.UsageLogInfo{
 			Provider:     modelInfo.Provider,
@@ -275,7 +276,7 @@ func (h *MediaHandler) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 	if resp.StatusCode == http.StatusOK {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		latencyMs := time.Since(start).Milliseconds()
 		logInfo := &shared.UsageLogInfo{
 			Provider:     modelInfo.Provider,
@@ -321,8 +322,12 @@ func (h *MediaHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request)
 	defer r.Body.Close()
 	// Xiaomi MiMo TTS uses a chat-completions contract, not the OpenAI
 	// /audio/speech shape (port of open-sse/handlers/ttsProviders/xiaomi-mimo.js).
-	// It leaves forwardTTSRequest behind, so it needs the guard here.
-	if h.isMiMoSpeech(body) {
+	// It leaves forwardTTSRequest behind, so it needs the same access gate and
+	// input guard the forwardMediaRequest funnel applies.
+	if model, ok := h.isMiMoSpeech(body); ok {
+		if !h.ChatH.EnforceModelAccess(w, r, model) {
+			return
+		}
 		if _, refused := guardMediaInput(w, r.Header.Get("Content-Type"), body); refused {
 			return
 		}
@@ -378,6 +383,7 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 			if apiKey == "" {
 				apiKey = "public"
 			}
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).Set("noauth")
 			connData = &chat.ConnectionData{
 				APIKey:      apiKey,
 				ProxyPoolID: h.ChatH.ResolveProviderProxyPoolID(modelInfo.Provider),
@@ -402,6 +408,7 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 		if providerCfg != nil && providerCfg.DefaultAPIKey != "" {
 			apiKey = providerCfg.DefaultAPIKey
 		} else {
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 			return
 		}
@@ -455,7 +462,7 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 		// x-opencode-session-id, x-session-affinity and x-session-id disagree
 		// with x-opencode-session (internal/integration/
 		// opencode_zen_gate_simulation_test.go), and b3/traceparent/
-		// x-opencode-project:global are also part of the live gate's identity
+		// x-opencode-project are also part of the live gate's identity
 		// contract. Forwarding every header BuildOpenCodeHeaders produces is
 		// also how the media lane stays in step if the chat lane's fingerprint
 		// gains a new mirror later.
@@ -527,20 +534,22 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, resp.Body)
 	if resp.StatusCode == http.StatusOK && conn != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 }
 
-// isMiMoSpeech reports whether body.model resolves to the xiaomi-mimo provider.
-func (h *MediaHandler) isMiMoSpeech(body []byte) bool {
+// isMiMoSpeech reports whether body.model resolves to the xiaomi-mimo
+// provider, returning the requested model so the caller can run the per-key
+// access gate on exactly the id the request named.
+func (h *MediaHandler) isMiMoSpeech(body []byte) (string, bool) {
 	var reqBody struct {
 		Model string `json:"model"`
 	}
 	if err := json.Unmarshal(body, &reqBody); err != nil || reqBody.Model == "" {
-		return false
+		return "", false
 	}
 	info, err := h.ChatH.ResolveModel(reqBody.Model)
-	return err == nil && info != nil && info.Provider == "xiaomi-mimo"
+	return reqBody.Model, err == nil && info != nil && info.Provider == "xiaomi-mimo"
 }
 
 // mimoTTSPrefix/voice defaults (open-sse/handlers/ttsProviders/xiaomi-mimo.js).
@@ -592,7 +601,7 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
+	conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusNotFound, err.Error())
 		return
@@ -604,6 +613,7 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 	}
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 		return
 	}
@@ -643,7 +653,15 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 	upstreamReq.Header.Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	upstreamReq.Header.Set(constants.HeaderAuthorization, "Bearer "+apiKey)
 
-	resp, err := h.Client.Do(upstreamReq)
+	// The connection's own client, not h.Client: an assigned proxy pool is the
+	// operator's egress choice and this lane must not skip it.
+	client, clientErr := h.ChatH.GetClientForConnection(connData)
+	if clientErr != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, clientErr.Error())
+		return
+	}
+	start := time.Now()
+	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", err))
 		return
@@ -702,17 +720,31 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 	// response_format=json returns {audio, format}; default returns raw audio bytes.
 	if req.ResponseFmt == "json" {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"audio": audio, "format": format})
-		return
+	} else {
+		raw, err := base64.StdEncoding.DecodeString(audio)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "MiMo TTS returned invalid audio")
+			return
+		}
+		w.Header().Set("Content-Type", "audio/"+format)
+		w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
 	}
-	raw, err := base64.StdEncoding.DecodeString(audio)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadGateway, "MiMo TTS returned invalid audio")
-		return
+	// This lane returns before the forwardMediaRequest funnel, so the usage
+	// record the funnel writes has to be written here too.
+	connID := ""
+	if conn != nil {
+		connID = conn.ID
+		_ = h.Repo.RecordConnectionSuccess(conn) //nolint:errcheck // best-effort rotation stamp, like the funnel
 	}
-	w.Header().Set("Content-Type", "audio/"+format)
-	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	h.ChatH.LogUsage(r.Context(), &shared.UsageLogInfo{
+		Provider:     modelInfo.Provider,
+		Model:        modelInfo.Model,
+		ConnectionID: connID,
+		APIKey:       apiKey,
+		Endpoint:     "/v1/audio/speech",
+	}, nil, time.Since(start).Milliseconds(), body, nil)
 }
 
 // HandleAudioTranscriptions handles /v1/audio/transcriptions.
@@ -743,6 +775,15 @@ func (h *MediaHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Req
 			model = model[:idx]
 		}
 		if model == "haiper" || model == "hp" {
+			// This branch leaves the forwardMediaRequest funnel, so the
+			// per-key access gate and the media input caps have to run here,
+			// in the same order the funnel runs them.
+			if !h.ChatH.EnforceModelAccess(w, r, requested.Model) {
+				return
+			}
+			if _, refused := guardMediaInput(w, r.Header.Get("Content-Type"), body); refused {
+				return
+			}
 			if err := h.handleHaiperMedia(w, r, body, &chat.ModelInfo{Provider: "haiper", Model: requested.Model}, "video"); err != nil {
 				handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
 			}
@@ -1187,7 +1228,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			copyUpstreamHeaders(w.Header(), resp.Header)
 			w.WriteHeader(resp.StatusCode)
 			io.Copy(w, resp.Body)
-			h.Repo.UpdateConnectionLastUsed(conn.ID)
+			_ = h.Repo.RecordConnectionSuccess(conn)
 			return
 		}
 		handlerutil.WriteJSONError(w, lastStatus, fmt.Sprintf("all combo models failed: %s", lastErr))
@@ -1321,6 +1362,22 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
+	// muse.ai Hatch: the browser executor owns the thread turn and the
+	// attachment download, so both media lanes delegate there (upstream
+	// imageProvider useExecutor: true).
+	if (endpoint == "/v1/images/generations" || endpoint == "/images/generations" ||
+		endpoint == "/v1/images/edits" || endpoint == "/images/edits") && isMusatWebProvider(modelInfo.Provider) {
+		if err := h.handleMusatWebImage(w, r, body, modelInfo); err != nil {
+			writeMusatMediaError(w, err)
+		}
+		return
+	}
+	if (endpoint == "/v1/videos/generations" || endpoint == "/videos/generations") && isMusatWebProvider(modelInfo.Provider) {
+		if err := h.handleMusatWebVideo(w, r, body, modelInfo); err != nil {
+			writeMusatMediaError(w, err)
+		}
+		return
+	}
 	if (endpoint == "/v1/audio/transcriptions" || endpoint == "/audio/transcriptions") && (modelInfo.Provider == "antigravity" || modelInfo.Provider == "ag") {
 		if err := h.handleAntigravitySTT(w, r, body, modelInfo); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
@@ -1380,6 +1437,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			if apiKey == "" {
 				apiKey = "public"
 			}
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).Set("noauth")
 			connData = &chat.ConnectionData{
 				APIKey:      apiKey,
 				ProxyPoolID: h.ChatH.ResolveProviderProxyPoolID(modelInfo.Provider),
@@ -1408,6 +1466,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				connIDStr = conn.ID[:min(8, len(conn.ID))]
 			}
 			log.Warn("media", "no api key", "endpoint", endpoint, "provider", modelInfo.Provider, "conn", connIDStr)
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 			return
 		}
@@ -1467,11 +1526,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			targetURL = strings.TrimSuffix(baseURL, "/v1") + endpoint
 		}
 	case "/v1/audio/speech", "/audio/speech":
-		if !hasCustomBaseURL && providerCfg.TTSURL != "" {
-			targetURL = providerCfg.TTSURL
-		} else {
-			targetURL = strings.TrimSuffix(baseURL, "/v1") + "/v1/audio/speech"
-		}
+		targetURL = resolveTTSURL(providerCfg, baseURL, hasCustomBaseURL)
 	case "/v1/audio/transcriptions", "/audio/transcriptions":
 		if !hasCustomBaseURL && providerCfg.STTURL != "" {
 			targetURL = providerCfg.STTURL
@@ -1576,7 +1631,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 	io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK && conn != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		latencyMs := time.Since(start).Milliseconds()
 		logInfo := &shared.UsageLogInfo{
 			Provider:     modelInfo.Provider,
@@ -1650,6 +1705,13 @@ func isVideoCreateEndpoint(endpoint string) bool {
 // BuildEmbeddingsURL converts a chat completions URL to an embeddings URL.
 func BuildEmbeddingsURL(baseURL string) string {
 	return buildEmbeddingsURL(baseURL)
+}
+
+func resolveTTSURL(providerCfg *providers.ProviderConfig, baseURL string, hasCustomBaseURL bool) string {
+	if !hasCustomBaseURL && providerCfg.TTSURL != "" {
+		return providerCfg.TTSURL
+	}
+	return strings.TrimSuffix(baseURL, "/v1") + "/v1/audio/speech"
 }
 
 func buildEmbeddingsURL(baseURL string) string {

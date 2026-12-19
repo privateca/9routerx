@@ -174,9 +174,8 @@ func TestHeadingsAnchorMatchesGoldmark(t *testing.T) {
 
 // generateWiki renders every page into the output directory and writes the
 // index the client-side search reads. Both are part of the published contract.
-// wiki/index.md is the one exception: it is not published, because its slug
-// would render as index.html — the name the README homepage owns — and a
-// second home would either 404 or silently replace the README.
+// wiki/index.md is the one rename: its slug would render as index.html — the
+// name the landing owns — so it publishes as docs.html, the docs hub.
 func TestGenerateWiki(t *testing.T) {
 	root := t.TempDir()
 	wiki := filepath.Join(root, "wiki")
@@ -195,13 +194,13 @@ func TestGenerateWiki(t *testing.T) {
 		t.Fatalf("generateWiki: %v", err)
 	}
 
-	for _, rel := range []string{"api.html", "search-index.json"} {
+	for _, rel := range []string{"api.html", "docs.html", "search-index.json"} {
 		if _, err := os.Stat(filepath.Join(out, rel)); err != nil {
 			t.Errorf("expected %s in the output: %v", rel, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(out, "index.html")); !os.IsNotExist(err) {
-		t.Errorf("index.html was written by the wiki; the README homepage owns that name")
+		t.Errorf("index.html was written by the wiki; the landing owns that name")
 	}
 
 	page := readFile(t, filepath.Join(out, "api.html"))
@@ -219,8 +218,9 @@ func TestGenerateWiki(t *testing.T) {
 			t.Errorf("search index is missing %q", want)
 		}
 	}
-	if strings.Contains(index, `"title":"Home"`) {
-		t.Errorf("search index contains the unpublished wiki home page")
+	// The wiki home is searchable under its published slug, never as index.
+	if !strings.Contains(index, `"slug":"docs"`) || strings.Contains(index, `"slug":"index"`) {
+		t.Errorf("search index does not carry the wiki home as docs: %s", index)
 	}
 }
 

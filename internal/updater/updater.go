@@ -14,6 +14,7 @@ import (
 	"debug/pe"
 	"encoding/hex"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,7 +36,7 @@ import (
 // CurrentVersion is the active 9routerx application version.
 // Can be overridden at build time via -ldflags "-X 9routerx/proxy/internal/updater.CurrentVersion=1.8.8"
 // Default fallback is read from version.json at init if not overridden.
-var CurrentVersion = "1.8.2"
+var CurrentVersion = "1.10.0"
 
 // DefaultUpdateURL is the primary remote version manifest URL.
 var DefaultUpdateURL = "https://raw.githubusercontent.com/yanstd888/9routerx/main/version.json"
@@ -70,17 +71,18 @@ var (
 // releaseUrl/publishedAt). The full contract — which side fills what, and the
 // wire example — lives in docs/updater-contract.md.
 type UpdateInfo struct {
-	CurrentVersion string `json:"currentVersion"`
-	LatestVersion  string `json:"latestVersion"`
-	HasUpdate      bool   `json:"hasUpdate"`
-	DownloadURL    string `json:"downloadUrl"`
-	ReleaseNotes   string `json:"releaseNotes"`
-	GoVersion      string `json:"goVersion"`
-	OS             string `json:"os"`
-	Arch           string `json:"arch"`
-	CheckedAt      string `json:"checkedAt"`
-	SHA256         string `json:"sha256,omitempty"`
-	Source         string `json:"source,omitempty"` // "manifest" or "github_releases"
+	CurrentVersion string            `json:"currentVersion"`
+	LatestVersion  string            `json:"latestVersion"`
+	HasUpdate      bool              `json:"hasUpdate"`
+	DownloadURL    string            `json:"downloadUrl"`
+	ReleaseNotes   string            `json:"releaseNotes"`
+	GoVersion      string            `json:"goVersion"`
+	OS             string            `json:"os"`
+	Arch           string            `json:"arch"`
+	CheckedAt      string            `json:"checkedAt"`
+	SHA256         string            `json:"sha256,omitempty"`
+	SHA256s        map[string]string `json:"sha256s,omitempty"`
+	Source         string            `json:"source,omitempty"` // "manifest" or "github_releases"
 	// Release-channel fields from the merged contract. MinVersion is the oldest
 	// release the publisher still supports; ReleaseURL is the human release
 	// page (the banner links it only when its host is github.com/yanstd888).
@@ -280,7 +282,7 @@ func CheckUpdate(ctx context.Context) (*UpdateInfo, error) {
 		manifestErr = fmt.Errorf("no manifest channel configured")
 	}
 	if manifestErr == nil && info != nil {
-		if info.SHA256 != "" || !info.HasUpdate {
+		if info.SHA256 != "" || len(info.SHA256s) > 0 || !info.HasUpdate {
 			cacheUpdateInfo(info)
 			return info, nil
 		}
@@ -302,6 +304,12 @@ func CheckUpdate(ctx context.Context) (*UpdateInfo, error) {
 		ghErr = fmt.Errorf("no repo channel configured")
 	}
 	if ghErr == nil && ghInfo != nil {
+		// The release payload may lack a digest while the manifest we already
+		// fetched carries one for this platform. Fill it before caching so
+		// PerformSelfUpdate and all three of its callers keep their contract.
+		if ghInfo.SHA256 == "" && info != nil {
+			ghInfo.SHA256 = platformDigest(info.SHA256s, info.SHA256)
+		}
 		cacheUpdateInfo(ghInfo)
 		return ghInfo, nil
 	}
@@ -320,23 +328,30 @@ func cacheUpdateInfo(info *UpdateInfo) {
 }
 
 func checkManifest(ctx context.Context, url string) (*UpdateInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
+	body, err := fetchBodyWithRetry(ctx, "manifest", checkRetryDelays, func(ctx context.Context) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := updateCheckClient().Do(req)
+		if err != nil {
+			return nil, classifyTransportError(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("manifest HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusOK {
+			err := fmt.Errorf("manifest HTTP %d", resp.StatusCode)
+			if statusIsTransient(resp.StatusCode) {
+				return nil, retryable(err)
+			}
+			return nil, err
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return nil, retryable(err)
+		}
+		return body, nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -404,12 +419,7 @@ func checkManifest(ctx context.Context, url string) (*UpdateInfo, error) {
 	// platform asset") answers second, and the map's "default" fills only when
 	// neither names one. A flat digest cannot be trusted for a platform it was
 	// not computed for — which is exactly why the map exists.
-	sha256 := remote.SHA256
-	if digest := remote.SHA256s[platformKey]; digest != "" {
-		sha256 = digest
-	} else if sha256 == "" {
-		sha256 = remote.SHA256s["default"]
-	}
+	sha256 := platformDigest(remote.SHA256s, remote.SHA256)
 
 	return &UpdateInfo{
 		CurrentVersion: CurrentVersion,
@@ -422,11 +432,39 @@ func checkManifest(ctx context.Context, url string) (*UpdateInfo, error) {
 		Arch:           runtime.GOARCH,
 		CheckedAt:      time.Now().UTC().Format(time.RFC3339),
 		SHA256:         sha256,
+		SHA256s:        remote.SHA256s,
 		MinVersion:     remote.MinVersion,
 		ReleaseURL:     remote.ReleaseURL,
 		PublishedAt:    remote.PublishedAt,
 		Source:         "manifest",
 	}, nil
+}
+
+// updateCheckClient is the manifest client: plain hostname resolution (the
+// manifest host is pinned in code), with the same proxy knob and header
+// timeout as the guarded transport used for release assets.
+func updateCheckClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if updateUseProxy() {
+		transport.Proxy = http.ProxyFromEnvironment
+	} else {
+		transport.Proxy = nil
+	}
+	transport.ResponseHeaderTimeout = 15 * time.Second
+	return &http.Client{Transport: transport}
+}
+
+// platformDigest is the single digest-selection rule shared by the manifest
+// reader and the Releases fallback merge.
+func platformDigest(sha256s map[string]string, flat string) string {
+	key := fmt.Sprintf("%s_%s", runtime.GOOS, runtime.GOARCH)
+	if digest := sha256s[key]; digest != "" {
+		return digest
+	}
+	if flat != "" {
+		return flat
+	}
+	return sha256s["default"]
 }
 
 func checkGitHubReleases(ctx context.Context, apiURL string) (*UpdateInfo, error) {
@@ -442,7 +480,7 @@ func checkGitHubReleases(ctx context.Context, apiURL string) (*UpdateInfo, error
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("github releases HTTP %d", resp.StatusCode)
@@ -589,6 +627,9 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	// Renaming over the running executable with no digest is exactly the
 	// unverified install this refuses, so it is checked before any request.
 	if expectedSHA256 == "" {
+		if _, err := selfExecutable(); err != nil {
+			return fmt.Errorf("refusing to install %s: release carries no checksum; update manually: download the asset for %s_%s, verify it against SHA256SUMS.txt from the same release, back up the current binary, replace it, then chmod +x", downloadURL, runtime.GOOS, runtime.GOARCH)
+		}
 		return fmt.Errorf("refusing to install %s: release carries no checksum", downloadURL)
 	}
 
@@ -617,32 +658,42 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 
 	log.Info("updater", "downloading update asset", "url", downloadURL, "target", execPath)
 
-	// D9-FA-2: validate the download URL scheme. The manifest host is pinned
-	// (raw.githubusercontent.com over HTTPS), but the download URL inside the
-	// manifest body is used verbatim. A poisoned manifest could make the
-	// updater GET any URL (internal metadata, internal admin panels) and then
-	// attempt to write the response over the running binary. Restrict to HTTPS
-	// to prevent plain-HTTP downgrade attacks and internal network access.
-	downloadParsed, err := url.Parse(downloadURL)
-	if err != nil {
-		return fmt.Errorf("parse download URL: %w", err)
+	// D9-FA-2: the manifest host is pinned (raw.githubusercontent.com over
+	// HTTPS), but the download URL inside the manifest body is used verbatim. A
+	// poisoned manifest could make the updater GET any URL (internal metadata,
+	// internal admin panels) and then attempt to write the response over the
+	// running binary. Every hop is judged, and the guarded transport re-checks
+	// the resolved address at dial time so a redirect cannot walk around the
+	// pre-flight check.
+	if err := assertUpdateHopAllowed(downloadURL, updateAllowLocal()); err != nil {
+		return fmt.Errorf("download URL: %w", err)
 	}
-	isLoopback := downloadParsed.Hostname() == "127.0.0.1" || downloadParsed.Hostname() == "::1" || downloadParsed.Hostname() == "localhost"
-	if downloadParsed.Scheme != "https" && !isLoopback {
-		return fmt.Errorf("download URL must use HTTPS, got %q", downloadURL)
-	}
-	client := &http.Client{Timeout: 90 * time.Second}
-	resp, err := client.Get(downloadURL)
+
+	// The asset lands in a part file next to the executable, never in memory:
+	// a resumed attempt appends to it and the digest is checked over the
+	// completed file before extract/install.
+	dir := filepath.Dir(execPath)
+	partFile, err := os.CreateTemp(dir, ".9routerx-update-*.part")
 	if err != nil {
+		return fmt.Errorf("create part file: %w", err)
+	}
+	partPath := partFile.Name()
+	if err := partFile.Close(); err != nil {
+		return fmt.Errorf("close part file: %w", err)
+	}
+	defer func() { _ = os.Remove(partPath) }()
+
+	downloadCtx, cancelDownload := context.WithTimeout(context.Background(), updateDownloadTimeout())
+	defer cancelDownload()
+	if err := downloadAsset(downloadCtx, guardedUpdateClient(0), downloadURL, partPath); err != nil {
+		var statusErr *assetStatusError
+		if errors.As(err, &statusErr) {
+			return statusErr
+		}
 		return fmt.Errorf("download binary asset: %w", err)
 	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download asset returned status %d", resp.StatusCode)
-	}
-
-	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, 150<<20)) // 150MB limit
+	rawBytes, err := os.ReadFile(partPath)
 	if err != nil {
 		return fmt.Errorf("read downloaded asset: %w", err)
 	}
@@ -660,13 +711,12 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 	log.Info("updater", "SHA256 checksum verified", "sha256", actualSHA)
 
 	// Create temporary binary file in the target directory
-	dir := filepath.Dir(execPath)
 	tmpFile, err := os.CreateTemp(dir, ".9routerx-update-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
+	defer func() { _ = os.Remove(tmpPath) }()
 
 	if _, err := tmpFile.Write(binaryBytes); err != nil {
 		tmpFile.Close()
@@ -772,7 +822,7 @@ func extractExecutableBytes(data []byte, filenameOrURL string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open gzip archive: %w", err)
 		}
-		defer gzReader.Close()
+		defer func() { _ = gzReader.Close() }()
 		tarReader := tar.NewReader(gzReader)
 		budget := &archiveBudget{}
 		var best []byte
@@ -830,7 +880,7 @@ func extractExecutableBytes(data []byte, filenameOrURL string) ([]byte, error) {
 				return nil, fmt.Errorf("open zip entry %q: %w", file.Name, err)
 			}
 			extracted, err := readArchiveEntry(rc, file.Name, int64(file.UncompressedSize64))
-			rc.Close()
+			defer func() { _ = rc.Close() }()
 			if err != nil {
 				return nil, err
 			}

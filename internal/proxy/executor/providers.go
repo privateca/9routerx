@@ -14,6 +14,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -404,14 +405,27 @@ func ForwardAzure(w http.ResponseWriter, req *Request) error {
 	}
 
 	baseURL := strings.TrimRight(endpoint, "/")
-	url := fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s",
-		baseURL, deployment, apiVersion)
+	// The deployment can be the client-chosen model id, so it is one escaped
+	// path segment: a '/', '?' or '#' would otherwise shift the request to
+	// another path or query while the operator's Azure key is attached
+	// (F-06bd8f3b71).
+	deploymentSeg, segErr := proxy.ModelURLSegment(deployment)
+	if segErr != nil {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusUnprocessableEntity,
+			Body:       jsonErrorBody(segErr.Error(), "invalid_request_error", http.StatusUnprocessableEntity),
+		}
+	}
+	query := url.Values{}
+	query.Set("api-version", apiVersion)
+	target := fmt.Sprintf("%s/openai/deployments/%s/chat/completions?%s",
+		baseURL, deploymentSeg, query.Encode())
 
 	ctx := req.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	r, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(req.Body))
+	r, err := http.NewRequestWithContext(ctx, "POST", target, bytes.NewReader(req.Body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
@@ -648,8 +662,11 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 	// sends no session at all must not fall through to a per-request random
 	// id — that re-cached the whole prefix on every request (upstream
 	// decolua/9router#5006 measured 0 cache reads on 4.7B prompt tokens).
-	reqBody, err := buildCommandcodeBodyForSession(body, oreq.Model,
-		commandcodeSessionKey(body, req.SessionID, req.ConnectionID))
+	sessionKey := commandcodeSessionKey(body, req.SessionID, req.ConnectionID)
+	if sessionKey != "" {
+		sessionKey = commandcodeKeyNamespace(req.APIKey) + sessionKey
+	}
+	reqBody, err := buildCommandcodeBodyForSession(body, oreq.Model, sessionKey)
 	if err != nil {
 		return fmt.Errorf("marshal commandcode body: %w", err)
 	}
@@ -696,10 +713,10 @@ func forwardCommandcodeOnce(ctx context.Context, w http.ResponseWriter, req *Req
 	// x-session-id mirrors the body's threadId, as the official CLI does.
 	r.Header.Set("x-session-id", threadID)
 	r.Header.Set("x-project-slug", commandcodeProjectSlug)
-	// Defaults mirror the registry StaticHeaders (command-code@1.88.0);
+	// Defaults mirror the registry identity headers with a live CLI version;
 	// the loop below lets a configured value win.
 	r.Header.Set("User-Agent", "cli")
-	r.Header.Set("x-command-code-version", "1.88.0")
+	r.Header.Set("x-command-code-version", providers.CommandCodeCLIVersion())
 	r.Header.Set("x-cli-environment", "production")
 	r.Header.Set("x-cli-surface", "cli")
 	r.Header.Set("x-taste-learning", "false")
@@ -1848,10 +1865,17 @@ func forwardOpencodeGoGemini(w http.ResponseWriter, req *Request, cleanModel, se
 		action = "streamGenerateContent?alt=sse"
 	}
 
-	geminiURL := fmt.Sprintf("https://opencode.ai/inference/go/v1/models/%s:%s", cleanModel, action)
+	modelSeg, segErr := proxy.ModelURLSegment(cleanModel)
+	if segErr != nil {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusUnprocessableEntity,
+			Body:       []byte(`{"error":{"message":"` + segErr.Error() + `","type":"invalid_request_error","code":422}}`),
+		}
+	}
+	geminiURL := fmt.Sprintf("https://opencode.ai/inference/go/v1/models/%s:%s", modelSeg, action)
 	if req.Config != nil && req.Config.BaseURL != "" && !strings.Contains(req.Config.BaseURL, "opencode.ai") {
 		base := strings.TrimSuffix(strings.TrimRight(req.Config.BaseURL, "/"), "/chat/completions")
-		geminiURL = fmt.Sprintf("%s/%s:%s", base, cleanModel, action)
+		geminiURL = fmt.Sprintf("%s/%s:%s", base, modelSeg, action)
 	}
 
 	geminiBody, err := translator.TranslateOpenAIToGeminiWithSession(req.Body, req.SessionID)
@@ -1885,9 +1909,9 @@ func forwardOpencodeGoGemini(w http.ResponseWriter, req *Request, cleanModel, se
 	}
 
 	if req.IsStream {
-		return geminiStream(w, resp.Body, ctx)
+		return geminiStream(w, resp.Body, ctx, req)
 	}
-	return geminiNonStream(w, resp.Body)
+	return geminiNonStream(ctx, w, resp.Body)
 }
 
 func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {

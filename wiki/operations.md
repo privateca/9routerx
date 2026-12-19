@@ -207,18 +207,50 @@ rather than configurable. Tune the proxy in front of the gateway instead.
 ## Optional runtime environment
 Besides the memory limit above, these environment knobs are read at startup.
 Unset means the documented default; a bad value is logged and ignored at
-startup.
+startup. Switches marked `=1` stay off unless set to exactly `1`.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `SEMANTIC_CACHE_MAX_BYTES` | `64MiB` | Soft ceiling on the semantic cache store; oldest entries are trimmed past it. |
-| `SEMANTIC_CACHE_MAX_ENTRY_BYTES` | `512KiB` | Per-entry ceiling; larger entries are not stored. |
-| `9ROUTERX_MAX_REQUEST_BODY_BYTES` | `10MB` | Global ceiling on JSON API request bodies; raises the chat/embeddings limit. Media endpoints keep their own larger ceiling. Unset keeps the `10MB` default. |
+| `9ROUTERX_SEMANTIC_CACHE_MAX_BYTES` | `67108864` (64 MiB) | Soft ceiling on the semantic cache store, in plain bytes; oldest entries are trimmed past it. |
+| `9ROUTERX_SEMANTIC_CACHE_MAX_ENTRY_BYTES` | `524288` (512 KiB) | Per-entry ceiling, in plain bytes; larger entries are not stored. |
+| `9ROUTERX_MAX_REQUEST_BODY_BYTES` | `10MB` | Global ceiling on JSON API request bodies, in plain bytes; raises the chat/embeddings limit. Media endpoints keep their own larger ceiling. Unset keeps the `10MB` default. |
 | `STREAM_STALL_TIMEOUT_MS` | `360000` (6m) | Idle budget for an SSE stream before it is closed as stalled. Free-tier models stop after the 120s free-tier budget instead. `9ROUTERX_STREAM_STALL_TIMEOUT_MS` / `NINEROUTER_STREAM_STALL_TIMEOUT_MS` are legacy spellings; the first one set wins. |
 | `SEAT_ATTEMPT_BUDGET_MS` | `0` | Overall budget in milliseconds for seat-attempt retries; `0` keeps the policy default. `9ROUTERX_SEAT_ATTEMPT_BUDGET_MS` is the `9ROUTERX_`-prefixed spelling. |
-| `ROUTE_HEADERS` | unset | Optional extra headers attached to every upstream route call. |
-| `URL` | unset | Optional URL override for the CLI-tools panel. |
-| `SERVICE_BACKEND` | unset | Optional backend selector for the systemone lane. |
+| `9ROUTERX_ROUTE_HEADERS` | on | Set to `false` or `0` to drop the `x-9router-provider`/`model`/`combo`/`attempts` response headers. |
+| `9ROUTERX_URL` | request origin | Gateway URL written into the CLI-tools config snippets. |
+| `9ROUTERX_SERVICE_BACKEND` | auto-detected | Forces the service backend (`systemd-user`, `launchd`, `openrc`, `runit`, `cron`). |
+| `9ROUTERX_REQUEST_REDACTION` | off | Masks values in the stored request-detail log: `bearer` (Authorization tokens), `api-key` or `email`. Unset stores the full payload. |
+| `9ROUTERX_RESPONSE_COMPRESSION` | off (`=1`) | Gzip-compresses non-streaming responses when the client sends `Accept-Encoding: gzip`. |
+| `9ROUTERX_REFRESH_DEFERRAL` | off (`=1`) | Defers an OAuth token refresh so it does not block a caller whose token is still valid. |
+| `9ROUTERX_RESPONSES_RECOVERY` | off (`=1`) | Retries once with a repaired tool-call payload when the Codex `/responses` lane reports a malformed tool call. |
+| `9ROUTERX_CACHE_ALIGN` | off (`=1`) | Stable-sorts the request `tools` array by name so identical requests share a prompt prefix (better provider prompt-cache hits). |
+| `9ROUTERX_STREAMING_SEMANTIC_CACHE` | off (`=1`) | Serves semantic-cache hits to streaming requests, replayed event by event. |
+| `9ROUTERX_GUARDRAIL_CHAIN` | off (`=1`) | Runs every matching guardrail policy across the scope chain (strictest action wins) instead of only the most specific one. |
+| `9ROUTERX_TOOL_CATALOG_SHRINK` | off (`=1`) | Strips long descriptions and examples from a chat request's `tools` array while keeping every constraint. |
+| `ROTATION_WINDOW` | `0` (off) | Restricts round-robin/sticky selection to the top `N` candidate connections, so a large pool does not burn every account at once. |
+| `AUTOPRUNE_ENABLED` | off | `1`/`true` deactivates a connection after consecutive permanent credential failures (`401`, `402`, `403`). `AUTOPRUNE_THRESHOLD` (default `3`) sets the count; `AUTOPRUNE_DRY_RUN` stays on until set to `0`/`false`. |
+| `BURNIN_ENABLED` | off | `1`/`true` walks a degraded account through a Suspect → Heal → Rescue recovery cycle (`BURNIN_HEAL_SECONDS`, `BURNIN_RESCUE_SECONDS`). |
+| `UPDATE_IDLE_TIMEOUT_SECS` | `60` | `9routerx update`: seconds without download progress before a stalled transfer is retried (resumes with HTTP Range). |
+| `UPDATE_DOWNLOAD_TIMEOUT_SECS` | `600` | `9routerx update`: upper bound for the whole asset download. |
+| `UPDATE_USE_PROXY` | off | `true` makes update traffic honour `HTTP(S)_PROXY`. The SHA256 is always verified before install. |
+
+### Browser runtime for web lanes
+
+Browser-driven lanes such as `musat-web` stay off until both gates are on
+(`ENABLE_WEB_EXECUTORS` plus `MUSE_WEB_ENABLED=true` or its dashboard toggle;
+`MUSE_WEB_ENABLED=false` overrides the toggle). On the first enabled browser
+request, 9RouterX checks `CHROME_PATH`, then the system `PATH` and standard
+install locations, then the newest verified copy in
+`<data dir>/browser-runtime/chrome-<version>/`. If none is available, it
+downloads Google Chrome for Testing Stable, checks `--version` and marks the
+installation `READY`. Installing `google-chrome-stable` on `PATH` avoids the
+download. Set `BROWSER_AUTO_DOWNLOAD=false` to use only existing browsers, or
+`BROWSER_DOWNLOAD_TIMEOUT` to change the 600-second timeout.
+
+The cache is shared across accounts and never checks for updates in the
+background. To refresh it, stop 9RouterX, delete `browser-runtime` from the
+resolved data directory (`DATA_DIR` if configured), then restart. After a
+failed download, restart to retry.
 
 ## Further reading
 

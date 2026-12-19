@@ -13,6 +13,7 @@ import (
 	json "encoding/json/v2"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxyprobe"
 )
 
 // Proxy pool harvest (N14): paste a batch of candidate proxies, and the pool
@@ -216,19 +217,5 @@ func probeCandidates(ctx context.Context, h *DashboardHandler, candidates []stri
 const harvestProbeTimeout = 12 * time.Second
 
 func probeOneCandidate(ctx context.Context, h *DashboardHandler, candidate string) bool {
-	parsed, err := url.Parse(candidate)
-	if err != nil {
-		return false
-	}
-	tr := &http.Transport{
-		Proxy:             http.ProxyURL(parsed),
-		DisableKeepAlives: true,
-	}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
-	if ok, _, _ := probeViaProxy(ctx, client, h.primaryProbeURL()); ok {
-		return true
-	}
-	ok, _, _ := probeViaProxy(ctx, client, h.secondaryProbeURL())
-	return ok
+	return proxyprobe.Probe(ctx, candidate, 5*time.Second, h.primaryProbeURL(), h.secondaryProbeURL())
 }

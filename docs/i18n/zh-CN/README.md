@@ -6,11 +6,11 @@
 
 ## 概述
 
-9RouterX 是 **9Router** 和 LiteLLM 的自托管替代方案 —— 一个你完全拥有的原生 Go 二进制文件：提供按密钥的财务治理、语义缓存，以及在 `20128` 端口本地运行的 245 个免费模型（其中 24 个无需密钥）。
+9RouterX 是 **9Router** 和 LiteLLM 的自托管替代方案 —— 一个你完全拥有的原生 Go 二进制文件：提供按密钥的财务治理、语义缓存，以及在 `20128` 端口本地运行的 <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> 个免费模型（其中 <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> 个无需密钥）。
 
 - 将工具输出的令牌消耗降低 **20–40%**。
 - 自动化多级故障转移（**订阅 → 便宜 → 免费**）。
-- 跨 **394 个 AI 提供商** 和 **245 个免费模型** 进行路由，无需 Node.js 运行时开销。
+- 跨 **<!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> 个 AI 提供商** 和 **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> 个免费模型** 进行路由，无需 Node.js 运行时开销。
 
 ## 快速开始
 
@@ -89,7 +89,9 @@ curl http://127.0.0.1:20128/v1/chat/completions \
 
 ## 免费模型目录
 
-9RouterX 支持 **394 个 AI 提供商** 和 **245 个免费模型**（其中 24 个无需密钥）。免费模型无需付费 API 密钥即可使用。
+9RouterX 支持 **<!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> 个 AI 提供商** 和 **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> 个免费模型**（其中 <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> 个无需密钥）。免费模型无需付费 API 密钥即可使用。
+
+想找 LLM 以外的免费服务？涵盖 13 个类别的完整免费 AI 服务目录（聊天、编程、图像、视频、音频、GPU、额度等）每日检查，见 [awesome-free-ai](https://github.com/yanstd888/awesome-free-ai)。
 
 ## 可选环境变量
 

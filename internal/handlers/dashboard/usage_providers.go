@@ -81,7 +81,7 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchOllamaUsage(ctx, apiKey), true
 	case "qoder":
 		return fetchQoderUsage(ctx, firstNonEmptyStr(accessToken, apiKey)), true
-	case "qoder-cn":
+	case "qoder-cn", "qoder-team":
 		return fetchQoderUsageAt(ctx, firstNonEmptyStr(accessToken, apiKey), "https://openapi.qoder.com.cn/api/v2/quota/usage"), true
 	case "codebuddy-intl", "codebuddy-cn":
 		return fetchCodeBuddyUsage(ctx, provider, accessToken, apiKey), true
@@ -101,6 +101,8 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchMiniMaxCodeUsage(ctx, provider, accessToken, psdStr(psd, "realUserID")), true
 	case "zcode":
 		return fetchZcodeUsage(ctx, firstNonEmptyStr(psdStr(psd, "zcodeJwtToken"), psdStr(psd, "zaiBusinessToken"), accessToken, apiKey), psdStr(psd, "deviceId")), true
+	case "jetbrains":
+		return fetchJetBrainsUsage(ctx, firstNonEmptyStr(psdStr(psd, "grazieJwt"), accessToken, apiKey), psdStr(psd, "licenseId")), true
 	case "glm", "glm-cn":
 		return fetchGLMUsage(ctx, provider, firstNonEmptyStr(apiKey, accessToken)), true
 	default:
@@ -110,6 +112,68 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return usageResult{}, false
 	}
 }
+
+// fetchJetBrainsUsage mirrors xrouter's JetBrains probe: the models endpoint is
+// the license/connectivity check (401/403 means the Grazie JWT expired or was
+// revoked), and access is unlimited for the single free model, so the quota row
+// is informational. The request count shown is 0 because the dashboard has no
+// per-connection local usage counter here; the upstream JS reads its own
+// usageDaily table.
+func fetchJetBrainsUsage(ctx context.Context, jwt, licenseID string) usageResult {
+	if licenseID == "" {
+		licenseID = "Active"
+	}
+	resetAt := ""
+	if exp := jetBrainsJWTExpiry(jwt); exp > 0 {
+		resetAt = time.Unix(exp, 0).UTC().Format(time.RFC3339)
+	}
+	if jwt != "" {
+		headers := map[string]string{
+			"Grazie-Authenticate-JWT": jwt,
+			"Grazie-Agent":            `{"name":"Pulse","version":"1"}`,
+		}
+		status, _, _, err := usageGet(ctx, providers.JetBrainsModelsURL, headers)
+		if err == nil && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+			return usageResult{plan: "JetBrains AI (Grazie Lite)", message: "Token expired or revoked. Please test connection or reconnect.", bare: true}
+		}
+		// Any other outcome (network hiccup, 5xx) keeps the lane active, as
+		// upstream does: the probe is advisory, not a license decision.
+	}
+	return usageResult{
+		plan: "JetBrains AI (Grazie Lite)",
+		quotas: map[string]any{
+			"gpt-6-luna": map[string]any{
+				"used":                0,
+				"total":               0,
+				"remainingPercentage": 100,
+				"resetAt":             resetAt,
+				"unlimited":           true,
+				"description":         "License: " + licenseID + " · Free unlimited access to GPT-6 Luna (1.05M Context)",
+			},
+		},
+	}
+}
+
+// jetBrainsJWTExpiry reads exp from a JWT payload; 0 when absent or malformed.
+func jetBrainsJWTExpiry(jwt string) int64 {
+	parts := strings.Split(jwt, ".")
+	if len(parts) < 2 {
+		return 0
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return 0
+	}
+	var claims map[string]any
+	if json.Unmarshal(raw, &claims) != nil {
+		return 0
+	}
+	if exp, ok := claims["exp"].(float64); ok && exp > 0 {
+		return int64(exp)
+	}
+	return 0
+}
+
 func usageCreds(data map[string]any) (accessToken, apiKey string, psd map[string]any) {
 	if data == nil {
 		return "", "", nil

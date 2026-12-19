@@ -71,7 +71,7 @@ func TestFetchCustomCreditsUsage(t *testing.T) {
 		defer srv.Close()
 
 		res, ok := fetchCustomCreditsUsage(context.Background(), "anthropic-compatible-test", map[string]any{
-			"apiKey": "sk-bad",
+			"apiKey":  "sk-bad",
 			"baseUrl": srv.URL,
 		})
 		if !ok || res.message == "" {

@@ -1,5 +1,3 @@
-//go:build ignore
-
 // 9RouterX — all source code port and modification by https://github.com/yanstd888/ — https://t.me/aiclub_id
 // Benchmark runner. It measures a gateway the operator already started
 // (G05/G00 sandbox, synthetic state). It does not boot a gateway, start or
@@ -11,9 +9,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"sort"
@@ -38,6 +39,13 @@ type Config struct {
 	Payload []byte
 	// Model is the model field of the built-in payload.
 	Model string
+	// Unique appends a per-request nonce to the user message. A cache that
+	// answers a repeated prompt would otherwise measure itself, not the
+	// gateway, and the mock hit count would disagree with the success count.
+	Unique bool
+	// Warmup is the number of requests sent at concurrency 10 before any
+	// measurement. Their results are discarded.
+	Warmup int
 }
 
 type BenchResult struct {
@@ -250,6 +258,17 @@ func (c *firstByteClock) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// observedSince is time.Since with a floor: on hosts whose monotonic clock
+// ticks coarsely (seen on Windows VMs) a request can finish inside one tick and
+// measure as zero. Zero means "no sample" throughout this file, so an event
+// that did happen is recorded as 1ns instead of being dropped as missing.
+func observedSince(start time.Time) time.Duration {
+	if d := time.Since(start); d > 0 {
+		return d
+	}
+	return time.Nanosecond
+}
+
 func measureOnce(ctx context.Context, client *http.Client, target string, body []byte, key string) (sample, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
@@ -262,7 +281,7 @@ func measureOnce(ctx context.Context, client *http.Client, target string, body [
 	if err != nil {
 		return sample{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	got := sample{HeaderLatency: time.Since(started), Status: resp.StatusCode}
 
 	const maxBody = 10 << 20
@@ -283,15 +302,15 @@ func measureOnce(ctx context.Context, client *http.Client, target string, body [
 			}
 			switch classifyEvent(payload) {
 			case evText, evTool, evReasoning:
-				got.TTFT = time.Since(started)
+				got.TTFT = observedSince(started)
 				ttftSet = true
 			}
 		})
 	} else {
 		_, readErr = io.Copy(sink, limited)
 	}
-	got.Total = time.Since(started)
-	if readErr == nil || readErr == io.EOF {
+	got.Total = observedSince(started)
+	if readErr == nil || errors.Is(readErr, io.EOF) {
 		readErr = nil
 	}
 	got.FirstBodyByte = clock.at
@@ -338,11 +357,12 @@ func completeBody(stream bool, body []byte) bool {
 		bytes.Contains(body, []byte(`"type":"response.completed"`))
 }
 
-func main() {
+func runnerMain() {
 	var cfg Config
 	var concurrencyCSV string
 	var payloadPath string
 	var modelFlag string
+	var jsonPath string
 	flag.StringVar(&cfg.Target, "target", os.Getenv("BENCH_TARGET"), "gateway chat/completions URL under test")
 	flag.StringVar(&cfg.APIKey, "key", os.Getenv("BENCH_KEY"), "API key for the sandbox gateway")
 	flag.StringVar(&concurrencyCSV, "concurrency", "1,10,25,50,100", "comma-separated concurrency levels")
@@ -351,6 +371,9 @@ func main() {
 	flag.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "per-request timeout")
 	flag.StringVar(&payloadPath, "payload", os.Getenv("BENCH_PAYLOAD"), "path to a JSON request body file; overrides the built-in payload")
 	flag.StringVar(&modelFlag, "model", os.Getenv("BENCH_MODEL"), "model field of the built-in payload (default gpt-4o)")
+	flag.StringVar(&jsonPath, "json", "", "write per-concurrency results as a JSON array to this path")
+	flag.BoolVar(&cfg.Unique, "unique", false, "append a per-request nonce to the user message so caches cannot answer")
+	flag.IntVar(&cfg.Warmup, "warmup", 0, "send N warmup requests at concurrency 10 and discard the results")
 	flag.Parse()
 
 	if cfg.Target == "" || cfg.APIKey == "" {
@@ -383,6 +406,11 @@ func main() {
 	fmt.Printf("target=%s stream=%v requests=%d\n", cfg.Target, cfg.Stream, cfg.Requests)
 	fmt.Println("==================================================")
 
+	if cfg.Warmup > 0 {
+		fmt.Printf("warmup: %d requests at concurrency 10 (discarded)...\n", cfg.Warmup)
+		runWarmup(cfg)
+	}
+
 	var results []BenchResult
 	for _, c := range cfg.Concurrency {
 		fmt.Printf("running: %d workers, %d requests...\n", c, cfg.Requests)
@@ -392,7 +420,24 @@ func main() {
 			res.RPS, res.P50, res.P95, res.P99, res.SuccessReqs, res.FailedReqs, res.SemanticErr)
 	}
 
+	if jsonPath != "" {
+		if err := writeJSONResults(jsonPath, results, cfg.Stream); err != nil {
+			fmt.Fprintf(os.Stderr, "could not write JSON results: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
 	printResultsTable(results)
+}
+
+// runWarmup primes connections and caches with the same request shape as the
+// measured run, then throws the numbers away. It is deliberately not timed:
+// a warmup included in the results would be a slower first level, not a
+// fairer one.
+func runWarmup(cfg Config) {
+	warm := cfg
+	warm.Requests = cfg.Warmup
+	runBenchmark(warm, 10)
 }
 
 func runBenchmark(cfg Config, concurrency int) BenchResult {
@@ -434,7 +479,11 @@ func runBenchmark(cfg Config, concurrency int) BenchResult {
 				if idx >= cfg.Requests {
 					return
 				}
-				got, err := measureOnce(ctx, client, cfg.Target, payload, cfg.APIKey)
+				body := payload
+				if cfg.Unique {
+					body = uniquePayload(payload, idx)
+				}
+				got, err := measureOnce(ctx, client, cfg.Target, body, cfg.APIKey)
 				switch {
 				case err != nil || got.Status != http.StatusOK:
 					atomic.AddUint64(&failedReqs, 1)
@@ -559,4 +608,95 @@ func printResultsTable(results []BenchResult) {
 		fmt.Fprintln(os.Stderr, "at least one level recorded zero successes — this is a failed run, not a speedup")
 		os.Exit(1)
 	}
+}
+
+// uniquePayload appends a nonce to the first user message so a semantic or
+// exact-match cache cannot answer a repeated request. A payload without a user
+// message gets one appended: uniqueness is the point, and the gateway accepts
+// an extra user turn in every wire shape the runner drives.
+func uniquePayload(payload []byte, seq int) []byte {
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber() // keep large integers exact when the nonce is added
+	if err := dec.Decode(&doc); err != nil || doc == nil {
+		return payload
+	}
+	nonce := fmt.Sprintf(" #%d-%d", seq, rand.Uint64())
+	messages, _ := doc["messages"].([]any)
+	injected := false
+	for _, raw := range messages {
+		message, ok := raw.(map[string]any)
+		if !ok || message["role"] != "user" {
+			continue
+		}
+		switch content := message["content"].(type) {
+		case string:
+			message["content"] = content + nonce
+		case []any:
+			message["content"] = append(content, map[string]any{"type": "text", "text": nonce})
+		default:
+			message["content"] = nonce
+		}
+		injected = true
+		break
+	}
+	if !injected {
+		doc["messages"] = append(messages, map[string]any{"role": "user", "content": nonce})
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return payload
+	}
+	return out
+}
+
+// jsonResult is the stable machine-readable shape the comparison script reads.
+// Durations are milliseconds rounded to one decimal; RPS to one decimal.
+type jsonResult struct {
+	Concurrency int     `json:"concurrency"`
+	Total       uint64  `json:"total"`
+	Success     uint64  `json:"success"`
+	Failed      uint64  `json:"failed"`
+	RPS         float64 `json:"rps"`
+	AvgMS       float64 `json:"avg_ms"`
+	P50MS       float64 `json:"p50_ms"`
+	P95MS       float64 `json:"p95_ms"`
+	P99MS       float64 `json:"p99_ms"`
+	MaxMS       float64 `json:"max_ms"`
+	TTFTAvgMS   float64 `json:"ttft_avg_ms"`
+	TTFTSamples uint64  `json:"ttft_samples"`
+	Stream      bool    `json:"stream"`
+}
+
+func millis(d time.Duration) float64 {
+	return math.Round(float64(d)/float64(time.Millisecond)*10) / 10
+}
+
+// writeJSONResults emits one object per concurrency level. failed counts both
+// transport failures and semantically incomplete responses, so
+// total == success + failed holds for every row.
+func writeJSONResults(path string, results []BenchResult, stream bool) error {
+	out := make([]jsonResult, 0, len(results))
+	for _, r := range results {
+		out = append(out, jsonResult{
+			Concurrency: r.Concurrency,
+			Total:       r.TotalReqs,
+			Success:     r.SuccessReqs,
+			Failed:      r.FailedReqs + r.SemanticErr,
+			RPS:         math.Round(r.RPS*10) / 10,
+			AvgMS:       millis(r.AvgLatency),
+			P50MS:       millis(r.P50),
+			P95MS:       millis(r.P95),
+			P99MS:       millis(r.P99),
+			MaxMS:       millis(r.MaxLatency),
+			TTFTAvgMS:   millis(r.TTFTAvg),
+			TTFTSamples: r.TTFTSamples,
+			Stream:      stream,
+		})
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
 }

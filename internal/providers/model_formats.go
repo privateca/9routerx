@@ -251,6 +251,15 @@ func baseModelID(modelID string) string {
 // undeclared ids outside the OpenCode family fallback.
 func GetModelFormats(aliasOrID, modelID string) (ModelFormats, bool) {
 	base := baseModelID(modelID)
+	if isCommandCodeGoatProvider(aliasOrID) {
+		if snapshot := commandcodeGoatCurrentSnapshot(); snapshot != nil {
+			if mf, ok := snapshot.formats[base]; ok {
+				return cloneModelFormats(mf), true
+			}
+		}
+		mf, ok := commandcodeGoatModelFormats[base]
+		return cloneModelFormats(mf), ok
+	}
 	if byModel, ok := ProviderModelFormats[aliasOrID]; ok {
 		if mf, ok := byModel[base]; ok {
 			return mf, true
@@ -272,6 +281,11 @@ func GetModelFormats(aliasOrID, modelID string) (ModelFormats, bool) {
 		return openCodeZenFormats(FormatOpenAI, FormatOpenAI), true
 	}
 	return ModelFormats{}, false
+}
+
+func cloneModelFormats(formats ModelFormats) ModelFormats {
+	formats.SupportedFormats = append([]string(nil), formats.SupportedFormats...)
+	return formats
 }
 
 func openCodeFamilyFormatsFor(base string) *ModelFormats {

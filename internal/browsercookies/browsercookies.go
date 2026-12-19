@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +68,7 @@ var macSafeStorageServices = map[string]string{
 // The database is copied first, because a browser writes to it while it runs
 // and a live read can see a half-written page.
 func Read(ctx context.Context, dbPath string) (*Result, error) {
-	return ReadDomain(ctx, dbPath, "google")
+	return ReadDomain(ctx, dbPath, "google.com")
 }
 
 // ReadDomain reads a browser's cookie database and answers with the cookies
@@ -157,10 +158,10 @@ func ReadDomain(ctx context.Context, dbPath, domain string) (*Result, error) {
 // the process, so only the names the site itself uses are taken.
 func buildDomainHeader(cookies []Cookie, domain string) string {
 	switch domain {
-	case "google":
+	case "google.com":
 		return buildGoogleHeader(cookies)
-	case "deepseek":
-		return buildHeader(cookies, deepSeekSessionCookieSet, deepSeekSessionCookieNames)
+	case "deepseek.com":
+		return buildHeader(cookies, deepSeekSessionCookieSet, deepSeekSessionCookieNames, domain)
 	default:
 		// An unknown site gets every cookie that was read: the caller asked
 		// for that domain's cookies and nothing else was read.
@@ -175,7 +176,7 @@ func buildDomainHeader(cookies []Cookie, domain string) string {
 				order = append(order, cookie.Name)
 			}
 		}
-		return buildHeader(cookies, allowed, order)
+		return buildHeader(cookies, allowed, order, domain)
 	}
 }
 
@@ -279,6 +280,11 @@ func browserFromDBPath(dbPath string) string {
 	return ""
 }
 
+// maxCookieDBFileBytes bounds one copied file. A cookie database is small;
+// the bound keeps a path hint from making the process copy an arbitrarily
+// large file (F-3b1f247d4a).
+const maxCookieDBFileBytes int64 = 64 << 20
+
 // copyFile copies a file, creating the destination if it is not there.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
@@ -291,8 +297,14 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer func() { _ = out.Close() }()
-	_, err = ioCopy(out, in)
-	return err
+	n, err := ioCopy(out, io.LimitReader(in, maxCookieDBFileBytes+1))
+	if err != nil {
+		return err
+	}
+	if n > maxCookieDBFileBytes {
+		return fmt.Errorf("file is larger than %d bytes", maxCookieDBFileBytes)
+	}
+	return nil
 }
 
 // DetectProfileLock reports a browser lock in the profile a database is in.

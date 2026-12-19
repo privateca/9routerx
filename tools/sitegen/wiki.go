@@ -44,12 +44,14 @@ type page struct {
 }
 
 // frontmatter is the small YAML subset the wiki pages use. The pages only need
-// title, order, and section, so a full YAML parser is not worth the dependency;
-// the format is deliberately the shape go-yaml emits for those three scalars.
+// title, order, section and an optional description, so a full YAML parser is
+// not worth the dependency; the format is deliberately the shape go-yaml emits
+// for those scalars.
 type frontmatter struct {
-	Title   string
-	Order   int
-	Section string
+	Title       string
+	Order       int
+	Section     string
+	Description string
 }
 
 // generateWiki renders every .md in wikiDir into outDir, plus the search index
@@ -66,21 +68,21 @@ func generateWiki(wikiDir, outDir, repo string) error {
 
 	pages := make([]*page, 0, len(entries))
 	for _, entry := range entries {
-		// wiki/index.md is not published: its slug would render as index.html,
-		// the name the landing homepage owns (see the ordering comment in
-		// main.go). The entry-point role that page used to play — install,
-		// client setup, API — is the landing's job now, with the full README
-		// at readme.html; publishing both would ship two competing homes and
-		// let the wiki one win by accident.
-		if strings.EqualFold(filepath.Base(entry), "index.md") {
-			continue
-		}
+		// wiki/index.md publishes as docs.html (see wikiSlug): its natural
+		// slug would render as index.html, the name the landing homepage owns
+		// (see the ordering comment in main.go), and two competing homes would
+		// let the wiki one win by accident. As docs.html it is the docs hub
+		// the landing's "Read the docs" action opens.
 		p, err := renderWikiPage(entry, outDir)
 		if err != nil {
 			return err
 		}
 		pages = append(pages, p)
 	}
+
+	// The sidebar table decides section and position; pages it does not name
+	// keep their frontmatter values.
+	applySidebarNav(pages)
 
 	// Pages without an explicit order sort after the ordered ones, alphabetically,
 	// so a new page never lands in the middle of the documented order.
@@ -135,7 +137,7 @@ func renderWikiPage(path, outDir string) (*page, error) {
 	}
 
 	fm, body := splitFrontmatter(string(src))
-	slug := strings.TrimSuffix(filepath.Base(path), ".md")
+	slug := wikiSlug(path)
 
 	md := goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
@@ -167,11 +169,11 @@ func renderWikiPage(path, outDir string) (*page, error) {
 			// through to the github.com fallback below.
 			file, fragment, hasFragment := strings.Cut(dest, "#")
 			switch {
-			case strings.HasSuffix(file, ".md"):
+			case strings.HasSuffix(file, ".md") && !hasScheme(file) && !strings.HasPrefix(file, "/"):
 				// A link to another wiki page. It stays relative so it resolves
 				// inside the site, and the .md suffix is swapped for .html
 				// because that is what is published.
-				slug := strings.TrimSuffix(file, ".md")
+				slug := wikiSlug(file)
 				wikiLinks[slug] = struct{}{}
 				out := slug + ".html"
 				if hasFragment {
@@ -239,12 +241,13 @@ func renderWikiPage(path, outDir string) (*page, error) {
 	}
 
 	return &page{
-		Slug:    slug,
-		Title:   title,
-		Order:   fm.Order,
-		Section: fm.Section,
-		Body:    template.HTML(rendered),
-		Text:    body,
+		Slug:        slug,
+		Title:       title,
+		Description: fm.Description,
+		Order:       fm.Order,
+		Section:     fm.Section,
+		Body:        template.HTML(rendered),
+		Text:        body,
 	}, nil
 }
 
@@ -449,6 +452,8 @@ func splitFrontmatter(src string) (frontmatter, string) {
 			fm.Order = atoi(value)
 		case "section":
 			fm.Section = value
+		case "description":
+			fm.Description = strings.Trim(value, `"`)
 		}
 	}
 	return fm, body

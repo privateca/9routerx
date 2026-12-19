@@ -29,12 +29,19 @@ export function proxyBadgeInfo(
   const psd = (conn.providerSpecificData as Record<string, unknown> | undefined) || {}
   const poolId = typeof psd.proxyPoolId === 'string' && psd.proxyPoolId ? psd.proxyPoolId : null
   const pool = poolId ? pools.find((p) => p.id === poolId) || null : null
+  // The ordered multi-pool binding wins over the single id, matching the
+  // backend dispatcher: show the whole set, not just its first member.
+  const rawPoolIds = psd.proxyPoolIds
+  const poolIds = Array.isArray(rawPoolIds)
+    ? rawPoolIds.filter((id): id is string => typeof id === 'string' && id !== '')
+    : []
+  const boundPools = poolIds.map((id) => pools.find((p) => p.id === id) || null)
 
   const legacyUrl = typeof psd.connectionProxyUrl === 'string' ? psd.connectionProxyUrl : ''
   const hasLegacyProxy = psd.connectionProxyEnabled === true && !!legacyUrl
-  const hasAnyProxy = !!poolId || hasLegacyProxy
+  const hasAnyProxy = poolIds.length > 0 || !!poolId || hasLegacyProxy
 
-  const rawProxyUrl = pool?.proxyUrl || legacyUrl
+  const rawProxyUrl = poolIds.length > 0 ? boundPools[0]?.proxyUrl || '' : pool?.proxyUrl || legacyUrl
   let maskedProxyUrl = ''
   if (rawProxyUrl) {
     try {
@@ -45,16 +52,28 @@ export function proxyBadgeInfo(
     }
   }
 
+  const multiText = `${poolIds.length} pool${poolIds.length === 1 ? '' : 's'}`
   return {
     hasAnyProxy,
-    variant: pool?.isActive === true ? 'success' : 'error',
-    displayText: pool
-      ? `Pool: ${pool.name}`
-      : poolId
-        ? `Pool: ${poolId} (inactive/missing)`
-        : `Legacy: ${legacyUrl}`,
+    variant:
+      poolIds.length > 0
+        ? boundPools.every((p) => p?.isActive === true)
+          ? 'success'
+          : 'error'
+        : pool?.isActive === true
+          ? 'success'
+          : 'error',
+    displayText:
+      poolIds.length > 0
+        ? `Pools: ${multiText}`
+        : pool
+          ? `Pool: ${pool.name}`
+          : poolId
+            ? `Pool: ${poolId} (inactive/missing)`
+            : `Legacy: ${legacyUrl}`,
     maskedProxyUrl,
     noProxyText:
-      pool?.noProxy || (typeof psd.connectionNoProxy === 'string' ? psd.connectionNoProxy : '')
+      (poolIds.length > 0 ? boundPools.find((p) => p?.noProxy)?.noProxy : pool?.noProxy) ||
+      (typeof psd.connectionNoProxy === 'string' ? psd.connectionNoProxy : '')
   }
 }

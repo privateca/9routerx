@@ -29,9 +29,12 @@ import (
 // into it, and completes the code exchange server-side. Mirrors upstream
 // startCodexProxy (src/lib/oauth/utils/server.js).
 const (
-	codexProxyHost        = "127.0.0.1"
-	codexProxyPort        = 1455
-	codexRedirectURI      = "http://localhost:1455/auth/callback"
+	codexProxyHost   = "127.0.0.1"
+	codexProxyPort   = 1455
+	codexRedirectURI = "http://localhost:1455/auth/callback"
+	// ChatGPT plan (SIWC) registers its own loopback URI, on the same fixed
+	// port but with the literal loopback host.
+	chatGPTRedirectURI    = "http://127.0.0.1:1455/auth/callback"
 	codexProxyIdleTimeout = 5 * time.Minute
 	codexExchangeTimeout  = 30 * time.Second
 	codexShutdownTimeout  = 5 * time.Second
@@ -52,6 +55,9 @@ type codexSession struct {
 	codeVerifier string
 	redirectURI  string
 	name         string
+	provider     string
+	clientID     string
+	nonce        string
 	status       string // pending | done | error
 	connectionID string
 	email        string
@@ -65,14 +71,18 @@ type codexSession struct {
 // anyway. port is a field rather than a constant so tests can bind an
 // ephemeral one and still exercise the real listener.
 type codexProxy struct {
-	mu       sync.Mutex
-	port     int
-	addr     string
-	listener net.Listener
-	srv      *http.Server
-	appPort  string
-	sessions map[string]*codexSession
-	idle     *time.Timer
+	mu   sync.Mutex
+	port int
+	// callbackPaths are the request paths treated as an OAuth callback.
+	// Empty keeps the Codex/ChatGPT defaults (/auth/callback, /callback);
+	// JetBrains' loopback redirect is the bare http://localhost:62345/.
+	callbackPaths []string
+	addr          string
+	listener      net.Listener
+	srv           *http.Server
+	appPort       string
+	sessions      map[string]*codexSession
+	idle          *time.Timer
 	// exchange completes a login; wired by the start handler because it needs
 	// the OAuthHandler's repository to persist the connection.
 	exchange func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error)
@@ -82,20 +92,27 @@ var codexLoopback = &codexProxy{port: codexProxyPort, sessions: map[string]*code
 
 // register records a pending login so the loopback listener can complete it.
 func (p *codexProxy) register(state, codeVerifier, redirectURI, name string) {
-	if state == "" || codeVerifier == "" {
-		return
-	}
-	p.sweepStaleSessions()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.sessions[state] = &codexSession{
+	p.registerSession(&codexSession{
 		state:        state,
 		codeVerifier: codeVerifier,
 		redirectURI:  redirectURI,
 		name:         name,
-		status:       "pending",
-		createdAt:    time.Now(),
+		provider:     "codex",
+	})
+}
+
+// registerSession records a pending login with the provider-specific fields
+// the callback exchange needs (ChatGPT's per-login client id and nonce).
+func (p *codexProxy) registerSession(sess *codexSession) {
+	if sess == nil || sess.state == "" || sess.codeVerifier == "" {
+		return
 	}
+	p.sweepStaleSessions()
+	sess.status = "pending"
+	sess.createdAt = time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sessions[sess.state] = sess
 }
 
 // sweepStaleSessions drops sessions older than codexSessionTTL, whether they
@@ -151,6 +168,17 @@ func (p *codexProxy) clear(state string) {
 	delete(p.sessions, state)
 }
 
+// cancel fails one pending login without touching the shared listener, so a
+// closing modal cannot abort a login another tab is still waiting on.
+func (p *codexProxy) cancel(state string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if sess, ok := p.sessions[state]; ok && (sess.status == "pending" || sess.status == "exchanging") {
+		sess.status = "error"
+		sess.errMsg = "The login was cancelled. Close this window and click Login again."
+	}
+}
+
 // start binds the fixed loopback port and arms the idle timer. A port that is
 // already taken is reported as such rather than retried elsewhere: the
 // redirect URI registered with OpenAI names port 1455, so listening anywhere
@@ -158,8 +186,16 @@ func (p *codexProxy) clear(state string) {
 func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, string, *codexSession) (pkceExchangeResult, error)) error {
 	p.mu.Lock()
 	if p.listener != nil {
+		// A login is already being served on the fixed port. Take over the
+		// exchange wiring for the new session instead of silently keeping the
+		// previous provider's closure.
+		p.appPort = appPort
+		p.exchange = exchangeFn
+		if p.idle != nil {
+			p.idle.Reset(codexProxyIdleTimeout)
+		}
 		p.mu.Unlock()
-		return nil // already running; the session registry is what matters
+		return nil
 	}
 	p.mu.Unlock()
 
@@ -254,11 +290,26 @@ func (p *codexProxy) stopIfIdle() {
 	}
 }
 
+// isCallbackPath reports whether path is an OAuth redirect target for this
+// listener. Codex/ChatGPT use the two OpenAI-registered paths; JetBrains
+// registers the bare origin (http://localhost:62345/), so its callback is "/".
+func (p *codexProxy) isCallbackPath(path string) bool {
+	if len(p.callbackPaths) > 0 {
+		for _, cb := range p.callbackPaths {
+			if path == cb {
+				return true
+			}
+		}
+		return false
+	}
+	return path == "/auth/callback" || path == "/callback"
+}
+
 // ServeHTTP handles the loopback redirect. It is deliberately not mounted on
 // the main router: OpenAI redirects the browser here by port, so it has to be
 // reachable without the dashboard session.
 func (p *codexProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/auth/callback" && r.URL.Path != "/callback" {
+	if !p.isCallbackPath(r.URL.Path) {
 		http.NotFound(w, r)
 		return
 	}
@@ -307,6 +358,16 @@ func (p *codexProxy) handleSessionCallback(w http.ResponseWriter, r *http.Reques
 		p.stopIfIdle()
 		return
 	}
+	// ChatGPT echoes the per-login client id on the callback; the token
+	// exchange is bound to it.
+	sess.clientID = q.Get("client_id")
+	if sess.provider == "chatgpt" && !validDynamicClientID(sess.clientID) {
+		err := fmt.Errorf("the ChatGPT callback is missing its client id; start the sign-in again")
+		p.fail(state, err)
+		p.writeResultPage(w, false, err.Error())
+		p.stopIfIdle()
+		return
+	}
 
 	// Detach from the request context: closing the popup must not abort a token
 	// exchange that is already in flight, or the account would be left
@@ -343,7 +404,17 @@ func (p *codexProxy) redirectToDashboard(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "codex login was not started by this dashboard", http.StatusBadRequest)
 		return
 	}
-	target := "http://localhost:" + appPort + "/callback"
+	// app_port comes from the start-proxy query string, and this Location
+	// carries the callback's code and state: a value like "@attacker.example"
+	// would make the browser navigate to that host (userinfo before the real
+	// host). Only a real port may reach the header, and JoinHostPort keeps the
+	// host segment constant.
+	port, err := strconv.Atoi(appPort)
+	if err != nil || port < 1 || port > 65535 {
+		http.Error(w, "invalid app_port", http.StatusBadRequest)
+		return
+	}
+	target := "http://" + net.JoinHostPort("localhost", strconv.Itoa(port)) + "/callback"
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
@@ -381,34 +452,58 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	state := q.Get("state")
-	if state == "" || q.Get("code_verifier") == "" {
+	verifier := q.Get("code_verifier")
+	if state == "" || verifier == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing state or code_verifier")
 		return
 	}
 	redirectURI := q.Get("redirect_uri")
-	if redirectURI != codexRedirectURI {
+	provider := "codex"
+	switch redirectURI {
+	case codexRedirectURI:
+	case chatGPTRedirectURI:
+		provider = "chatgpt"
+	default:
 		// The registered redirect URI is the only value OpenAI will accept;
 		// silently honoring something else would produce invalid_authorize_request.
 		handlerutil.WriteJSONError(w, http.StatusBadRequest,
-			"codex redirect_uri must be "+codexRedirectURI)
+			"redirect_uri must be "+codexRedirectURI+" or "+chatGPTRedirectURI)
+		return
+	}
+	// The pair must be one HandlePKCEAuthorize minted: a caller-supplied state
+	// and verifier would let a cross-site link plant a login for an account it
+	// owns (X-fb59c8c620). Claiming it makes the start single-use.
+	issued, ok := claimIssuedPKCESession(state, verifier)
+	if !ok {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unknown or expired login state; start the login again")
+		return
+	}
+	if provider == "chatgpt" && issued.nonce == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "login session is missing its nonce; start the login again")
 		return
 	}
 
 	err := codexLoopback.start(appPort, func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error) {
+		cfg := pkceProviders[sess.provider]
+		clientID := sess.clientID
+		if clientID == "" {
+			clientID = cfg.clientID
+		}
 		ex := &pkceExchange{
-			cfg:          pkceProviders["codex"],
-			provider:     "codex",
+			cfg:          cfg,
+			provider:     sess.provider,
 			code:         code,
 			codeVerifier: sess.codeVerifier,
-			state:        state,
+			state:        sess.state,
 			name:         sess.name,
 			redirectURI:  sess.redirectURI,
-			clientID:     pkceProviders["codex"].clientID,
-			tokenURL:     pkceProviders["codex"].tokenURL,
+			clientID:     clientID,
+			nonce:        sess.nonce,
+			tokenURL:     cfg.tokenURL,
 		}
 		res, fail := h.completePKCEExchange(ctx, ex)
 		if fail != nil {
-			return pkceExchangeResult{}, fmt.Errorf("codex exchange: %s", fail.message)
+			return pkceExchangeResult{}, fmt.Errorf("%s exchange: %s", sess.provider, fail.message)
 		}
 		return res, nil
 	})
@@ -420,7 +515,14 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": false, "reason": reason})
 		return
 	}
-	codexLoopback.register(state, q.Get("code_verifier"), redirectURI, q.Get("name"))
+	codexLoopback.registerSession(&codexSession{
+		state:        state,
+		codeVerifier: verifier,
+		redirectURI:  redirectURI,
+		name:         q.Get("name"),
+		provider:     provider,
+		nonce:        issued.nonce,
+	})
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "serverSide": true, "port": codexProxyPort})
 }
 

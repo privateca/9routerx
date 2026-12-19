@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/providers"
 )
 
@@ -30,12 +31,13 @@ type Request struct {
 	APIKey         string
 	Body           []byte
 	IsStream       bool
-	ClaudeClient   bool              // /v1/messages client: body is Claude Messages, response must be translated back
+	ClaudeClient   bool // /v1/messages client: body is Claude Messages, response must be translated back
 	TranslateResp  bool
 	ConnectionID   string            // for OAuth refresh by fallback
 	SessionID      string            // client session / conversation id
 	ConnData       map[string]any    // connection providerSpecificData (e.g. fingerprintId for client cloaking)
 	Leases         LeaseStore        // cross-process lease backend (nil = memory only)
+	Connections    *db.Repo          // vault-aware persistence for executor-owned refresh
 	ModelName      string            // extracted model name
 	Endpoint       string            // custom URL override (azure)
 	ToolNameMap    map[string]string // claude OAuth tool-cloak map (suffixed -> original)
@@ -82,6 +84,18 @@ func Get(provider string) Executor {
 
 // Default returns the default OpenAI-compat executor.
 func Default() Executor { return ForwardOpenAI }
+
+// authenticatedKeyID names the gateway API key that dispatched this request, or
+// "" when the caller is unauthenticated. State an executor keeps across turns
+// (web sessions, conversation continuations) is scoped to it: one upstream
+// account can serve several clients, and a turn must never resume another
+// client's upstream conversation.
+func authenticatedKeyID(ctx context.Context) string {
+	if key := middleware.AuthenticatedApiKeyFromContext(ctx); key != nil {
+		return key.ID
+	}
+	return ""
+}
 
 // Release clears internal byte buffers and maps so memory can be collected
 // immediately following upstream dispatch.

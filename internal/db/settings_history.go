@@ -29,16 +29,18 @@ var maskedSettingKeys = []string{"password", "dashboardPasswordHash", "oidcClien
 func isMaskedSettingKey(key string) bool {
 	lower := strings.ToLower(key)
 	for _, masked := range maskedSettingKeys {
-		if strings.Contains(lower, masked) {
+		// Both sides are lowercased: the list is camelCase, the key is not, and
+		// a case mismatch would store the credential in clear (F-0c7eb1a552).
+		if strings.Contains(lower, strings.ToLower(masked)) {
 			return true
 		}
 	}
 	return false
 }
 
-// maskSettingValue renders a value for history storage: credentials become a
-// fixed mask, everything else is the JSON re-encoding of the value.
-func maskSettingValue(key string, value any) string {
+// fullSettingValue renders a value for the rollback payload: credentials
+// become a fixed mask, everything else is the whole JSON re-encoding.
+func fullSettingValue(key string, value any) string {
 	if isMaskedSettingKey(key) {
 		return "[masked]"
 	}
@@ -46,9 +48,14 @@ func maskSettingValue(key string, value any) string {
 	if err != nil {
 		return "[unencodable]"
 	}
-	out := string(b)
-	// Cap very large blobs (navVisibility orders and the like) at 4KB per
-	// image so one noisy key cannot bloat the table.
+	return string(b)
+}
+
+// maskSettingValue renders a value for history display: the full image
+// capped at 4KB so one noisy key cannot bloat the table or the API reply.
+// The cap is display-only; rollback reads oldValueFull, never this.
+func maskSettingValue(key string, value any) string {
+	out := fullSettingValue(key, value)
 	if len(out) > 4096 {
 		out = out[:4096] + "…"
 	}
@@ -73,9 +80,9 @@ func (r *Repo) recordSettingsHistoryDiff(before, after map[string]any) {
 		oldStr := maskSettingValue(key, oldValue)
 		newStr := maskSettingValue(key, newValue)
 		if _, err := r.db.Exec(
-			`INSERT INTO settingsHistory (key, oldValue, newValue, source, at)
-			 VALUES (?, ?, ?, ?, ?)`,
-			key, oldStr, newStr, "write", now,
+			`INSERT INTO settingsHistory (key, oldValue, oldValueFull, newValue, source, at)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			key, oldStr, fullSettingValue(key, oldValue), newStr, "write", now,
 		); err != nil {
 			return
 		}
@@ -143,8 +150,10 @@ func (r *Repo) RollbackSettingsKey(entryID int64, source string) error {
 		return fmt.Errorf("settings rollback: nil repo")
 	}
 	var key, oldValue string
+	// oldValueFull is the uncapped payload; rows written before it existed
+	// fall back to the display image (whole unless it was capped).
 	err := r.db.QueryRow(
-		`SELECT key, oldValue FROM settingsHistory WHERE id = ?`, entryID,
+		`SELECT key, COALESCE(NULLIF(oldValueFull, ''), oldValue) FROM settingsHistory WHERE id = ?`, entryID,
 	).Scan(&key, &oldValue)
 	if err != nil {
 		return fmt.Errorf("settings rollback: read history %d: %w", entryID, err)

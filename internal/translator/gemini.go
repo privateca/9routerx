@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -97,6 +98,33 @@ type GeminiFunctionResp struct {
 
 type GeminiFuncResp struct {
 	Result any `json:"result,omitempty"`
+}
+
+// remoteImageMimeType maps a remote image URL extension to a concrete MIME
+// type for the fileData fallback in convertContentToGeminiParts. The result
+// comes from a fixed set, never from the URL, so a caller-supplied URL cannot
+// inject anything into the emitted MIME string; unknown extensions fall back
+// to the default. Antigravity answers "Unsupported mime type: image/*" (400)
+// when the wildcard is sent.
+func remoteImageMimeType(rawURL string) string {
+	path := rawURL
+	if idx := strings.IndexByte(path, '?'); idx >= 0 {
+		path = path[:idx]
+	}
+	if idx := strings.IndexByte(path, '#'); idx >= 0 {
+		path = path[:idx]
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	case ".bmp":
+		return "image/bmp"
+	}
+	return "image/png"
 }
 
 type GeminiInlineData struct {
@@ -543,10 +571,13 @@ func geminiCleanToolCallID(id string) string {
 // open-sse/translator/request/openai-to-gemini.js.
 type toolCallIDUniquifier struct {
 	used map[string]bool
+	// nextSuffix is the last suffix handed out per base id, so a repeated id
+	// continues the count instead of rescanning from 2 every time.
+	nextSuffix map[string]int
 }
 
 func newToolCallIDUniquifier() *toolCallIDUniquifier {
-	return &toolCallIDUniquifier{used: make(map[string]bool)}
+	return &toolCallIDUniquifier{used: make(map[string]bool), nextSuffix: make(map[string]int)}
 }
 
 // next returns an id unique among those already handed out. The state is
@@ -562,10 +593,16 @@ func (u *toolCallIDUniquifier) next(id string) string {
 		return id
 	}
 	// An id may already end in "-2"; keep counting rather than collide again.
-	for n := 2; ; n++ {
+	n := u.nextSuffix[id]
+	if n < 2 {
+		n = 2
+	}
+	for {
 		candidate := fmt.Sprintf("%s-%d", id, n)
+		n++
 		if !u.used[candidate] {
 			u.used[candidate] = true
+			u.nextSuffix[id] = n
 			return candidate
 		}
 	}
@@ -602,8 +639,7 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 	finishReason := geminiResp.Candidates[0].FinishReason
 
 	// Build OpenAI response
-	var openaiContent string
-	var reasoningContent string
+	var openaiContent, reasoningContent strings.Builder
 	var toolCalls []OpenAIToolCall
 
 	if content != nil {
@@ -613,14 +649,10 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 				lastSig = part.ThoughtSignature
 			}
 			if part.Text != "" && (part.Thought == nil || !*part.Thought) {
-				if openaiContent != "" {
-					openaiContent += part.Text
-				} else {
-					openaiContent = part.Text
-				}
+				openaiContent.WriteString(part.Text)
 			}
 			if part.Text != "" && part.Thought != nil && *part.Thought {
-				reasoningContent += part.Text
+				reasoningContent.WriteString(part.Text)
 			}
 			if part.FunctionCall != nil {
 				args, err := json.Marshal(part.FunctionCall.Args, json.Deterministic(true))
@@ -687,8 +719,8 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 			"index": 0,
 			"message": map[string]any{
 				"role":              "assistant",
-				"content":           openaiContent,
-				"reasoning_content": reasoningContent,
+				"content":           openaiContent.String(),
+				"reasoning_content": reasoningContent.String(),
 				"tool_calls":        toolCalls,
 			},
 			"finish_reason": claudeStop,
@@ -704,7 +736,7 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 	}
 
 	// Remove empty fields
-	if reasoningContent == "" {
+	if reasoningContent.Len() == 0 {
 		delete(resp["choices"].([]map[string]any)[0]["message"].(map[string]any), "reasoning_content")
 	}
 	if len(toolCalls) == 0 {
@@ -987,7 +1019,7 @@ func convertContentToGeminiParts(content any) []GeminiPart {
 							}
 						} else if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
 							parts = append(parts, GeminiPart{
-								FileData: &GeminiFileData{FileUri: url, MimeType: "image/*"},
+								FileData: &GeminiFileData{FileUri: url, MimeType: remoteImageMimeType(url)},
 							})
 						}
 					}
@@ -1156,7 +1188,8 @@ func geminiFinishToOpenAI(reason string) string {
 	switch strings.ToUpper(reason) {
 	case "MAX_TOKENS":
 		return "length"
-	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT":
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT",
+		"LANGUAGE", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 		return "content_filter"
 	default:
 		return "stop"

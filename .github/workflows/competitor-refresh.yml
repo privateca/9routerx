@@ -1,0 +1,65 @@
+# 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id
+name: Competitor refresh
+
+# Star counts and catalog figures move without us changing anything. Refresh the
+# dated snapshot weekly and open a PR instead of pushing to main: a human still
+# reviews a number that the README and every vs-* page quote.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    name: Refresh competitor snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # web/dist must exist before the providercount generator compiles.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Build Web SPA
+        run: |
+          cd web
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.5"
+          cache: true
+
+      - name: Refresh snapshot and regenerate marked docs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/refresh-competitors.sh
+
+      - name: Open or update pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: chore/competitor-refresh
+          title: "chore: refresh competitor data"
+          commit-message: "chore: refresh competitor data"
+          body: |
+            Weekly refresh of `data/competitors.json` from `gh api` plus the generated README, wiki and diagram spans.
+
+            Review each changed figure before merging; the snapshot date is part of the published claim.
+          add-paths: |
+            data/competitors.json
+            README.md
+            docs/diagrams
+            docs/i18n
+            wiki

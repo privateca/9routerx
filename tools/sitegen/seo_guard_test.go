@@ -163,7 +163,7 @@ func TestFreeCountClaimsMatchCatalogSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(root, "out")
-	stats := heroStats{Providers: 395, FreeModels: wantModels, FreeProviders: wantProviders, Keyless: wantKeyless, TokenSavings: "20-40%"}
+	stats := heroStats{Providers: 395, FreeModels: wantModels, FreeProviders: wantProviders, Keyless: wantKeyless}
 	if err := generate(readme, assets, out, "yanstd888/9routerx", stats); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -175,7 +175,10 @@ func TestFreeCountClaimsMatchCatalogSource(t *testing.T) {
 	// spaces), require the derived numbers, reject the old literals.
 	stripped := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(string(b), " ")
 	stripped = strings.Join(strings.Fields(stripped), " ")
-	for _, want := range []string{fmt.Sprintf("%d free models", wantModels), fmt.Sprintf("%d free-tier providers", wantProviders)} {
+	// The free-provider figure is the number of providers with free-catalog
+	// rows, so it is labelled as such — not as "free-tier providers", which
+	// is the smaller free-category count.
+	for _, want := range []string{fmt.Sprintf("%d free models", wantModels), fmt.Sprintf("free models across %d providers", wantProviders)} {
 		if !strings.Contains(stripped, want) {
 			t.Errorf("rendered homepage missing %q", want)
 		}

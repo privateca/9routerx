@@ -105,6 +105,8 @@ func decodePayload(payload []byte) (map[string]any, bool) {
 	return decoded, true
 }
 
+var anthropicDeltaKeys = [...]string{"text", "thinking", "partial_json"}
+
 // payloadText returns, in document order, the strings a policy judges: the
 // delta content on an OpenAI or Responses chunk, or the text delta on an
 // Anthropic one.
@@ -127,14 +129,37 @@ func payloadText(payload map[string]any) []string {
 		if text, ok := delta["content"].(string); ok {
 			out = append(out, text)
 		}
+		if text, ok := delta["refusal"].(string); ok {
+			out = append(out, text)
+		}
+		for _, call := range sliceOf(delta["tool_calls"]) {
+			callMap, ok := call.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, ok := callMap["function"].(map[string]any)
+			if !ok {
+				continue
+			}
+			if text, ok := fn["arguments"].(string); ok {
+				out = append(out, text)
+			}
+		}
 	}
 	if block, ok := payload["content_block"].(map[string]any); ok {
 		if text, ok := block["text"].(string); ok {
 			out = append(out, text)
 		}
 	}
-	if text, ok := payload["delta"].(string); ok {
-		out = append(out, text)
+	switch d := payload["delta"].(type) {
+	case string:
+		out = append(out, d)
+	case map[string]any:
+		for _, k := range anthropicDeltaKeys {
+			if text, ok := d[k].(string); ok {
+				out = append(out, text)
+			}
+		}
 	}
 	return out
 }
@@ -166,14 +191,37 @@ func setPayloadText(payload map[string]any, values []string) {
 		if _, ok := delta["content"].(string); ok {
 			delta["content"] = next()
 		}
+		if _, ok := delta["refusal"].(string); ok {
+			delta["refusal"] = next()
+		}
+		for _, call := range sliceOf(delta["tool_calls"]) {
+			callMap, ok := call.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, ok := callMap["function"].(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, ok := fn["arguments"].(string); ok {
+				fn["arguments"] = next()
+			}
+		}
 	}
 	if block, ok := payload["content_block"].(map[string]any); ok {
 		if _, ok := block["text"].(string); ok {
 			block["text"] = next()
 		}
 	}
-	if _, ok := payload["delta"].(string); ok {
+	switch d := payload["delta"].(type) {
+	case string:
 		payload["delta"] = next()
+	case map[string]any:
+		for _, k := range anthropicDeltaKeys {
+			if _, ok := d[k].(string); ok {
+				d[k] = next()
+			}
+		}
 	}
 }
 

@@ -11,7 +11,12 @@ import (
 
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/proxy/kiroidentity"
 )
+
+func kiroServiceUserAgent(psd map[string]any, accessToken string) (string, string) {
+	return kiroidentity.Headers(kiroidentity.Seed(psd, "", accessToken), "streaming")
+}
 
 func setAuth(headers map[string]string, cfg *providers.ProviderConfig, apiKey string) {
 	if cfg.NoAuth {
@@ -151,13 +156,14 @@ func ForwardKiro(ctx context.Context, client *http.Client, cfg *providers.Provid
 	for idx, endpoint := range endpoints {
 		last := idx == len(endpoints)-1
 		invocationID := fmt.Sprintf("%d-%d", time.Now().UnixMilli(), time.Now().UnixNano())
+		ua, amzUA := kiroServiceUserAgent(psd, apiKey)
 		headers := map[string]string{
 			"X-Amz-Target":                    "AmazonCodeWhispererStreamingService.GenerateAssistantResponse",
 			"Amz-Sdk-Request":                 "attempt=1; max=3",
 			"Amz-Sdk-Invocation-Id":           invocationID,
 			"Accept":                          "application/vnd.amazon.eventstream",
-			"User-Agent":                      "AWS-SDK-JS/3.0.0 kiro-ide/1.0.0",
-			"X-Amz-User-Agent":                "aws-sdk-js/3.0.0 kiro-ide/1.0.0",
+			"User-Agent":                      ua,
+			"X-Amz-User-Agent":                amzUA,
 			"x-amzn-kiro-agent-mode":          "spec",
 			"x-amzn-codewhisperer-machine-id": "kiro-desktop",
 		}
@@ -337,7 +343,7 @@ func ForwardCommandcode(ctx context.Context, client *http.Client, cfg *providers
 	headers := map[string]string{
 		"Content-Type":           "application/json",
 		"Authorization":          "Bearer " + apiKey,
-		"x-command-code-version": "1.88.0",
+		"x-command-code-version": providers.CommandCodeCLIVersion(),
 		"x-cli-environment":      "production",
 		"Accept":                 "text/event-stream",
 	}

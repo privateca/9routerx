@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"9routerx/proxy/internal/providers"
 )
 
 // commandCodeNDJSONResponder answers with the AI SDK v5 NDJSON event stream
@@ -15,7 +17,7 @@ import (
 // reasoning tokens.
 func commandCodeNDJSONResponder() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("x-command-code-version"); got != "1.88.0" {
+		if got, want := r.Header.Get("x-command-code-version"), providers.CommandCodeCLIVersion(); got != want {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"success":false,"error":{"code":"FORBIDDEN","status":403,"message":"bad identity headers"}}`))
 			return
@@ -33,6 +35,8 @@ func commandCodeNDJSONResponder() http.HandlerFunc {
 // record the upstream counts (not the OutputLength/4 estimate) in the
 // usageHistory row, including its cached/reasoning details.
 func TestCommandcodeUsageAccountingRecordsRealTokens(t *testing.T) {
+	t.Setenv("COMMAND_CODE_VERSION_AUTO", "false")
+	t.Setenv("COMMAND_CODE_VERSION", "")
 	env := newEnv(t)
 
 	upstream := env.NewUpstream(t, commandCodeNDJSONResponder())

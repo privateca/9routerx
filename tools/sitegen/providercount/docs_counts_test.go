@@ -134,7 +134,9 @@ func checkTemplateProviders(t *testing.T, c counts) {
 			t.Errorf("%s: stale catalog number %q (live total is %s)", rel, stale, live)
 		}
 	}
-	if !strings.Contains(body, live+" providers") {
+	if strings.Contains(body, "{{ .Stats.Providers }}") {
+		// Rendered from counts.json at build time: no literal that can drift.
+	} else if !strings.Contains(body, live+" providers") {
 		t.Errorf("%s: missing current catalog number %q providers", rel, live)
 	}
 }
@@ -143,9 +145,17 @@ func checkNPMDescription(t *testing.T) {
 	t.Helper()
 	data, rel := readFirst(t, []string{"../../.github/workflows/npm-publish.yml", "../../../.github/workflows/npm-publish.yml"})
 	body := string(data)
-	for _, stale := range []string{"155 providers", "28 OAuth", "248 free models"} {
+	for _, stale := range []string{"155 providers", "28 OAuth", "248 free models", "395 providers", "35 OAuth", "245 free models", "24 keyless"} {
 		if strings.Contains(body, stale) {
 			t.Errorf("%s: stale npm description number %q", rel, stale)
+		}
+	}
+	if !strings.Contains(body, `require("./tools/sitegen/counts.json")`) {
+		t.Errorf("%s: npm description must read tools/sitegen/counts.json instead of hard-coding catalog numbers", rel)
+	}
+	for _, field := range []string{"catalog.total", "catalog.oauth", "catalog.freeModels", "catalog.keyless"} {
+		if !strings.Contains(body, field) {
+			t.Errorf("%s: npm description must interpolate %s from counts.json", rel, field)
 		}
 	}
 }

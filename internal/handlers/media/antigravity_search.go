@@ -316,9 +316,12 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		return &searchUpstreamError{Status: resp.StatusCode, Message: fmt.Sprintf("antigravity search upstream returned %d: %s", resp.StatusCode, errText), Retryable: classification.ShouldFallback}
 	}
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, antigravityMaxResponseBytes+1))
 	if err != nil {
 		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("read antigravity search response: %v", err), Retryable: true}
+	}
+	if len(respBytes) > antigravityMaxResponseBytes {
+		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("antigravity search response exceeds %d bytes", antigravityMaxResponseBytes)}
 	}
 
 	// Parse grounding metadata
@@ -388,7 +391,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		candidates = agResp.Candidates
 	}
 
-	var answerText string
+	var answerText strings.Builder
 	sourcesMap := make(map[string]*antigravitySearchSource)
 	var sourceOrder []string
 
@@ -396,7 +399,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		c := candidates[0]
 		if c.Content != nil {
 			for _, p := range c.Content.Parts {
-				answerText += p.Text
+				answerText.WriteString(p.Text)
 			}
 		}
 
@@ -426,7 +429,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 				expanded := ""
 				if s.Segment != nil {
 					grounded = s.Segment.Text
-					expanded = expandSegment(answerText, s.Segment.StartIndex, s.Segment.EndIndex)
+					expanded = expandSegment(answerText.String(), s.Segment.StartIndex, s.Segment.EndIndex)
 					if expanded == "" {
 						expanded = grounded
 					}
@@ -494,7 +497,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	}
 
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		// Probes read production state; they never clear it (see
 		// tts_forward.go for the same reasoning on the failure path).
 		if !handlerutil.IsProbeContext(r.Context()) {
@@ -511,7 +514,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		Results:  results,
 		Answer: &SearchAnswer{
 			Source: "antigravity",
-			Text:   answerText,
+			Text:   answerText.String(),
 			Model:  model,
 		},
 		Usage: SearchUsage{

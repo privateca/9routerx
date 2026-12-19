@@ -3,6 +3,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,17 +49,37 @@ var (
 var adminOnlyDashboardPaths = map[string]bool{
 	PasswordHeaderCarriesOwnAuth:    true, // the backup download hands out the whole database
 	"/api/settings/database/import": true,
+	// The auto-backup actions create the same export and can push it to a
+	// remote destination the caller sets, then restore or delete snapshots:
+	// a write token that can retarget it turns itself into the database
+	// export it is refused.
+	"/api/settings/auto-backup": true,
 }
 
 // isSecretMaterialRead matches the reads that hand out credentials: the key
-// list carries plaintext for legacy rows, and the provider export hands out
-// upstream keys. A read is admin-only; a write to those same routes is
-// already refused to the read scope by the method check.
+// list carries plaintext for legacy rows, the provider export hands out
+// upstream keys, and a proxy pool URL can embed userinfo (user:password).
+// A read is admin-only; a write to those same routes is already refused to
+// the read scope by the method check.
 func isSecretMaterialRead(method, path string) bool {
 	if method != http.MethodGet {
 		return false
 	}
-	return path == "/api/keys" || isExportKeysPath(path)
+	return path == "/api/keys" || path == "/api/proxy-pools" || isExportKeysPath(path)
+}
+
+// isSecretMaterialWrite matches the non-GET routes that answer with provider
+// credentials read out of a browser session: import-chrome and browser-login
+// return cookies and localStorage tokens, and renew-deepseek returns a fresh
+// user token and cookie. They are the POST siblings of isSecretMaterialRead,
+// so a write token that may manage the install still cannot lift the
+// operator's upstream sessions.
+func isSecretMaterialWrite(path string) bool {
+	if strings.HasPrefix(path, "/api/providers/") &&
+		(strings.HasSuffix(path, "/browser-login") || strings.HasSuffix(path, "/import-chrome")) {
+		return true
+	}
+	return strings.HasPrefix(path, "/api/connections/") && strings.HasSuffix(path, "/renew-deepseek")
 }
 
 // AccessTokenScope resolves the presented access token to its scope. The
@@ -118,7 +139,7 @@ func AccessTokenScopeAllows(scope, method, path string) bool {
 	case db.DashboardTokenScopeAdmin:
 		return true
 	case db.DashboardTokenScopeWrite:
-		if isSecretMaterialRead(method, path) {
+		if isSecretMaterialRead(method, path) || isSecretMaterialWrite(path) {
 			return false
 		}
 		return !IsAlwaysProtectedPath(path) && !adminOnlyDashboardPaths[path] && !isExportKeysPath(path)
@@ -128,7 +149,12 @@ func AccessTokenScopeAllows(scope, method, path string) bool {
 			// route's handler runs, whatever the route is.
 			return false
 		}
-		if isSecretMaterialRead(method, path) {
+		if isOAuthProxyControlPath(path) {
+			// These GETs bind or release a loopback listener and register the
+			// caller's state: control, not the observability a read token is for.
+			return false
+		}
+		if isSecretMaterialRead(method, path) || isSecretMaterialWrite(path) {
 			return false
 		}
 		return !IsAlwaysProtectedPath(path) && !adminOnlyDashboardPaths[path] && !isExportKeysPath(path)

@@ -36,9 +36,9 @@ type authcodeConfig struct {
 var authcodeProviders = map[string]*authcodeConfig{
 	"gemini-cli": {
 		providers:    []string{"gemini-cli"},
-		clientID:     "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j"+".apps.googleusercontent.com",
+		clientID:     "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j" + ".apps.googleusercontent.com",
 		clientEnv:    "GEMINI_CLI_OAUTH_CLIENT_ID",
-		secret:       "GOCSPX-"+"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",
+		secret:       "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",
 		secretEnv:    "GEMINI_CLI_OAUTH_CLIENT_SECRET",
 		authorizeURL: "https://accounts.google.com/o/oauth2/v2/auth",
 		tokenURL:     "https://oauth2.googleapis.com/token",
@@ -216,7 +216,7 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		} else {
 			infoURL += "?access_token=" + url.QueryEscape(tokens.AccessToken)
 		}
-		if info, err := fetchOAuthUserInfo(r.Context(), infoURL, tokens.AccessToken); err == nil {
+		if info, err := fetchOAuthUserInfo(r.Context(), infoURL, tokens.AccessToken, nil); err == nil {
 			if body.Provider == "iflow" {
 				var ui struct {
 					Success bool `json:"success"`

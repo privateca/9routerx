@@ -39,7 +39,9 @@ func TestZcodeBillingTokenPrecedence(t *testing.T) {
 					"deviceId": "12345678-1234-1234-1234-123456789abc",
 				},
 			})
-			if !supported { t.Fatal("ZCode tracker disappeared") }
+			if !supported {
+				t.Fatal("ZCode tracker disappeared")
+			}
 		})
 	}
 }
