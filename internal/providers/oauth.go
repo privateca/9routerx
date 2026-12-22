@@ -136,6 +136,18 @@ var KnownOAuthConfigs = map[string]OAuthClientConfig{
 		ClientSecret: envOr("CLINE_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://api.cline.bot/api/v1/auth/refresh",
 	},
+	// OpenCode Console device grant: public client, JSON token endpoint. Both
+	// OpenCode Go and Zen share it (upstream opencode-console.js).
+	"opencode-go": {
+		ClientID:     envOr("OPENCODE_OAUTH_CLIENT_ID", "opencode-cli"),
+		ClientSecret: envOr("OPENCODE_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     "https://opencode.ai/console/auth/device/token",
+	},
+	"opencode-zen": {
+		ClientID:     envOr("OPENCODE_OAUTH_CLIENT_ID", "opencode-cli"),
+		ClientSecret: envOr("OPENCODE_OAUTH_CLIENT_SECRET", ""),
+		TokenURL:     "https://opencode.ai/console/auth/device/token",
+	},
 }
 
 // TokenRefreshLead mirrors upstream TOKEN_EXPIRY_BUFFER_MS
@@ -161,6 +173,8 @@ var RefreshLeadMs = map[string]time.Duration{
 	// (registry `oauth.refreshLeadMs`, decolua/9router minimax-code.js).
 	"minimax-code":        10 * time.Minute,
 	"minimax-code-global": 10 * time.Minute,
+	"opencode-go":         5 * time.Minute,
+	"opencode-zen":        5 * time.Minute,
 }
 
 // RefreshLead reports how long before expiresAt a connection is refreshed.

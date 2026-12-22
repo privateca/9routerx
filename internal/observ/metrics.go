@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"9routerx/proxy/internal/updater"
 )
 
 // Token kinds recorded on TokensTotal. The set is closed on purpose: a free
@@ -44,6 +46,7 @@ type Metrics struct {
 	RateLimitQueue     *prometheus.HistogramVec
 	GuardrailDecisions *prometheus.CounterVec
 	GuardrailEval      *prometheus.HistogramVec
+	BuildInfo          *prometheus.GaugeVec
 }
 
 // latencyBuckets span a fast cached token (50ms) to a very slow streamed turn
@@ -63,8 +66,13 @@ var (
 // by construction rather than by hope.
 func New() *Metrics {
 	reg := prometheus.NewRegistry()
+	startedAt := time.Now()
 	m := &Metrics{
 		reg: reg,
+		BuildInfo: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "routerx_build_info",
+			Help: "Build identity of the running gateway; the version label carries the value.",
+		}, []string{"version"}),
 		RequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "router_requests_total",
 			Help: "Completed gateway requests by provider, model, endpoint and outcome.",
@@ -118,7 +126,15 @@ func New() *Metrics {
 		m.RequestsTotal, m.RequestDuration, m.TimeToFirstToken,
 		m.TokensTotal, m.CostMicros, m.Fallbacks, m.UpstreamErrors,
 		m.RateLimitRejects, m.RateLimitQueue, m.GuardrailDecisions, m.GuardrailEval,
+		m.BuildInfo,
+		// A GaugeFunc is gathered on every scrape, so uptime needs no ticker
+		// and no goroutine that a short-lived test process would leak.
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "routerx_uptime_seconds",
+			Help: "Seconds since this gateway process started.",
+		}, func() float64 { return time.Since(startedAt).Seconds() }),
 	)
+	m.BuildInfo.WithLabelValues(updater.CurrentVersion).Set(1)
 	return m
 }
 

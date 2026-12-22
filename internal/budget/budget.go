@@ -79,6 +79,11 @@ type Limits struct {
 	Period      Period
 	AlertPct    int
 	HardCutoff  bool
+	// WindowResetAt is the provider-reported instant its quota window ends
+	// (QuotaWindow.ResetAt), filled per request by a caller that could read
+	// one. Non-zero anchors the window to the vendor's beat; zero keeps the
+	// calendar window byte-for-byte. It is runtime data, never stored policy.
+	WindowResetAt time.Time
 }
 
 // Armed reports whether any budget axis is configured. A key with no budget
@@ -123,6 +128,85 @@ func ResolveWindow(period Period, now time.Time) Window {
 		return Window{}
 	default:
 		return ResolveWindow(PeriodMonthly, now)
+	}
+}
+
+// ResolveWindowAt is ResolveWindow anchored to a provider's quota window.
+//
+// A provider that reports when its window ends is the beat a subscription
+// limit actually follows: the count starts when the vendor's window starts and
+// zeroes when it resets, not at calendar midnight. resetAt is that reported
+// end (QuotaWindow.ResetAt); the period grid is placed so one boundary lands
+// exactly on it. A zero resetAt is the old calendar path, unchanged.
+//
+// The anchor is an instant, not a window start: QuotaWindow carries only the
+// end. So the window is [boundary-P, boundary), which equals the vendor window
+// when P is its length and shares its reset instant otherwise.
+func ResolveWindowAt(period Period, now, resetAt time.Time) Window {
+	if resetAt.IsZero() {
+		return ResolveWindow(period, now)
+	}
+	switch period {
+	case PeriodTotal:
+		return Window{}
+	case PeriodDaily:
+		return anchoredWindow(period, now, resetAt, func(t time.Time, n int) time.Time {
+			return t.AddDate(0, 0, n)
+		})
+	case PeriodWeekly:
+		return anchoredWindow(period, now, resetAt, func(t time.Time, n int) time.Time {
+			return t.AddDate(0, 0, 7*n)
+		})
+	case PeriodMonthly:
+		return anchoredWindow(period, now, resetAt, func(t time.Time, n int) time.Time {
+			return t.AddDate(0, n, 0)
+		})
+	default:
+		// Same contract as ResolveWindow: a typo must not disable the ceiling.
+		return ResolveWindowAt(PeriodMonthly, now, resetAt)
+	}
+}
+
+// anchoredWindow places now in the period grid whose boundary is resetAt.
+// Boundaries are B(i) = step(resetAt, -i) for i >= 0, computed from the
+// anchor every time rather than by stepping, so a month-length period never
+// drifts on day-31 anchors. The window is [B(i), B(i-1)).
+func anchoredWindow(period Period, now, resetAt time.Time, step func(time.Time, int) time.Time) Window {
+	now, resetAt = now.UTC(), resetAt.UTC()
+
+	// Estimate the slot, then walk to the exact one. The estimate is only a
+	// shortcut: a clock far from the anchor still lands in a few steps.
+	i := 0
+	if d := now.Sub(resetAt); d > 0 {
+		switch period {
+		case PeriodWeekly:
+			i = int(d / (7 * 24 * time.Hour))
+		case PeriodMonthly:
+			i = (resetAt.Year()-now.Year())*12 + int(resetAt.Month()) - int(now.Month())
+			if i < 0 {
+				i = 0
+			}
+		default:
+			i = int(d / (24 * time.Hour))
+		}
+	}
+	const maxSteps = 1000
+	for steps := 0; step(resetAt, -i).After(now); steps++ {
+		if steps >= maxSteps {
+			return ResolveWindow(period, now)
+		}
+		i++
+	}
+	for i > 0 && !step(resetAt, -(i-1)).After(now) {
+		i--
+	}
+
+	start := step(resetAt, -i)
+	end := step(resetAt, -(i - 1))
+	return Window{
+		Since:   start.Format(time.RFC3339),
+		Until:   end.Format(time.RFC3339),
+		ResetAt: end,
 	}
 }
 
@@ -175,7 +259,7 @@ func Check(ctx context.Context, r Reader, rawKey string, limits Limits, now time
 	if !limits.Armed() || rawKey == "" {
 		return Decision{}
 	}
-	w := ResolveWindow(limits.Period, now)
+	w := ResolveWindowAt(limits.Period, now, limits.WindowResetAt)
 	spend, err := SpendFor(ctx, r, rawKey, w)
 	if err != nil {
 		return Decision{}

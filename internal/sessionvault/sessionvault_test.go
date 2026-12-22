@@ -288,3 +288,35 @@ func TestStoreRequiresProviderAndAccount(t *testing.T) {
 		t.Fatalf("Store without accountID must error")
 	}
 }
+
+func TestListReturnsEveryProvider(t *testing.T) {
+	s, cleanup := newTestStore(t, testMasterKey(t))
+	defer cleanup()
+	ctx := context.Background()
+
+	for _, provider := range []string{"deepseek-web", "gemini-web", "chatgpt-web"} {
+		if err := s.Store(ctx, provider, "a@x.com", "s-"+provider); err != nil {
+			t.Fatalf("Store %s: %v", provider, err)
+		}
+	}
+	entries, err := s.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("List returned %d entries, want 3", len(entries))
+	}
+	got := map[string]bool{}
+	for _, e := range entries {
+		got[e.Provider] = true
+		// The listing never unseals: it carries the stored form.
+		if !strings.HasPrefix(e.SessionData, sealedPrefix) {
+			t.Fatalf("%s SessionData = %q, want the sealed stored form", e.Provider, e.SessionData)
+		}
+	}
+	for _, provider := range []string{"deepseek-web", "gemini-web", "chatgpt-web"} {
+		if !got[provider] {
+			t.Fatalf("List missed %s: %+v", provider, entries)
+		}
+	}
+}

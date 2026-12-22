@@ -33,6 +33,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "sumopod": "sp",
   "aimlapi": "aimlapi",
   "martllm": "martllm",
+  "subq": "subq",
   "cheapllm": "cheapllm",
   "powertokens": "pt",
   "radeon": "radeon",
@@ -73,6 +74,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "jetbrains": "jb",
   "deeprelay": "deeprelay",
   "opendesign-go": "opendesign-go",
+  "autoclaw": "autoclaw",
   "qwencloud": "qwencloud",
   "rime": "rime",
   "speechflow": "speechflow",
@@ -119,6 +121,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "cohere": "cohere",
   "comfyui": "comfyui",
   "command-code": "cmd",
+  "commandcode-go": "cmc-go",
   "commandcode-goat": "cmc-goat",
   "commandcode": "cmc",
   "coqui": "coqui",
@@ -134,6 +137,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "freebuff": "fb",
   "gemini": "gemini",
   "gemini-cli": "gc",
+  "google-ai-plan": "gaip",
   "gemini-web": "gweb",
   "github": "gh",
   "gitlab": "gitlab",
@@ -293,6 +297,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "maritalk": "maritalk",
   "aihorde": "horde",
   "arena-ai": "arena",
+  "atlara": "atlara",
   "grok-cli": "gcli",
   "grok-web": "gw",
   "groq": "groq",
@@ -325,6 +330,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "morph": "morph",
   "nanobanana": "nb",
   "nebius": "nebius",
+  "nodecode": "nodecode",
   "nvidia": "nvidia",
   "ollama": "ollama",
   "ollama-local": "ollama-local",
@@ -333,6 +339,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "opencode-server": "ocs",
   "opencode-go": "ocg",
   "opencode-zen": "ocz",
+  "opendesign": "od",
   "openadapter": "oad",
   "conol-web": "cnl",
   "adapta-web": "adp-web",
@@ -383,6 +390,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "tencent": "hunyuan",
   "together": "together",
   "tokenrouter": "tokenrouter",
+  "totu-ai": "totu-ai",
   "tortoise": "tortoise",
   "trae": "trae",
   "venice": "venice",
@@ -2565,6 +2573,18 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     { "id": "inkling-2-mini" },
     { "id": "ultra-ultra-fast-credits" },
   ],
+"subq": [
+    {
+      "id": "subq-savant-1.4",
+      "name": "SubQ Savant 1.4",
+      "capabilities": ["vision", "reasoning", "tools"]
+    },
+    {
+      "id": "subq-savant-latest",
+      "name": "SubQ Savant (latest)",
+      "capabilities": ["vision", "reasoning", "tools"]
+    }
+  ],
 "martllm": [
     {
       "id": "anthropic/claude-sonnet-5.5",
@@ -4308,6 +4328,54 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "kind": "embedding"
     }
   ],
+  "google-ai-plan": [
+    {
+      "id": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen"
+    },
+    {
+      "id": "gemini-4-neon",
+      "name": "Gemini 4 Neon"
+    },
+    {
+      "id": "gemini-4-carbon",
+      "name": "Gemini 4 Carbon"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "name": "Gemini 3.5 Flash-Lite"
+    },
+    {
+      "id": "gemini-flash-lite-latest",
+      "name": "Gemini Flash-Lite Latest"
+    },
+  ],
+  "autoclaw": [
+    {
+      "id": "zai_auto",
+      "name": "Zai Auto"
+    },
+    {
+      "id": "zai_auto-fast",
+      "name": "Zai Auto Fast"
+    },
+    {
+      "id": "zai_glm-x-preview",
+      "name": "Zai GLM X Preview"
+    },
+    {
+      "id": "zaicoding_glm-5.3",
+      "name": "Zai Coding GLM 5.3"
+    },
+    {
+      "id": "zai_glm-5.3-flash",
+      "name": "Zai GLM 5.3 Flash"
+    },
+    {
+      "id": "zai_glm-5.3-flashx-legal",
+      "name": "Zai GLM 5.3 Flashx Legal"
+    }
+  ],
   "gemini-web": [
     {
       "id": "gemini-3.1-pro",
@@ -4997,6 +5065,16 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "gpt-6-luna",
       "name": "GPT-6 Luna (1.05M Context)"
+    }
+  ],
+  "atlara": [
+    {
+      "id": "DeepSeek-V4.1-Flash",
+      "name": "DeepSeek V4.1 Flash"
+    },
+    {
+      "id": "GLM-5.3",
+      "name": "GLM 5.3"
     }
   ],
   "amazon-q": [
@@ -8681,6 +8759,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "Qwen/Qwen3-Embedding-8B",
       "name": "Qwen3 Embedding 8B",
       "kind": "embedding"
+    }
+  ],
+  "nodecode": [
+    {
+      "id": "nodecode-cyber-v1",
+      "name": "Cyber v1"
     }
   ],
   "nvidia": [
@@ -13059,6 +13143,20 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "x-ai/grok-4.5",
       "name": "Grok 4.5"
+    }
+  ],
+  "totu-ai": [
+    {
+      "id": "openai/gpt-5",
+      "name": "GPT-5"
+    },
+    {
+      "id": "anthropic/claude-opus-4.8",
+      "name": "Claude Opus 4.8"
+    },
+    {
+      "id": "google/gemini-3.6-flash",
+      "name": "Gemini 3.6 Flash"
     }
   ],
   "trae": [

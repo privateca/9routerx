@@ -29,6 +29,7 @@ type Request struct {
 	Config         *providers.ProviderConfig
 	Provider       string // canonical provider id; provider-scoped wire rules key off it
 	APIKey         string
+	AuthType       string // connection auth mode ("apikey", "oauth"); empty when unknown
 	Body           []byte
 	IsStream       bool
 	ClaudeClient   bool // /v1/messages client: body is Claude Messages, response must be translated back

@@ -117,11 +117,6 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			log.Warn("proxy", "assigned pool is inactive", "pool", connData.ProxyPoolID)
 			return nil, fmt.Errorf("proxy pool %q is assigned but inactive", connData.ProxyPoolID)
 		}
-		proxyURLStr = pool.NextUsableURL()
-		if proxyURLStr == "" {
-			log.Warn("proxy", "assigned pool has no url", "pool", connData.ProxyPoolID)
-			return nil, fmt.Errorf("proxy pool %q is assigned but carries no url", connData.ProxyPoolID)
-		}
 		proxyType = pool.Type
 		strictProxy = pool.StrictProxy
 		// Name the pool for the log line. The lookup already happened, so this
@@ -137,8 +132,19 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 			// — including one added later, and every request an executor builds
 			// itself — leaves through the relay without provider-specific code.
 			// The dial moves; the request keeps the URL it was built for.
+			proxyURLStr = h.relayURLFor(connData, pool)
+			if proxyURLStr == "" {
+				log.Warn("proxy", "assigned pool has no url", "pool", connData.ProxyPoolID)
+				return nil, fmt.Errorf("proxy pool %q is assigned but carries no url", connData.ProxyPoolID)
+			}
 			logProxyOnce(connData.ProxyPoolID, proxyURLStr, proxyType)
 			return h.relayClient(proxyURLStr), nil
+		}
+
+		proxyURLStr = pool.NextUsableURL()
+		if proxyURLStr == "" {
+			log.Warn("proxy", "assigned pool has no url", "pool", connData.ProxyPoolID)
+			return nil, fmt.Errorf("proxy pool %q is assigned but carries no url", connData.ProxyPoolID)
 		}
 	}
 

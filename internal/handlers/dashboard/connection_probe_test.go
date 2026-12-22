@@ -656,3 +656,30 @@ func TestTestConnection_OpencodeQuotaLimit(t *testing.T) {
 		t.Errorf("expected error %q, got %q", errMsg, body["error"])
 	}
 }
+
+// A bound pool whose URLs are all disabled must fail the probe, not fall
+// through to the connection-level proxy or the host's own egress.
+func TestProbeHTTPClientRefusesBoundPoolWithoutUsableURL(t *testing.T) {
+	repo, cleanup := setupProbeTestDB(t)
+	defer cleanup()
+
+	const poolID = "pool-all-disabled"
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO proxyPools (id, isActive, data, createdAt, updatedAt) VALUES (?, 1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		poolID, `{"urls":["http://dead:8080"],"health":{"http://dead:8080":{"disabled":true}}}`,
+	); err != nil {
+		t.Fatalf("insert pool: %v", err)
+	}
+
+	h := NewDashboardHandler(repo)
+	data := connectionProbeData{ProviderSpecificData: map[string]any{
+		"proxyPoolId":            poolID,
+		"connectionProxyEnabled": true,
+		"connectionProxyUrl":     "http://fallback:8080",
+	}}
+
+	client, proxyURL, err := h.probeHTTPClient(data, nil)
+	if err == nil {
+		t.Fatalf("probe fell through to %q (client %v), want a refusal", proxyURL, client)
+	}
+}

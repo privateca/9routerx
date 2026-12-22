@@ -76,6 +76,8 @@ func rsaEncryptBase64(data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	//nolint:staticcheck // qoder upstream client parity: PKCS1v15 adalah protokol endpoint lawas, lihat qoderCosySigPath
+	//lint:ignore SA1019 qoder upstream client parity: PKCS1v15 is the legacy endpoint protocol, see qoderCosySigPath
 	enc, err := rsa.EncryptPKCS1v15(rand.Reader, pub, data)
 	if err != nil {
 		return "", err

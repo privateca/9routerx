@@ -233,6 +233,11 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 
 	if req.IsStream {
 		streamBody := io.ReadCloser(resp.Body)
+		if isOllamaNDJSONResponse(req.Provider, resp.Header) {
+			// Ollama's native stream is NDJSON, not SSE. Relay it as sent:
+			// reframing would invent OpenAI frames the upstream never sent.
+			return relayOllamaNDJSON(w, streamBody, req.ResponseBuf)
+		}
 		if !isEventStreamResponse(resp.Header) {
 			// A 200 that is not an event stream is usually one document, not
 			// a stream. Piping it through the SSE scanner yields zero frames,

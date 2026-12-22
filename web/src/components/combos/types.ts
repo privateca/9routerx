@@ -51,7 +51,10 @@ export const COMBO_STRATEGIES = [
   { value: 'cache-optimized', label: 'Cache-optimized — maximize cached tokens' },
   { value: 'auto', label: 'Auto — 5-factor selection' },
   { value: 'reset-aware', label: 'Reset-aware — prefer quota reset timing' },
-  { value: 'lkgp', label: 'Least-known-good — spread traffic across providers' }
+  { value: 'lkgp', label: 'Least-known-good — spread traffic across providers' },
+  { value: 'freefirst', label: 'Free first — spend free models before paid' },
+  { value: 'freeexpiring', label: 'Free expiring — free quota lost soonest first' },
+  { value: 'freecheapest', label: 'Free then cheapest — cheapest paid after free' }
 ] as const
 
 /**

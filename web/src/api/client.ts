@@ -281,6 +281,30 @@ export interface WebExecCheckResult {
   failures?: WebExecAccountCheck[]
 }
 
+/** One stored web session as the vault lists it (GET /api/sessions). The session material is never sent. */
+export interface StoredSession {
+  provider: string
+  accountId: string
+  createdAt: string
+  lastValidated?: string
+}
+
+/** One distilled memory (GET /api/sessions/memories): topics, never session material. */
+export interface AgentMemory {
+  scope: string
+  account?: string
+  topics: string[]
+  text: string
+  at: string
+}
+
+/** What one distill run did (POST /api/sessions/distill). */
+export interface DistillResult {
+  read: number
+  added: number
+  skipped: number
+}
+
 /** One webhook fan-out destination (FASE 10.4, GET /api/webhooks). */
 export interface WebhookTarget {
   id: string
@@ -1398,8 +1422,11 @@ export function isAuthenticated(): boolean {
   return false
 }
 
-// Helper to get an auth header only when a key was explicitly stored.
-// Dashboard sessions authenticate with the HttpOnly cookie.
+// Dashboard requests authenticate with the HttpOnly session cookie, a
+// dashboard access token, or the local CLI token. The engine API key is kept
+// for /v1 clients and media runners only: sending it on /api calls makes the
+// dashboard middleware refuse management routes (and can lock the UI out of
+// an open install after the first key is created).
 export function isUsableAPIKey(value: string): boolean {
   return /^[!-~]+$/.test(value.trim()) && value.trim().length > 0
 }
@@ -1411,11 +1438,7 @@ export function getStoredAPIKey(): string {
 }
 
 export function getAuthHeaders(): Record<string, string> {
-  const token = getStoredAPIKey()
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  }
+  return { 'Content-Type': 'application/json' }
 }
 
 export function formatApiError(value: unknown, fallback = 'Unknown error'): string {
@@ -1969,6 +1992,13 @@ export const api = {
       method: 'POST',
     }),
 
+  // Agent memory over the stored web sessions: the vault's metadata listing,
+  // the distilled memories, and the explicit distill run. Nothing distills
+  // without the POST.
+  getSessions: () => request<{ sessions: StoredSession[] }>('/api/sessions'),
+  getSessionMemories: () => request<{ memories: AgentMemory[] }>('/api/sessions/memories'),
+  distillSessions: () => request<DistillResult>('/api/sessions/distill', { method: 'POST' }),
+
   // FASE 10.4 webhook fan-out targets: CRUD plus a synchronous test ping. The
   // ping answers 200 with ok=false when the destination itself refused, so the
   // error text is operator feedback rather than a thrown fetch.
@@ -2496,6 +2526,23 @@ export const api = {
   },
   authcodeExchange: (payload: { provider: string; code: string; redirectUri?: string; state?: string; name?: string }) =>
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/authcode/exchange', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  autoclawCaptchaConfig: () =>
+    request<{ enabled: boolean; region?: string; prefix?: string; sceneId?: string }>(
+      '/api/oauth/autoclaw/captcha-config'
+    ),
+  autoclawAuthorize: (redirectUri?: string, captchaProof?: string) => {
+    const q = new URLSearchParams()
+    if (redirectUri) q.set('redirect_uri', redirectUri)
+    if (captchaProof) q.set('captcha_proof', captchaProof)
+    return request<{ url: string; authUrl: string; state: string; redirectUri: string; deviceId: string }>(
+      `/api/oauth/autoclaw/authorize?${q.toString()}`
+    )
+  },
+  autoclawExchange: (payload: { code: string; state?: string; redirectUri?: string; deviceId?: string; name?: string }) =>
+    request<{ status: string; connectionId: string; error?: string }>('/api/oauth/autoclaw/exchange', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

@@ -1,6 +1,6 @@
 # 9RouterX 快速开始（简体中文）
 
-本指南是 [简体中文 README](./README.md) 的补充。完整文档请参阅英文 README 和 [wiki](https://yanstd888.github.io/9routerx/)。
+本指南是 [简体中文 README](./README.md) 的补充。完整文档请参阅英文 README 和 [wiki](https://9routerx.yanstd.dev/)。
 
 ## 环境要求
 

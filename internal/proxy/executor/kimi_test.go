@@ -189,3 +189,44 @@ func TestForwardKimi_NonStreamingResponsesClientIsAggregated(t *testing.T) {
 		t.Errorf("aggregated body must carry upstream text, got %q", rec.Body.String())
 	}
 }
+
+// The platform split only applies to an apikey credential carrying a Moonshot
+// platform key. A Kimi Code key and an OAuth token stay on the coding host even
+// if their value does not look like sk-kimi-.
+func TestForwardKimi_PlatformKeyLane(t *testing.T) {
+	tests := []struct {
+		name     string
+		authType string
+		apiKey   string
+		wantPath string
+	}{
+		{name: "platform key on apikey goes to moonshot", authType: "apikey", apiKey: "sk-platform", wantPath: "/v1/chat/completions"},
+		{name: "kimi code key stays on coding", authType: "apikey", apiKey: "sk-kimi-abc", wantPath: "/coding/v1/chat/completions"},
+		{name: "oauth token never splits", authType: "oauth", apiKey: "opaque-token", wantPath: "/coding/v1/chat/completions"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			probe := newKimiProbe(t, kimiChatReply)
+			old := kimiPlatformBaseURL
+			kimiPlatformBaseURL = probe.server.URL
+			t.Cleanup(func() { kimiPlatformBaseURL = old })
+
+			rec := httptest.NewRecorder()
+			req := &Request{
+				Ctx:      context.Background(),
+				Client:   probe.server.Client(),
+				Config:   kimiTestConfig(probe),
+				APIKey:   tt.apiKey,
+				AuthType: tt.authType,
+				Body:     []byte(`{"model":"kimi-k3","messages":[{"role":"user","content":"hi"}],"stream":true}`),
+				IsStream: true,
+			}
+			if err := ForwardKimi(rec, req); err != nil {
+				t.Fatalf("ForwardKimi: %v", err)
+			}
+			if probe.path != tt.wantPath {
+				t.Fatalf("path = %q, want %q", probe.path, tt.wantPath)
+			}
+		})
+	}
+}

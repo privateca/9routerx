@@ -41,7 +41,7 @@ describe('credential encryption banner contract', () => {
   })
 
   it('links "How to set it" to the README credential-encryption anchor', () => {
-    const anchor = 'https://yanstd888.github.io/9routerx/readme.html#credential-encryption'
+    const anchor = 'https://9routerx.yanstd.dev/readme.html#credential-encryption'
     expect(component).toContain(`href="${anchor}"`)
     expect(component).toContain('rel="noopener noreferrer"')
     // The label goes through t() now, so the English text is the dictionary key

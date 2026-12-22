@@ -6,7 +6,7 @@
 
 ## Apa itu 9RouterX?
 
-9RouterX adalah gateway LLM open-source (MIT) yang Anda jalankan sendiri, ditulis dalam Go. Satu proses melayani Chat Completions yang kompatibel dengan OpenAI, Anthropic Messages, Responses API, embeddings, katalog model, dan chat yang kompatibel dengan Ollama di port `20128`, ditambah server MCP dan rute A2A opsional. Registri berisi **<!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> penyedia AI** bawaan, dan katalog gratis memuat **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). Dashboard Svelte 5 dan database SQLite tertanam di binary yang sama.
+9RouterX adalah gateway LLM open-source (MIT) yang Anda jalankan sendiri, ditulis dalam Go. Satu proses melayani Chat Completions yang kompatibel dengan OpenAI, Anthropic Messages, Responses API, embeddings, katalog model, dan chat yang kompatibel dengan Ollama di port `20128`, ditambah server MCP dan rute A2A opsional. Registri berisi **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> penyedia AI** bawaan, dan katalog gratis memuat **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). Dashboard Svelte 5 dan database SQLite tertanam di binary yang sama.
 
 9RouterX melanjutkan port Go dari [9Router](https://github.com/decolua/9router) dan tetap kompatibel dengan direktori data SQLite-nya. Proyek ini independen, **tidak berafiliasi dengan 9Router, OpenRouter, LiteLLM, maupun OmniRoute**. Anda bertanggung jawab atas ketentuan layanan setiap penyedia.
 
@@ -54,11 +54,11 @@ export OPENAI_BASE_URL="http://127.0.0.1:20128/v1"
 export OPENAI_API_KEY="sk-YOUR-KEY"
 ```
 
-Bila klien gagal tersambung lewat `localhost` (sebagian klien mencoba IPv6 `::1` lebih dulu), pakai `http://127.0.0.1:20128`. Pengaturan per klien: [client setup](https://yanstd888.github.io/9routerx/client-setup.html).
+Bila klien gagal tersambung lewat `localhost` (sebagian klien mencoba IPv6 `::1` lebih dulu), pakai `http://127.0.0.1:20128`. Pengaturan per klien: [client setup](https://9routerx.yanstd.dev/client-setup.html).
 
 ## Penyedia dan Combo (Failover Bertingkat)
 
-Buka **Providers** di dashboard lalu tambahkan koneksi: kunci API, OAuth/langganan, atau model tanpa kunci. **Combo** adalah rantai model yang dicoba berurutan; rantai yang umum adalah **Langganan → Murah → Gratis**. Respons `429` menandai koneksi itu tidak tersedia selama jendela rate limit-nya, dan circuit breaker per upstream menahan trafik sampai probe berhasil. Failover tidak bisa menambah kapasitas: bila semua kandidat terbatas, request gagal atau menunggu reset terdekat. Detail: [Failover & Rate Limits](https://yanstd888.github.io/9routerx/failover-rate-limits.html).
+Buka **Providers** di dashboard lalu tambahkan koneksi: kunci API, OAuth/langganan, atau model tanpa kunci. **Combo** adalah rantai model yang dicoba berurutan; rantai yang umum adalah **Langganan → Murah → Gratis**. Respons `429` menandai koneksi itu tidak tersedia selama jendela rate limit-nya, dan circuit breaker per upstream menahan trafik sampai probe berhasil. Failover tidak bisa menambah kapasitas: bila semua kandidat terbatas, request gagal atau menunggu reset terdekat. Detail: [Failover & Rate Limits](https://9routerx.yanstd.dev/failover-rate-limits.html).
 
 ## Katalog Penyedia AI Gratis & Model Tanpa Kunci
 
@@ -76,15 +76,15 @@ docker run -d --name 9routerx --restart unless-stopped \
   ghcr.io/yanstd888/9routerx:latest
 ```
 
-`HOST=0.0.0.0` wajib: bila `HOST` tidak di-set, gateway hanya mendengarkan `127.0.0.1`, baik native maupun di dalam container (image tidak men-set `HOST`), sehingga port yang dipublikasikan tidak bisa dijangkau. Pindah dari 9Router? Data SQLite yang sama terbawa otomatis; jalankan `9routerx service take-over` dan jangan jalankan keduanya pada file SQLite yang sama. Variabel lingkungan opsional: [Operations](https://yanstd888.github.io/9routerx/operations.html#optional-runtime-environment).
+`HOST=0.0.0.0` wajib: bila `HOST` tidak di-set, gateway hanya mendengarkan `127.0.0.1`, baik native maupun di dalam container (image tidak men-set `HOST`), sehingga port yang dipublikasikan tidak bisa dijangkau. Pindah dari 9Router? Data SQLite yang sama terbawa otomatis; jalankan `9routerx service take-over` dan jangan jalankan keduanya pada file SQLite yang sama. Variabel lingkungan opsional: [Operations](https://9routerx.yanstd.dev/operations.html#optional-runtime-environment).
 
 ## Keamanan
 
-9RouterX mendengarkan loopback `127.0.0.1:20128` secara bawaan. Request klien diautentikasi dengan kunci `sk-...` lokal. Set `ROUTER_MASTER_KEY` (32 byte acak, Base64) agar kredensial penyedia dan sesi browser tersegel; simpan cadangannya, karena kehilangan kunci berarti kredensial harus dimasukkan ulang. Jalur web-cookie (mis. `claude-web`) mati secara bawaan, tidak resmi, dan berisiko terhadap ketentuan layanan penyedia. Lihat [Credential encryption](../../../README.md#credential-encryption) dan [Security](https://yanstd888.github.io/9routerx/security.html).
+9RouterX mendengarkan loopback `127.0.0.1:20128` secara bawaan. Request klien diautentikasi dengan kunci `sk-...` lokal. Set `ROUTER_MASTER_KEY` (32 byte acak, Base64) agar kredensial penyedia dan sesi browser tersegel; simpan cadangannya, karena kehilangan kunci berarti kredensial harus dimasukkan ulang. Jalur web-cookie (mis. `claude-web`) mati secara bawaan, tidak resmi, dan berisiko terhadap ketentuan layanan penyedia. Lihat [Credential encryption](../../../README.md#credential-encryption) dan [Security](https://9routerx.yanstd.dev/security.html).
 
 ## Dokumentasi Lanjutan
 
-- Wiki lengkap: [yanstd888.github.io/9routerx](https://yanstd888.github.io/9routerx/) — [instalasi](https://yanstd888.github.io/9routerx/installation.html), [Token Saver](https://yanstd888.github.io/9routerx/token-saver.html), [Combos](https://yanstd888.github.io/9routerx/combos.html), [FAQ](https://yanstd888.github.io/9routerx/faq.html)
+- Wiki lengkap: [9routerx.yanstd.dev](https://9routerx.yanstd.dev/) — [instalasi](https://9routerx.yanstd.dev/installation.html), [Token Saver](https://9routerx.yanstd.dev/token-saver.html), [Combos](https://9routerx.yanstd.dev/combos.html), [FAQ](https://9routerx.yanstd.dev/faq.html)
 - Panduan singkat: [quickstart.md](quickstart.md)
 - README utama (Inggris): [README.md](../../../README.md)
 - Kontribusi: [CONTRIBUTING.md](../../../CONTRIBUTING.md)

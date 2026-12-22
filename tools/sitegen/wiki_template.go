@@ -75,13 +75,13 @@ var wikiTemplate = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{ .Page.Title }} — 9RouterX Docs</title>
     <meta name="description" content="{{ .Page.Description }}" />
-    <link rel="canonical" href="https://yanstd888.github.io/9routerx/{{ .Page.Slug }}.html" />
+    <link rel="canonical" href="https://9routerx.yanstd.dev/{{ .Page.Slug }}.html" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <!-- Link previews: every wiki page names itself, not the landing. -->
     <meta property="og:site_name" content="9RouterX" />
     <meta property="og:title" content="{{ .Page.Title }} — 9RouterX" />
     <meta property="og:description" content="{{ .Page.Description }}" />
-    <meta property="og:url" content="https://yanstd888.github.io/9routerx/{{ .Page.Slug }}.html" />
+    <meta property="og:url" content="https://9routerx.yanstd.dev/{{ .Page.Slug }}.html" />
     <meta property="og:type" content="article" />
     <meta property="og:image" content="` + ogImageURL + `" />
     <meta property="og:image:alt" content="9RouterX social preview" />

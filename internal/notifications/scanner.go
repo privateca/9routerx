@@ -161,6 +161,21 @@ func (s *ConditionScanner) scanKeys(ctx context.Context, res *ScanResult) error 
 	now := s.now().UTC()
 	today := now.Format("2006-01-02")
 
+	// One batched read for every key with a token quota: the per-key reader
+	// paid three queries and a ledger index scan per row inside the loop. A
+	// failed batch leaves the map empty, which under-reports (no false alert)
+	// exactly like the per-key read did when it errored.
+	var quotaUsage map[string]int
+	var quotaKeys []*models.APIKey
+	for _, k := range keys {
+		if k != nil && k.IsActive == 1 && k.TokenQuota != nil && *k.TokenQuota > 0 {
+			quotaKeys = append(quotaKeys, k)
+		}
+	}
+	if len(quotaKeys) > 0 {
+		quotaUsage, _ = s.repo.GetApiKeyTokenUsageForKeys(ctx, quotaKeys)
+	}
+
 	for _, k := range keys {
 		if k == nil || k.IsActive != 1 {
 			continue
@@ -184,7 +199,7 @@ func (s *ConditionScanner) scanKeys(ctx context.Context, res *ScanResult) error 
 		// 1b. Token Quota
 		if k.TokenQuota != nil && *k.TokenQuota > 0 {
 			quota := *k.TokenQuota
-			used, _ := s.repo.GetApiKeyTokenUsageByID(ctx, k.ID)
+			used := quotaUsage[k.ID]
 			ratio := float64(used) / float64(quota)
 			warnThreshold := 0.90
 			if k.AlertPct > 0 {

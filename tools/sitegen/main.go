@@ -1,6 +1,6 @@
 // 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id
 // Command sitegen renders the project site published at
-// https://yanstd888.github.io/9routerx.
+// https://9routerx.yanstd.dev.
 //
 // The homepage is a pure-design landing page. It used to embed the README —
 // one source could never drift — but the landing grew into the product's front
@@ -166,6 +166,13 @@ func generate(readmePath, assetsDir, outDir, repo string, stats heroStats) error
 	// Listed explicitly like the other assets because -assets is never copied
 	// wholesale — an unlisted file would silently never ship.
 	if err := copyFile(filepath.Join(assetsDir, "llms.txt"), filepath.Join(outDir, "llms.txt")); err != nil {
+		return err
+	}
+
+	// IndexNow key file: search engines fetch /<key>.txt to accept the URL
+	// notifications the deploy job sends after a release. Listed explicitly
+	// because -assets is never copied wholesale.
+	if err := copyFile(filepath.Join(assetsDir, indexNowKeyFile), filepath.Join(outDir, indexNowKeyFile)); err != nil {
 		return err
 	}
 

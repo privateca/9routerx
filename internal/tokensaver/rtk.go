@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -542,6 +543,11 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 		cutIdx := maxChars
 		if idx := strings.LastIndex(curr[:maxChars], "\n"); idx > maxChars/2 {
 			cutIdx = idx
+		}
+		// Snap back to a rune boundary so multibyte text is not cut
+		// mid-rune, which would leave invalid UTF-8 behind.
+		for cutIdx > 0 && cutIdx < len(curr) && !utf8.RuneStart(curr[cutIdx]) {
+			cutIdx--
 		}
 		curr = curr[:cutIdx] + fmt.Sprintf("\n... (output truncated at %d chars)", maxChars)
 		techniques = append(techniques, "char-truncation")

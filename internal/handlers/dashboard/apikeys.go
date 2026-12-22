@@ -422,6 +422,11 @@ func (h *DashboardHandler) HandleDeleteApiKey(w http.ResponseWriter, r *http.Req
 	existing, _ := h.Repo.GetApiKeyByID(id)
 	h.recordAudit(r, AuditActionDeleteKey, id, apiKeyAuditState(existing), nil)
 
+	if existing == nil {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "apiKey not found")
+		return
+	}
+
 	if err := h.Repo.DeleteApiKey(id); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return

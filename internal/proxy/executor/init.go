@@ -9,6 +9,7 @@ func RegisterAll() {
 	// poll), so it cannot use the generic Chat Completions forwarder.
 	Register("replicate", func() Executor { return ForwardReplicate })
 	Register("devin-desktop", func() Executor { return ForwardDevinDesktop })
+	Register("cursor", func() Executor { return ForwardCursor })
 	Register("volcengine-agent-plan", func() Executor { return ForwardOpenAI })
 	Register("volcengine-coding-plan", func() Executor { return ForwardOpenAI })
 	Register("agnes-cn", func() Executor { return ForwardOpenAI })
@@ -38,6 +39,7 @@ func RegisterAll() {
 	Register("sumopod", func() Executor { return ForwardOpenAI })
 	Register("aimlapi", func() Executor { return ForwardOpenAI })
 	Register("martllm", func() Executor { return ForwardOpenAI })
+	Register("subq", func() Executor { return ForwardSubQ })
 	Register("groq", func() Executor { return ForwardOpenAI })
 	Register("nvidia", func() Executor { return ForwardNvidia })
 	Register("conol-web", func() Executor { return ForwardConolWeb })
@@ -221,6 +223,7 @@ func RegisterAll() {
 	Register("nanobanana", func() Executor { return ForwardOpenAI })
 	Register("opencode-go", func() Executor { return ForwardOpencodeGo })
 	Register("opencode-zen", func() Executor { return ForwardOpencodeZen })
+	Register("opendesign", func() Executor { return ForwardOpenDesign })
 	Register("vercel-ai-gateway", func() Executor { return ForwardOpenAI })
 	Register("volcengine-ark", func() Executor { return ForwardOpenAI })
 	Register("xiaomi-mimo", func() Executor { return ForwardOpenAI })
@@ -271,6 +274,8 @@ func RegisterAll() {
 	// but the site answers an anonymous client, so it needs the full executor —
 	// the session tokens, the nested request array and the line stream are not
 	// anything the shared passthrough can express.
+	Register("google-ai-plan", func() Executor { return ForwardGoogleAiPlan })
+	Register("autoclaw", func() Executor { return ForwardAutoclaw })
 	Register("gemini-web", func() Executor { return ForwardGeminiWeb })
 	// grok-web posts to grok.com's conversations/new behind Cloudflare with a
 	// browser Cookie header and answers NDJSON, not an OpenAI stream — the
@@ -314,6 +319,7 @@ func RegisterAll() {
 	Register("bedrock-xai", func() Executor { return ForwardBedrock })
 	Register("azure", func() Executor { return ForwardAzure })
 	Register("command-code", func() Executor { return ForwardCommandCode })
+	Register("commandcode-go", func() Executor { return ForwardCommandCodeGo })
 	Register("commandcode-goat", func() Executor { return ForwardCommandcodeGoat })
 	Register("commandcode", func() Executor { return ForwardCommandcode })
 	Register("qoder", func() Executor { return ForwardQoder })
@@ -332,6 +338,9 @@ func RegisterAll() {
 	Register("sambanova", func() Executor { return ForwardOpenAI })
 	Register("tencent", func() Executor { return ForwardOpenAI })
 	Register("tokenrouter", func() Executor { return ForwardOpenAI })
+	Register("atlara", func() Executor { return ForwardOpenAI })
+	Register("nodecode", func() Executor { return ForwardOpenAI })
+	Register("totu-ai", func() Executor { return ForwardOpenAI })
 	Register("trae", func() Executor { return ForwardTrae })
 	Register("windsurf", func() Executor { return ForwardWindsurf })
 	Register("zed", func() Executor { return ForwardZed })
@@ -342,6 +351,9 @@ func RegisterAll() {
 	Register("nan", func() Executor { return ForwardOpenAI })
 	Register("openadapter", func() Executor { return ForwardOpenAI })
 	Register("freepi", func() Executor { return ForwardFreepi })
+	Register("devin-cli", acpExecutor("devin-cli"))
+	Register("agy-acp", acpExecutor("agy-acp"))
+	Register("opencode-acp", acpExecutor("opencode-acp"))
 	Register("cheapllm", func() Executor { return ForwardOpenAI })
 	Register("powertokens", func() Executor { return ForwardOpenAI })
 	Register("radeon", func() Executor { return ForwardOpenAI })

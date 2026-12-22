@@ -3,6 +3,7 @@ package executor
 
 import (
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -19,5 +20,10 @@ func TestMain(m *testing.M) {
 	os.Setenv("ENABLE_WEB_EXECUTORS", "true")
 	os.Setenv("COMMAND_CODE_VERSION_AUTO", "false")
 	os.Setenv("COMMANDCODE_GOAT_FEED_AUTO", "false")
+	// The Cursor parity fixtures are captured from the Linux IDE. Pin the
+	// wire platform so the byte-for-byte assertions hold on any host.
+	if runtime.GOOS != "linux" {
+		cursorPlatform = "linux"
+	}
 	os.Exit(m.Run())
 }

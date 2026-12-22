@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ import (
 var deviceProviders = []string{
 	"qoder", "qoder-cn", "qoder-team", "kilocode", "megabrain", "workbuddy", "grok-cli", "github", "ghe-copilot", "kiro", "amazon-q", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "muse", "minimax-code", "minimax-code-global", "nous",
-	"glm", "zcode", "freepi",
+	"glm", "zcode", "freepi", "opencode-go", "opencode-zen", "opendesign",
 }
 
 func deviceSupported(p string) bool {
@@ -241,6 +242,10 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 			"interval":                  code.Interval, "expires_in": code.ExpiresIn,
 			"session": map[string]any{"session_id": code.SessionID},
 		}, nil
+	case "opencode-go", "opencode-zen":
+		return opencodeStart(ctx)
+	case "opendesign":
+		return openDesignStart(ctx)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
@@ -595,6 +600,10 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 			t.access, t.refresh, t.expiresIn = result.AccessToken, result.RefreshToken, result.ExpiresIn
 		}
 		err = pollErr
+	case "opencode-go", "opencode-zen":
+		t, err = opencodePoll(ctx, code)
+	case "opendesign":
+		t, err = openDesignPoll(ctx, session, code)
 	default:
 		return t, "error", "unsupported provider"
 	}
@@ -628,8 +637,8 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 		"qoder": "Qoder", "qoder-cn": "Qoder CN", "qoder-team": "Qoder Teams", "kilocode": "KiloCode", "megabrain": "MegaBrain", "workbuddy": "WorkBuddy", "grok-cli": "Grok CLI",
 		"github": "GitHub", "ghe-copilot": "GHE Copilot", "kiro": "Kiro", "amazon-q": "Amazon Q", "kimi": "Kimi", "muse": "Muse",
 		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy",
-		"zcode": "ZCode",
-		"nous":  "Nous Research", "glm": "Zai GLM Coding",
+		"zcode": "ZCode", "opencode-go": "OpenCode Go", "opencode-zen": "OpenCode Zen", "opendesign": "OpenDesign",
+		"nous": "Nous Research", "glm": "Zai GLM Coding",
 	}[provider])
 	id := provider + "-" + shortHash(t.access)
 	dataMap := map[string]any{"apiKey": t.access, "accessToken": t.access}
@@ -710,6 +719,163 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 		}
 	}
 	return savedConn{id, name, email}
+}
+
+// --- opencode: OpenCode Console device grant (RFC 8628), shared by Go and Zen ---
+//
+// Upstream opencode-console.js: JSON (not form) device requests against the
+// Console server, client_id "opencode-cli", then a user/org lookup with the
+// minted bearer token so the connection carries the account and org identity.
+
+const (
+	opencodeServer        = "https://opencode.ai/console"
+	opencodeDeviceCodeURL = opencodeServer + "/auth/device/code"
+	opencodeTokenURL      = opencodeServer + "/auth/device/token"
+	opencodeClientID      = "opencode-cli"
+	opencodeUserAgent     = "opencode/1.18.31"
+	opencodeGrantType     = "urn:ietf:params:oauth:grant-type:device_code"
+)
+
+func opencodeStart(ctx context.Context) (map[string]any, error) {
+	data, status, err := postJSON(ctx, opencodeDeviceCodeURL, map[string]any{
+		"client_id": opencodeClientID, "supports_org_scope": true,
+	}, map[string]string{"User-Agent": opencodeUserAgent})
+	if err != nil {
+		return nil, fmt.Errorf("OpenCode device authorization failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("OpenCode device authorization failed: status %d", status)
+	}
+	deviceCode := strVal(data, "device_code")
+	if deviceCode == "" {
+		return nil, fmt.Errorf("OpenCode device authorization returned no device_code")
+	}
+	verificationURI := opencodeAbsoluteURL(strVal(data, "verification_uri"), opencodeServer)
+	verificationComplete := opencodeAbsoluteURL(strVal(data, "verification_uri_complete"), opencodeServer)
+	if verificationComplete == "" {
+		verificationComplete = verificationURI
+	}
+	return map[string]any{
+		"device_code":               deviceCode,
+		"user_code":                 strVal(data, "user_code"),
+		"verification_uri":          verificationURI,
+		"verification_uri_complete": verificationComplete,
+		"expires_in":                positiveIntOr(data, "expires_in", 600),
+		"interval":                  positiveIntOr(data, "interval", 5),
+		"session":                   map[string]any{},
+	}, nil
+}
+
+func opencodeAbsoluteURL(raw, server string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	base, err := url.Parse(server)
+	if err != nil {
+		return raw
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return base.ResolveReference(ref).String()
+}
+
+func opencodePoll(ctx context.Context, code string) (deviceTokens, error) {
+	var t deviceTokens
+	data, status, err := postJSON(ctx, opencodeTokenURL, map[string]any{
+		"client_id": opencodeClientID, "device_code": code, "grant_type": opencodeGrantType,
+	}, map[string]string{"User-Agent": opencodeUserAgent})
+	if err != nil {
+		return t, err
+	}
+	if msg := strVal(data, "error"); msg != "" {
+		return t, errors.New(msg)
+	}
+	if status != http.StatusOK {
+		return t, fmt.Errorf("OpenCode token exchange failed: status %d", status)
+	}
+	access := strVal(data, "access_token")
+	if access == "" {
+		return t, errors.New("authorization_pending")
+	}
+	t.access = access
+	t.refresh = strVal(data, "refresh_token")
+	t.expiresIn = positiveIntOr(data, "expires_in", 0)
+
+	headers := map[string]string{
+		"Authorization": "Bearer " + access,
+		"User-Agent":    opencodeUserAgent,
+	}
+	var accountID string
+	if user, userStatus, userErr := getJSON(ctx, opencodeServer+"/api/user", headers); userErr == nil && userStatus == http.StatusOK {
+		accountID = strVal(user, "id")
+	}
+	orgID, orgName := "", ""
+	if orgs, orgStatus, orgErr := getJSON(ctx, opencodeServer+"/api/orgs", headers); orgErr == nil && orgStatus == http.StatusOK {
+		orgID = strVal(orgs, "org_id")
+		entries := opencodeOrgEntries(orgs)
+		if orgID == "" && len(entries) > 0 {
+			orgID = entries[0].id
+		}
+		for _, entry := range entries {
+			if entry.id == orgID {
+				orgName = entry.name
+				break
+			}
+		}
+	}
+	t.extra = map[string]any{"authMethod": "oauth", "server": opencodeServer}
+	if accountID != "" {
+		t.extra["accountId"] = accountID
+	}
+	if orgID != "" {
+		t.extra["orgId"] = orgID
+	}
+	if orgName != "" {
+		t.extra["orgName"] = orgName
+	}
+	return t, nil
+}
+
+type opencodeOrg struct{ id, name string }
+
+// opencodeOrgEntries normalizes the Console org list. It accepts the list at
+// the top level or under data, and sorts by name then id so an account with no
+// declared org_id still gets a stable pick instead of map/array order.
+func opencodeOrgEntries(m map[string]any) []opencodeOrg {
+	raw := m["orgs"]
+	if raw == nil {
+		if data, ok := m["data"].(map[string]any); ok {
+			raw = data["orgs"]
+		} else {
+			raw = m["data"]
+		}
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]opencodeOrg, 0, len(list))
+	for _, item := range list {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		id := strVal(entry, "id")
+		if id == "" {
+			continue
+		}
+		out = append(out, opencodeOrg{id: id, name: strVal(entry, "name")})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].name != out[j].name {
+			return out[i].name < out[j].name
+		}
+		return out[i].id < out[j].id
+	})
+	return out
 }
 
 // --- polls ---

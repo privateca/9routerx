@@ -496,12 +496,12 @@ func TestNextURL_SingleURL(t *testing.T) {
 func TestNextURL_RoundRobin(t *testing.T) {
 	pool := &ProxyPool{URLs: []string{"http://a:8080", "http://b:8080", "http://c:8080"}}
 
-	// atomic counter starts at 0, first AddUint64 returns 1: 1%3=1 -> b, 2%3=2 -> c, 3%3=0 -> a, 4%3=1 -> b
+	// The counter starts at 0 and the first pick is the first URL: a, b, c, a.
 	expected := []string{
+		"http://a:8080",
 		"http://b:8080",
 		"http://c:8080",
 		"http://a:8080",
-		"http://b:8080",
 	}
 	for i, want := range expected {
 		if got := pool.NextURL(); got != want {
@@ -1151,5 +1151,36 @@ func TestGetCustomModels_NilAndNonObjectCaps(t *testing.T) {
 	}
 	if cm := byID["odd-caps"]; cm == nil || len(cm.Caps) != 0 || cm.MaxOutput != 16000 {
 		t.Errorf("a non-object caps block should keep the declared output, got %+v", cm)
+	}
+}
+
+// A random-strategy pool must stay random when some URLs are disabled; the
+// filtered path used to fall back to strict round-robin. Round-robin over two
+// usable URLs never repeats back-to-back, a random pick does so almost surely.
+func TestNextUsableURL_KeepsRandomStrategy(t *testing.T) {
+	pool := &ProxyPool{
+		Strategy:     "random",
+		URLs:         []string{"http://a:8080", "http://b:8080", "http://c:8080"},
+		DisabledURLs: map[string]bool{"http://c:8080": true},
+	}
+	seen := map[string]bool{}
+	prev := ""
+	repeated := false
+	for range 200 {
+		got := pool.NextUsableURL()
+		if got != "http://a:8080" && got != "http://b:8080" {
+			t.Fatalf("returned %q, want one of the two usable urls", got)
+		}
+		seen[got] = true
+		if got == prev {
+			repeated = true
+		}
+		prev = got
+	}
+	if len(seen) != 2 {
+		t.Fatalf("random strategy never selected both usable urls: %v", seen)
+	}
+	if !repeated {
+		t.Fatal("random strategy with a disabled url behaved like round-robin: no back-to-back repeat in 200 draws")
 	}
 }

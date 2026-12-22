@@ -22,6 +22,7 @@ import (
 	"9routerx/proxy/internal/freeresilience"
 	"9routerx/proxy/internal/handlers/chat"
 	"9routerx/proxy/internal/handlers/dashboard"
+	"9routerx/proxy/internal/handoff"
 	appLog "9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/mcpserver"
 	"9routerx/proxy/internal/notifications"
@@ -290,7 +291,31 @@ func ProvideServer(p ServerParams) *http.Server {
 			log.Printf("9RouterX Proxy (%s) starting on port %d", updater.CurrentVersion, p.Config.Port)
 
 			go func() {
-				if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				// With the handoff opted in, the listener is created here so a
+				// copy can stay open across the next restart; a socket taken
+				// from the process before is served on directly, so the port
+				// never closes between them.
+				var err error
+				switch ln := handoff.ServeListener(); {
+				case ln != nil:
+					if holdErr := handoff.Hold(ln); holdErr != nil {
+						log.Printf("[handoff] cannot keep the taken socket: %v", holdErr)
+					}
+					err = server.Serve(ln)
+				case handoff.Active():
+					var lc net.ListenConfig
+					ln, lerr := lc.Listen(context.Background(), "tcp", addr)
+					if lerr != nil {
+						log.Fatalf("Server failed: %v", lerr)
+					}
+					if holdErr := handoff.Hold(ln); holdErr != nil {
+						log.Printf("[handoff] cannot keep the socket for a restart: %v", holdErr)
+					}
+					err = server.Serve(ln)
+				default:
+					err = server.ListenAndServe()
+				}
+				if err != nil && err != http.ErrServerClosed {
 					log.Fatalf("Server failed: %v", err)
 				}
 			}()

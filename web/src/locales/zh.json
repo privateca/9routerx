@@ -2883,5 +2883,6 @@
   "Backups now include provider credentials in encrypted form. Restoring them needs the source machine key (set as ROUTER_MASTER_KEY_PREVIOUS) or a matching destination key.": "备份现在以加密形式包含提供商凭据。恢复需要来源机器的密钥（设为 ROUTER_MASTER_KEY_PREVIOUS）或匹配的目标密钥。",
   "Some credentials are still encrypted with another machine's key. Set that machine's ROUTER_MASTER_KEY, restore again, then re-seal from the vault page.": "部分凭据仍使用另一台机器的密钥加密。设置该机器的 ROUTER_MASTER_KEY，重新恢复，然后从保险库页面重新密封。",
   "Credentials are currently plaintext. Set ROUTER_MASTER_KEY, then re-seal from the vault page.": "凭据当前为明文。设置 ROUTER_MASTER_KEY，然后从保险库页面重新密封。",
+  "SSO login is not supported in this build": "此版本不支持 SSO 登录",
   "Dismiss": "关闭"
 }

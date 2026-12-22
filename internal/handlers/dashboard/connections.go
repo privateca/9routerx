@@ -490,6 +490,44 @@ func (h *DashboardHandler) normalizeProxyPoolIDs(raw any) ([]string, error) {
 	return out, nil
 }
 
+// validateConnectionBaseURL applies the probe path's SSRF rule to the
+// baseUrl(s) about to be stored on a connection: cloud metadata is always
+// refused, and private or loopback targets only under the operator's existing
+// opt-ins (or a dashboard request from the same machine). Keeping this helper
+// next to the probe check means create, update and probe share one rule.
+func validateConnectionBaseURL(r *http.Request, data string) error {
+	if strings.TrimSpace(data) == "" {
+		return nil
+	}
+	var payload map[string]any
+	if json.Unmarshal([]byte(data), &payload) != nil {
+		// A legacy opaque data string is stored verbatim; it has no
+		// parseable baseUrl for the resolver to use.
+		return nil
+	}
+	var baseURLs []string
+	collect := func(v any) {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			baseURLs = append(baseURLs, strings.TrimSpace(s))
+		}
+	}
+	collect(payload["baseUrl"])
+	if psd, ok := payload["providerSpecificData"].(map[string]any); ok {
+		collect(psd["baseUrl"])
+	}
+	for _, baseURL := range baseURLs {
+		if handlerutil.IsCloudMetadataURL(r.Context(), baseURL) {
+			return errors.New("base URL is not allowed")
+		}
+		if !probeAllowLocal(r) {
+			if err := handlerutil.AssertPublicURL(baseURL); err != nil {
+				return errors.New("base URL is not allowed")
+			}
+		}
+	}
+	return nil
+}
+
 // isCompatibleNodeProviderID reports whether providerID names a custom
 // provider node rather than a registry provider.
 func isCompatibleNodeProviderID(providerID string) bool {
@@ -634,6 +672,11 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 			return
 		}
 		dataStr = string(encoded)
+	}
+
+	if err := validateConnectionBaseURL(r, dataStr); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	// preserveUnmentionedProxyPool keeps a stored proxy-pool binding when the
@@ -1001,6 +1044,11 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 		if b, err := json.Marshal(dataMap); err == nil {
 			dataStr = string(b)
 		}
+	}
+
+	if err := validateConnectionBaseURL(r, dataStr); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	// Write-ahead audit: before carries the stored row's identity, after names
@@ -1655,6 +1703,9 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		}
 		if conn.Provider == "aimlapi" {
 			items = providers.FilterAimlapiChatModels(items)
+		}
+		if conn.Provider == "subq" {
+			items = providers.FilterSubqChatModels(items)
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 			"provider":     conn.Provider,

@@ -40,7 +40,7 @@
         )}
       </p>
       <a
-        href="https://yanstd888.github.io/9routerx/readme.html#credential-encryption"
+        href="https://9routerx.yanstd.dev/readme.html#credential-encryption"
         target="_blank"
         rel="noopener noreferrer"
         class="mt-1 inline-flex min-h-11 items-center underline underline-offset-2 hover:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"

@@ -110,6 +110,31 @@ func TestClearConnectionRateLimit_KeepsModelLocks(t *testing.T) {
 	}
 }
 
+// The in-memory readers must agree with the repo methods that hit the row:
+// the fallback hot path now parses the already-loaded data blob instead of
+// re-selecting the connection, and a drift between the two would silently
+// skip a healthy account or retry a locked one.
+func TestConnectionReadersMatchRepoQueries(t *testing.T) {
+	repo, cleanup := setupHealthConnTestDB(t)
+	defer cleanup()
+	insertTestConn(t, repo)
+
+	if err := repo.LockConnectionModel("conn-1", "gpt-4", 600, 3); err != nil {
+		t.Fatalf("LockConnectionModel: %v", err)
+	}
+	data := readConnData(t, repo, "conn-1")
+
+	for _, model := range []string{"gpt-4", "gpt-5"} {
+		want, err := repo.IsConnectionModelLocked("conn-1", model)
+		if err != nil {
+			t.Fatalf("IsConnectionModelLocked(%s): %v", model, err)
+		}
+		if got := ConnectionModelLocked(data, model); got != want {
+			t.Errorf("ConnectionModelLocked(%s) = %v, repo query says %v", model, got, want)
+		}
+	}
+}
+
 // A malformed or absent field must never take routing down: the selector
 // treats "cannot tell" as "not in cooldown".
 func TestConnectionCooldownUntil_FailsOpen(t *testing.T) {

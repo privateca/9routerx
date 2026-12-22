@@ -64,6 +64,9 @@ func (a opencodeAdapter) Reset(opts Options) (Result, error) {
 		edits = append(edits, Edit{KeyPath: []string{"agent", "explorer", "mode"}, Delete: true})
 	}
 	edits = append(edits, Edit{KeyPath: []string{"agent", "explorer"}, Delete: true})
+	for _, s := range opts.MCPServers {
+		edits = append(edits, Edit{KeyPath: []string{"mcp", s.Name}, Delete: true})
+	}
 	return applyPlans([]FilePlan{{File: paths.Files[0], Edits: edits}}, nil)
 }
 
@@ -103,6 +106,7 @@ func opencodeApplyEdits(opts Options) ([]Edit, error) {
 	edits := []Edit{
 		{KeyPath: []string{"provider", opencodeProviderKey}, ValueJSON: provider, CreateIfMissing: true},
 	}
+	edits = append(edits, opencodeMCPEdits(opts.MCPServers)...)
 	if opts.Model != "" {
 		edits = append(edits, Edit{
 			KeyPath:         []string{"model"},
@@ -116,6 +120,31 @@ func opencodeApplyEdits(opts Options) ([]Edit, error) {
 		)
 	}
 	return edits, nil
+}
+
+// opencodeMCPEdits writes each library definition under mcp.<name>.
+// opencode's local-server shape takes the command and its arguments as one
+// array, and the environment under "environment", not "env".
+func opencodeMCPEdits(servers []MCPServer) []Edit {
+	edits := make([]Edit, 0, len(servers))
+	for _, s := range servers {
+		cmd := make([]string, 0, len(s.Args)+1)
+		cmd = append(cmd, jsonString(s.Command))
+		for _, a := range s.Args {
+			cmd = append(cmd, jsonString(a))
+		}
+		obj := `{"type": "local", "command": [` + strings.Join(cmd, ", ") + `]`
+		if len(s.Env) > 0 {
+			obj += `, "environment": ` + jsonStringMap(s.Env)
+		}
+		obj += `, "enabled": true}`
+		edits = append(edits, Edit{
+			KeyPath:         []string{"mcp", s.Name},
+			ValueJSON:       obj,
+			CreateIfMissing: true,
+		})
+	}
+	return edits
 }
 
 // jsonString renders a Go string as a JSON string literal.

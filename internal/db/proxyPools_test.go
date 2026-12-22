@@ -2,9 +2,25 @@
 package db
 
 import (
+	"database/sql"
 	json "encoding/json/v2"
 	"testing"
 )
+
+// proxyPoolsTable creates the dashboard-owned proxyPools table in a test DB.
+func proxyPoolsTable(t *testing.T, database *sql.DB) {
+	t.Helper()
+	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS proxyPools (
+		id TEXT PRIMARY KEY,
+		isActive INTEGER DEFAULT 1,
+		testStatus TEXT,
+		data TEXT NOT NULL,
+		createdAt TEXT NOT NULL,
+		updatedAt TEXT NOT NULL
+	);`); err != nil {
+		t.Fatalf("create proxyPools: %v", err)
+	}
+}
 
 // TestInsertProxyPool_DataShape verifies InsertProxyPool writes the proxyPools
 // row with the same data JSON shape and values the Next.js dashboard stores, so
@@ -161,5 +177,153 @@ func TestProxyPool_IsEdgeRelay(t *testing.T) {
 				t.Errorf("IsEdgeRelay() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// A pool row changed by another writer (the dashboard shares the database) must
+// be visible on the next read. Caching the parsed object hid it until restart.
+func TestGetProxyPool_ReadsFreshRow(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	proxyPoolsTable(t, database)
+	repo := NewRepo(database)
+
+	pool, err := repo.InsertProxyPool(ProxyPoolData{Name: "p", ProxyURL: "http://a:8080", Type: "http"})
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	id := pool["id"].(string)
+	if _, err := repo.GetProxyPool(id); err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+
+	if _, err := database.Exec(`UPDATE proxyPools SET data = ? WHERE id = ?`,
+		`{"name":"p","urls":["http://b:8080"],"type":"http"}`, id); err != nil {
+		t.Fatalf("external update: %v", err)
+	}
+
+	got, err := repo.GetProxyPool(id)
+	if err != nil {
+		t.Fatalf("second read: %v", err)
+	}
+	if len(got.URLs) != 1 || got.URLs[0] != "http://b:8080" {
+		t.Fatalf("second read URLs = %v, want the externally written [http://b:8080]", got.URLs)
+	}
+}
+
+// The pool value belongs to one database. Cached package-wide by id alone, a
+// Repo over a second database answered with the first one's pool.
+func TestGetProxyPool_IsScopedToItsDatabase(t *testing.T) {
+	first, cleanupFirst := setupTestDB(t)
+	defer cleanupFirst()
+	second, cleanupSecond := setupTestDB(t)
+	defer cleanupSecond()
+	for _, d := range []*sql.DB{first, second} {
+		proxyPoolsTable(t, d)
+	}
+	for d, u := range map[*sql.DB]string{first: "http://a:8080", second: "http://b:8080"} {
+		if _, err := d.Exec(`INSERT INTO proxyPools (id, data, isActive, createdAt, updatedAt) VALUES (?, ?, 1, ?, ?)`,
+			"shared", `{"name":"p","urls":["`+u+`"],"type":"http"}`, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); err != nil {
+			t.Fatalf("insert %s: %v", u, err)
+		}
+	}
+
+	if got, err := NewRepo(first).GetProxyPool("shared"); err != nil || got.URLs[0] != "http://a:8080" {
+		t.Fatalf("first db = %v, %v; want http://a:8080", got, err)
+	}
+	got, err := NewRepo(second).GetProxyPool("shared")
+	if err != nil {
+		t.Fatalf("second db: %v", err)
+	}
+	if len(got.URLs) != 1 || got.URLs[0] != "http://b:8080" {
+		t.Fatalf("second db URLs = %v, want [http://b:8080] from its own row", got.URLs)
+	}
+}
+
+// Reading fresh rows must not reset round-robin: the cursor is shared per pool,
+// not carried by the cached object.
+func TestGetProxyPool_KeepsRotationAcrossReads(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	proxyPoolsTable(t, database)
+	repo := NewRepo(database)
+
+	pool, err := repo.InsertProxyPool(ProxyPoolData{Name: "p", ProxyURL: "http://a:8080", Type: "http"})
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	id := pool["id"].(string)
+	if err := repo.UpdateProxyPool(id, map[string]any{"urls": []string{"http://a:8080", "http://b:8080", "http://c:8080"}}); err != nil {
+		t.Fatalf("set urls: %v", err)
+	}
+
+	seen := map[string]int{}
+	for range 6 {
+		p, err := repo.GetProxyPool(id)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		seen[p.NextURL()]++
+	}
+	for _, u := range []string{"http://a:8080", "http://b:8080", "http://c:8080"} {
+		if seen[u] != 2 {
+			t.Fatalf("rotation = %v, want each url twice", seen)
+		}
+	}
+}
+
+// The dashboard reads a fresh pool row per probe; its cursor must survive that
+// read like the production cursor does, or every probe tests the first URL.
+func TestGetProxyPool_ProbeCursorSurvivesReads(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	proxyPoolsTable(t, database)
+	repo := NewRepo(database)
+
+	pool, err := repo.InsertProxyPool(ProxyPoolData{Name: "p", ProxyURL: "http://a:8080", Type: "http"})
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	id := pool["id"].(string)
+	if err := repo.UpdateProxyPool(id, map[string]any{"urls": []string{"http://a:8080", "http://b:8080"}}); err != nil {
+		t.Fatalf("set urls: %v", err)
+	}
+
+	first, err := repo.GetProxyPool(id)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got := first.NextProbeURL(); got != "http://a:8080" {
+		t.Fatalf("first probe = %q, want http://a:8080", got)
+	}
+	second, err := repo.GetProxyPool(id)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got := second.NextProbeURL(); got == "http://a:8080" {
+		t.Fatalf("probe cursor reset across reads: got %q again", got)
+	}
+}
+
+// The registry key must identify the database by weak identity: two keys built
+// from the same handle are equal (so rotation and deletion agree), yet the key
+// does not own the handle.
+func TestPoolRotationKeyUsesWeakDBIdentity(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	k1 := newPoolRotationKey(database, "pool-1")
+	k2 := newPoolRotationKey(database, "pool-1")
+	if k1 != k2 {
+		t.Fatal("keys for the same database and pool differ")
+	}
+	if k1.db.Value() != database {
+		t.Fatal("key lost the database while it is still alive")
+	}
+	proxyPoolRotations.Store(k1, new(poolRotation))
+	defer proxyPoolRotations.Delete(k1)
+	proxyPoolRotations.Delete(k2)
+	if _, ok := proxyPoolRotations.Load(k1); ok {
+		t.Fatal("deleting a key built from the same handle left the entry behind")
 	}
 }

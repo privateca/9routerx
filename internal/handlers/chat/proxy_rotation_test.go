@@ -305,3 +305,28 @@ func TestComboLockRetryable_OpencodeFreeUsageLimitDoesNotLock(t *testing.T) {
 		t.Errorf("expected conn-open to be excluded after a genuine 429, got %v", excludeIDs2)
 	}
 }
+
+// A pool whose every URL the health sweeper disabled cannot serve traffic.
+// Rotation used to select it anyway, and the single-pool resolver then failed
+// the whole request instead of using the next pool.
+func TestResolveProviderProxyPoolID_SkipsPoolWithOnlyDisabledURLs(t *testing.T) {
+	repo := poolRotationDB(t, `{"providerStrategies": {"opencode": {"rotateStrategy": "round-robin"}}}`)
+	ids := insertPools(t, repo, 2)
+	dead := []string{"http://dead-1:8080", "http://dead-2:8080"}
+	if err := repo.UpdateProxyPool(ids[1], map[string]any{
+		"urls": dead,
+		"health": map[string]any{
+			dead[0]: map[string]any{"disabled": true},
+			dead[1]: map[string]any{"disabled": true},
+		},
+	}); err != nil {
+		t.Fatalf("disable pool urls: %v", err)
+	}
+
+	h := NewChatHandler(repo)
+	for i := range 6 {
+		if got := h.ResolveProviderProxyPoolID("opencode"); got != ids[0] {
+			t.Fatalf("call %d: got %q, want the only pool with a usable url %q", i, got, ids[0])
+		}
+	}
+}

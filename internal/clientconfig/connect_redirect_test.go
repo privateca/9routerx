@@ -334,7 +334,11 @@ func TestConnectRedirect_RejectsBodyCredentialReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
-	if _, err := client.Do(req); err == nil {
+	resp, err := client.Do(req)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil {
 		t.Fatal("cross-origin redirect with a credential body was allowed")
 	} else if !errors.Is(err, ErrRedirectCrossOrigin) {
 		t.Fatalf("err = %v, want ErrRedirectCrossOrigin", err)

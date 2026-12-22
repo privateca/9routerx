@@ -255,6 +255,7 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/routing-explain", dashH.HandleGetRoutingExplain)
 	r.Get("/api/savings/summary", dashH.HandleGetSavingsSummary)
 	r.Get("/api/burn-rate", dashH.HandleGetBurnRate)
+	r.Get("/api/tune", dashH.HandleTuneAdvice)
 	r.Get("/api/settings/history", dashH.HandleGetSettingsHistory)
 	r.Post("/api/settings/history/{id}/rollback", dashH.HandleRollbackSettingsKey)
 	r.Post("/api/plans/{id}/apply-keys", dashH.HandleApplyPlanToKeys)
@@ -412,6 +413,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/settings", dashH.HandleGetSettings)
 	r.Put("/api/settings", dashH.HandleUpdateSettings)
 	r.Patch("/api/settings", dashH.HandleUpdateSettings)
+
+	// Two-factor state for the signed-in dashboard user. Not admin-only:
+	// every scope may inspect its own factor, and enroll/disable verify it.
+	r.Get("/api/totp/status", dashH.HandleTOTPStatus)
+	r.Post("/api/totp/enroll/start", dashH.HandleTOTPEnrollStart)
+	r.Post("/api/totp/enroll/verify", dashH.HandleTOTPEnrollVerify)
+	r.Post("/api/totp/disable", dashH.HandleTOTPDisable)
 	r.Put("/api/settings/freemilk-toggle", dashH.HandleToggleFreeMilk)
 	r.Put("/settings", dashH.HandleUpdateSettings)
 	r.Patch("/settings", dashH.HandleUpdateSettings)
@@ -441,6 +449,13 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/webexec", dashH.HandleGetWebExec)
 	r.Put("/api/webexec/{provider}/toggle", dashH.HandleToggleWebExec)
 	r.Post("/api/webexec/{provider}/test", dashH.HandleTestWebExec)
+
+	// Agent memory over the same session vault: list the stored sessions,
+	// read the distilled memories, and run a distill on request. Nothing
+	// distills without the explicit call.
+	r.Get("/api/sessions", dashH.HandleSessions)
+	r.Get("/api/sessions/memories", dashH.HandleSessionMemories)
+	r.Post("/api/sessions/distill", dashH.HandleDistillSessions)
 
 	// Token saver testing benches & filter catalog
 	r.Get("/api/tokensaver/rtk/filters", dashH.HandleGetRTKFilters)
@@ -573,6 +588,14 @@ func mountOAuthRoutes(r interface {
 	r.Get("/api/oauth/kiro/auto-import", oauthH.HandleKiroAutoImport)
 	r.Post("/api/oauth/kiro/api-key", oauthH.HandleKiroAPIKey)
 	r.Post("/api/oauth/codex/bulk-import", oauthH.HandleOAuthCodexBulkImport)
+	r.Get("/api/oauth/commandcode/auto-import", oauthH.HandleCommandcodeAutoImport)
+	r.Get("/api/oauth/commandcode-go/authorize", oauthH.HandleCommandCodeGoAuthorize)
+	r.Post("/api/oauth/commandcode-go/exchange", oauthH.HandleCommandCodeGoExchange)
+	r.Get("/api/oauth/google-ai-plan/authorize", oauthH.HandleGoogleAiPlanAuthorize)
+	r.Post("/api/oauth/google-ai-plan/exchange", oauthH.HandleGoogleAiPlanExchange)
+	r.Get("/api/oauth/autoclaw/authorize", oauthH.HandleAutoclawAuthorize)
+	r.Get("/api/oauth/autoclaw/captcha-config", oauthH.HandleAutoclawCaptchaConfig)
+	r.Post("/api/oauth/autoclaw/exchange", oauthH.HandleAutoclawExchange)
 	r.Post("/api/oauth/grok-cli/bulk-import", oauthH.HandleOAuthGrokCliBulkImport)
 	r.Post("/api/oauth/freebuff/initiate", oauthH.HandleFreebuffInitiate)
 	r.Post("/api/oauth/freebuff/poll", oauthH.HandleFreebuffPoll)
@@ -840,6 +863,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	// Usage dashboard reads, so the ceiling and the dashboard cannot disagree
 	// about what a key has spent.
 	rateLimiter.SetBudgetReader(repo)
+	rateLimiter.SetBudgetConnections(repo)
 	// The fallback itself is read per request, so an operator can raise or drop
 	// a global default without a restart. Only the window, which the live
 	// windows already depend on, is pinned at boot.

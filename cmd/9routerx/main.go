@@ -22,6 +22,7 @@ import (
 	"9routerx/proxy/internal/daemon"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlers/dashboard"
+	"9routerx/proxy/internal/handoff"
 	"9routerx/proxy/internal/shutdown"
 	"9routerx/proxy/internal/updater"
 )
@@ -347,6 +348,23 @@ func runServer(cCtx *cli.Context) error {
 
 	cliParams := app.NewCLIParams(cCtx)
 
+	// A process started to replace one mid-update can inherit its listening
+	// socket, so the port never closes between them. Opt-in, and only where
+	// the handoff exists; without it this is the same boot as before.
+	var taken *handoff.Taken
+	if handoff.Active() {
+		exe, exeErr := os.Executable()
+		if exeErr != nil {
+			log.Printf("[handoff] cannot locate this binary: %v", exeErr)
+		} else if t, takeErr := handoff.Take(config.ResolveDataDir(), exe, handoff.Hello{PID: os.Getpid(), Version: updater.CurrentVersion}, 5*time.Second); takeErr != nil {
+			log.Printf("[handoff] taking the socket failed, starting fresh: %v", takeErr)
+		} else if t != nil {
+			taken = t
+			handoff.SetServeListener(t.Listener)
+		}
+	}
+	defer handoff.CloseHeld()
+
 	fxApp := fx.New(
 		app.AppModule,
 		fx.Replace(cliParams),
@@ -357,6 +375,13 @@ func runServer(cCtx *cli.Context) error {
 	defer cancel()
 	if err := fxApp.Start(startCtx); err != nil {
 		return err
+	}
+	// The gateway serves on the taken socket now; the process before may let
+	// go of its copy.
+	if taken != nil {
+		if ackErr := taken.Ack(); ackErr != nil {
+			log.Printf("[handoff] the process before didn't hear the ack: %v", ackErr)
+		}
 	}
 
 	signals := make(chan os.Signal, 2)

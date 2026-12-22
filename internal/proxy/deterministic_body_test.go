@@ -54,6 +54,26 @@ func TestCanonicalChatBody_NonChatBypassed(t *testing.T) {
 	}
 }
 
+func TestCanonicalChatBody_KeepsStrictValidation(t *testing.T) {
+	// json/v2 rejects these inputs, so the original bytes must survive: a
+	// rewriter that accepted them would silently change which duplicate key
+	// wins upstream and would corrupt non-UTF-8 content.
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"duplicate object names", "{\"model\":\"a\",\"model\":\"b\",\"messages\":[]}"},
+		{"invalid utf-8", "{\"model\":\"a\",\"messages\":[{\"role\":\"user\",\"content\":\"\xff\"}]}"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := canonicalChatBody([]byte(tt.body)); string(got) != tt.body {
+				t.Fatalf("must pass through byte-identical, got: %q", got)
+			}
+		})
+	}
+}
+
 func TestCanonicalChatBody_SemanticEquivalence(t *testing.T) {
 	body := []byte(`{"stream":true,"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}]}`)
 	out := canonicalChatBody(body)
@@ -63,5 +83,30 @@ func TestCanonicalChatBody_SemanticEquivalence(t *testing.T) {
 	// messages array order preserved (arrays must not be sorted)
 	if idxMsg := strings.Index(string(out), `"messages"`); idxMsg == -1 {
 		t.Fatalf("messages missing: %s", out)
+	}
+}
+
+func TestCanonicalChatBody_StrictJSONPassesThroughUnchanged(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"duplicate member names", `{"model":"a","model":"b","messages":[]}`},
+		{"invalid utf-8", "{\"model\":\"a\",\"messages\":[{\"role\":\"user\",\"content\":\"\xff\"}]}"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := canonicalChatBody([]byte(tt.body)); string(got) != tt.body {
+				t.Fatalf("strict-invalid chat body must pass through byte-identical:\n in: %q\nout: %q", tt.body, got)
+			}
+		})
+	}
+}
+
+func TestCanonicalChatBody_PreservesLargeIntegers(t *testing.T) {
+	body := []byte(`{"model":"subq-savant-1.4","messages":[{"role":"user","content":"hi"}],"span_id":9007199254740993}`)
+	out := canonicalChatBody(body)
+	if !strings.Contains(string(out), `"span_id":9007199254740993`) {
+		t.Fatalf("large integer rounded by canonicalizer: %s", out)
 	}
 }

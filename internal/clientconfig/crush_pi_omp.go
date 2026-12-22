@@ -45,9 +45,26 @@ func (a crushAdapter) Plan(opts Options) ([]FilePlan, error) {
 		`, "context_window": ` + strconv.Itoa(crushContextWindowFor(opts)) + `}]`
 	obj := `{"type": "openai-compat", "base_url": ` + jsonString(withV1(opts.BaseURL)) +
 		`, "api_key": ` + jsonString(opts.APIKey) + `, "models": ` + models + `}`
-	return []FilePlan{{File: paths.Files[0], Edits: []Edit{{
+	edits := []Edit{{
 		KeyPath: []string{"providers", providerTableKey}, ValueJSON: obj, CreateIfMissing: true,
-	}}}}, nil
+	}}
+	edits = append(edits, crushMCPEdits(opts.MCPServers)...)
+	return []FilePlan{{File: paths.Files[0], Edits: edits}}, nil
+}
+
+// crushMCPEdits writes each library definition under mcp.<name>, the section
+// crush reads its MCP servers from. "type" is what tells crush the entry is a
+// local command rather than a URL.
+func crushMCPEdits(servers []MCPServer) []Edit {
+	edits := make([]Edit, 0, len(servers))
+	for _, s := range servers {
+		edits = append(edits, Edit{
+			KeyPath:         []string{"mcp", s.Name},
+			ValueJSON:       `{"type": "stdio", ` + mcpFields(s) + `}`,
+			CreateIfMissing: true,
+		})
+	}
+	return edits
 }
 
 func (a crushAdapter) Apply(opts Options) (Result, error) {
@@ -65,9 +82,13 @@ func (a crushAdapter) Reset(opts Options) (Result, error) {
 	}
 	// crush empties `providers` but keeps the file: §7.1 records that reading
 	// it as one of the delete-file clients is a misreading of §6.
-	return applyPlans([]FilePlan{{File: paths.Files[0], Edits: []Edit{
+	edits := []Edit{
 		{KeyPath: []string{"providers", providerTableKey}, Delete: true},
-	}}}, nil)
+	}
+	for _, s := range opts.MCPServers {
+		edits = append(edits, Edit{KeyPath: []string{"mcp", s.Name}, Delete: true})
+	}
+	return applyPlans([]FilePlan{{File: paths.Files[0], Edits: edits}}, nil)
 }
 
 // pi merges into providers["9router"] rather than replacing it (§3.8): the

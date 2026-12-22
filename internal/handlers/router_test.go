@@ -171,6 +171,37 @@ func TestSetupServerRouter_PprofAuthenticated(t *testing.T) {
 	}
 }
 
+func TestSetupServerRouter_MetricsHasBootstrapGauges(t *testing.T) {
+	t.Setenv("JWT_SECRET", "router-test-secret")
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	r := chi.NewRouter()
+	SetupServerRouter(r, db.NewRepo(database), nil)
+
+	token, err := auth.Sign("router-test-secret", time.Now())
+	if err != nil {
+		t.Fatalf("sign session token: %v", err)
+	}
+	req := httptest.NewRequest("GET", "/api/metrics", nil)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/metrics = %d, want 200 (body %q)", w.Code, w.Body.String())
+	}
+	// A registry with no child yet renders an empty body. Operators scraping
+	// from process start must still see that the process is alive and which
+	// build it is, so both gauges are registered before the first request.
+	body := w.Body.String()
+	for _, want := range []string{"routerx_uptime_seconds", `routerx_build_info{version="`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/api/metrics body is missing %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestSetupServerRouter_PprofDisabledByDefault(t *testing.T) {
 	t.Setenv("PPROF_ENABLED", "false")
 	t.Setenv("JWT_SECRET", "router-test-secret")
@@ -430,6 +461,49 @@ func TestSetupServerRouter_CLIToolsStatusIsADashboardRead(t *testing.T) {
 	}
 	if !strings.Contains(sessRec.Body.String(), "claude") {
 		t.Errorf("expected a per-tool status map, got %s", sessRec.Body.String())
+	}
+}
+
+// TestSetupServerRouter_TOTPRoutesAreLive guards the production route table:
+// the four TOTP endpoints must sit behind login (401 anonymous, never 404) and
+// the status read must answer for a signed-in session.
+func TestSetupServerRouter_TOTPRoutesAreLive(t *testing.T) {
+	t.Setenv("JWT_SECRET", "router-test-secret")
+
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := db.NewRepo(database)
+	r := chi.NewRouter()
+	SetupServerRouter(r, repo, nil)
+
+	cases := []struct{ method, path string }{
+		{http.MethodGet, "/api/totp/status"},
+		{http.MethodPost, "/api/totp/enroll/start"},
+		{http.MethodPost, "/api/totp/enroll/verify"},
+		{http.MethodPost, "/api/totp/disable"},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("anonymous %s %s = %d, want 401 (registered behind login)", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	token, err := auth.Sign("router-test-secret", time.Now())
+	if err != nil {
+		t.Fatalf("sign session token: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/totp/status", nil)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("session GET /api/totp/status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "enabled") {
+		t.Errorf("expected TOTP status shape, got %s", rec.Body.String())
 	}
 }
 

@@ -59,11 +59,12 @@ describe('dashboard API authentication and errors', () => {
     expect(getAuthHeaders()).toEqual({ 'Content-Type': 'application/json' })
   })
 
-  it('uses an explicitly stored API key', () => {
+  it('never sends the stored engine key on dashboard requests', () => {
     localStorage.setItem('9routerx_key', 'sk-test')
 
     try {
-      expect(getAuthHeaders().Authorization).toBe('Bearer sk-test')
+      expect(getStoredAPIKey()).toBe('sk-test')
+      expect(getAuthHeaders()).toEqual({ 'Content-Type': 'application/json' })
     } finally {
       localStorage.removeItem('9routerx_key')
     }
@@ -88,7 +89,6 @@ describe('dashboard API authentication and errors', () => {
     localStorage.setItem('9routerx_key', ' sk-test-123 ')
     try {
       expect(getStoredAPIKey()).toBe('sk-test-123')
-      expect(getAuthHeaders().Authorization).toBe('Bearer sk-test-123')
     } finally {
       localStorage.removeItem('9routerx_key')
     }

@@ -1,6 +1,6 @@
 # 9RouterX Início Rápido (Português do Brasil)
 
-Este guia complementa o [README em português](./README.md). Para a documentação completa, consulte o README em inglês e a [wiki](https://yanstd888.github.io/9routerx/).
+Este guia complementa o [README em português](./README.md). Para a documentação completa, consulte o README em inglês e a [wiki](https://9routerx.yanstd.dev/).
 
 ## Requisitos
 

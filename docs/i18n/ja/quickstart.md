@@ -1,6 +1,6 @@
 # 9RouterX クイックスタート（日本語）
 
-このガイドは [日本語 README](./README.md) を補足するものです。完全なドキュメントは英語 README と [wiki](https://yanstd888.github.io/9routerx/) を参照してください。
+このガイドは [日本語 README](./README.md) を補足するものです。完全なドキュメントは英語 README と [wiki](https://9routerx.yanstd.dev/) を参照してください。
 
 ## 必要条件
 

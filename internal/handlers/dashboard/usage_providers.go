@@ -85,6 +85,8 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchQoderUsageAt(ctx, firstNonEmptyStr(accessToken, apiKey), "https://openapi.qoder.com.cn/api/v2/quota/usage"), true
 	case "codebuddy-intl", "codebuddy-cn":
 		return fetchCodeBuddyUsage(ctx, provider, accessToken, apiKey), true
+	case "google-ai-plan":
+		return fetchGoogleAiPlanUsage(ctx, accessToken), true
 	case "kiro":
 		return fetchKiroUsage(ctx, kiroUsageToken(accessToken, apiKey, psd), psd), true
 	case "grok-cli":

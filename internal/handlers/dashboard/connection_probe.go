@@ -354,7 +354,10 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 	if conn != nil && providers.IsLocalByDesign(conn.Provider) {
 		ctx = proxy.WithAllowLoopback(ctx)
 	}
-	client, proxyURL := h.probeHTTPClient(data, raw)
+	client, proxyURL, err := h.probeHTTPClient(data, raw)
+	if err != nil {
+		return probeOutcome{message: err.Error()}
+	}
 	if proxyURL != "" {
 		if err := probeProxyURL(ctx, proxyURL); err != nil {
 			return probeOutcome{message: err.Error()}
@@ -370,14 +373,16 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 // probeHTTPClient resolves the connection's proxy the way the chat pipeline
 // does (proxy pool first, then the legacy per-connection proxy fields) and
 // returns the client a probe should dial with plus the proxy URL when it is a
-// plain HTTP proxy worth pre-checking.
+// plain HTTP proxy worth pre-checking. A bound pool with no usable URL is an
+// error: falling through would send the stored credential from the host's own
+// egress (or through a plaintext fallback) instead of testing the pool.
 //
 // A relay pool (vercel/cloudflare/deno) is not dialed as an HTTP proxy, so it
 // gets a client that points at the relay host and carries the provider in
 // x-relay-target/x-relay-path — the same contract the chat pipeline uses. It
 // previously returned nil here, which made every "Test Connection" on a
 // relayed connection run straight at the provider from the host's own IP.
-func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[string]any) (*http.Client, string) {
+func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[string]any) (*http.Client, string, error) {
 	poolID := psdStr(data.ProviderSpecificData, "proxyPoolId")
 	if poolID == "" {
 		poolID = psdStr(raw, "proxyPoolId")
@@ -387,7 +392,10 @@ func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[str
 	edgeRelay := false
 	if poolID != "" {
 		if pool, err := h.Repo.GetProxyPool(poolID); err == nil && pool != nil && pool.IsActive {
-			proxyURLStr = pool.NextURL()
+			proxyURLStr = pool.NextProbeURL()
+			if proxyURLStr == "" {
+				return nil, "", fmt.Errorf("proxy pool %s has no usable url", poolID)
+			}
 			edgeRelay = pool.IsEdgeRelay()
 		}
 	}
@@ -407,15 +415,15 @@ func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[str
 		}
 	}
 	if proxyURLStr == "" {
-		return nil, ""
+		return nil, "", nil
 	}
 	if edgeRelay {
-		return newProbeRelayClient(proxyURLStr, probeUpstreamURL(data, raw)), ""
+		return newProbeRelayClient(proxyURLStr, probeUpstreamURL(data, raw)), "", nil
 	}
 
 	parsed, err := url.Parse(proxyURLStr)
 	if err != nil {
-		return nil, ""
+		return nil, "", nil
 	}
 	tr := proxy.NewSafeTransport()
 	tr.Proxy = http.ProxyURL(parsed)
@@ -423,7 +431,7 @@ func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[str
 		Transport:     tr,
 		Timeout:       connectionProbeTimeout,
 		CheckRedirect: probeRedirectPolicy,
-	}, proxyURLStr
+	}, proxyURLStr, nil
 }
 
 // probeUpstreamURL is the provider endpoint a probe should be aimed at, from

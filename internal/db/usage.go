@@ -28,7 +28,11 @@ const (
 		WHERE timestamp >= ?
 		ORDER BY timestamp DESC
 	`
-	usageHistoryBetweenQuery = usageHistoryColumns + `
+	usageHistoryBetweenQuery = `SELECT timestamp, COALESCE(provider, ''), COALESCE(model, ''), COALESCE(connectionId, ''),
+	       COALESCE(apiKey, ''), COALESCE(endpoint, ''), COALESCE(promptTokens, 0),
+	       COALESCE(completionTokens, 0), COALESCE(cost, 0.0), COALESCE(status, 'ok'), COALESCE(tokens, '{}'),
+	       COALESCE(clientKey, '')
+		FROM usageHistory
 		WHERE timestamp > ? AND timestamp <= ?
 		ORDER BY timestamp ASC
 	`
@@ -157,6 +161,9 @@ func (r *Repo) usageComboColumnPresent() bool {
 				return
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return
+		}
 	})
 	return r.usageComboCol
 }
@@ -226,11 +233,15 @@ func (r *Repo) InsertRequestDetail(id, provider, model, connectionID, status str
 
 // UsageHistoryRow represents a record from the usageHistory table.
 type UsageHistoryRow struct {
-	Timestamp        string
-	Provider         string
-	Model            string
-	ConnectionID     string
-	APIKey           string
+	Timestamp    string
+	Provider     string
+	Model        string
+	ConnectionID string
+	APIKey       string
+	// ClientKey is the API client that made the request, set by the
+	// between-window read only (the other readers share a projection
+	// without it). Empty on rows written before the caller was recorded.
+	ClientKey        string
 	Endpoint         string
 	PromptTokens     int
 	CompletionTokens int
@@ -710,7 +721,7 @@ func (r *Repo) GetUsageHistoryBetween(since, until string) ([]UsageHistoryRow, e
 		var row UsageHistoryRow
 		if err := rows.Scan(&row.Timestamp, &row.Provider, &row.Model, &row.ConnectionID,
 			&row.APIKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
-			&row.Cost, &row.Status, &row.Tokens); err != nil {
+			&row.Cost, &row.Status, &row.Tokens, &row.ClientKey); err != nil {
 			return nil, fmt.Errorf("scan usageHistory between %s and %s: %w", since, until, err)
 		}
 		res = append(res, row)

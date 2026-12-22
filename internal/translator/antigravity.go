@@ -3,6 +3,7 @@ package translator
 
 import (
 	"crypto/sha256"
+	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
@@ -673,13 +674,28 @@ func antigravityBuildRequestID(sessionID, model, requestType string, contentCoun
 	return fmt.Sprintf("agent/%s/%d/%s/%d", conversationID, time.Now().UnixMilli(), trajectoryID, step)
 }
 
+// numberFloat reads a numeric value decoded by unmarshalNumbered
+// (stdjson.Number), tolerating a plain float64 from other decode paths.
+func numberFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case stdjson.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	case float64:
+		return n, true
+	}
+	return 0, false
+}
+
 // hardenAntigravityRequest strips blacklisted thinking/reasoning fields Google
 // rejects and caps maxOutputTokens at maxAntigravityOutputTokens. It leaves the
 // request byte-for-byte intact when nothing needs changing so thought signatures
 // on functionCall/thought parts are never re-encoded (which would corrupt them).
 func hardenAntigravityRequest(geminiBody []byte) []byte {
 	var m map[string]any
-	if err := json.Unmarshal(geminiBody, &m); err != nil {
+	// Numbered decode: a changed body is re-marshaled whole, and a plain
+	// any-decode would round >2^53 integers in it through float64.
+	if err := unmarshalNumbered(geminiBody, &m); err != nil {
 		return geminiBody
 	}
 
@@ -693,19 +709,19 @@ func hardenAntigravityRequest(geminiBody []byte) []byte {
 
 	gc, _ := m["generationConfig"].(map[string]any)
 	if gc != nil {
-		if v, ok := gc["maxOutputTokens"].(float64); ok && v > maxAntigravityOutputTokens {
+		if v, ok := numberFloat(gc["maxOutputTokens"]); ok && v > maxAntigravityOutputTokens {
 			gc["maxOutputTokens"] = float64(maxAntigravityOutputTokens)
 			changed = true
 		}
 		// Ensure maxOutputTokens strictly exceeds thinkingBudget to prevent 400 INVALID_ARGUMENT (PR #3981)
 		var thinkingBudget float64
 		if tc, ok := gc["thinkingConfig"].(map[string]any); ok {
-			if tb, ok := tc["thinkingBudget"].(float64); ok {
+			if tb, ok := numberFloat(tc["thinkingBudget"]); ok {
 				thinkingBudget = tb
 			}
 		}
 		if thinkingBudget > 0 {
-			curMax, hasMax := gc["maxOutputTokens"].(float64)
+			curMax, hasMax := numberFloat(gc["maxOutputTokens"])
 			if !hasMax || curMax <= thinkingBudget {
 				newMax := thinkingBudget + thinkingHeadroomTokens
 				if newMax > maxAntigravityOutputTokens {
@@ -733,7 +749,9 @@ func hardenAntigravityRequest(geminiBody []byte) []byte {
 // the model treat the turn as a fresh thought.
 func StripThoughtSignatures(body []byte) []byte {
 	var v any
-	if err := json.Unmarshal(body, &v); err != nil {
+	// Numbered decode: the body is re-marshaled whole, and a plain
+	// any-decode would round >2^53 integers in it through float64.
+	if err := unmarshalNumbered(body, &v); err != nil {
 		return body
 	}
 	stripThoughtSignaturesRecursive(v)
@@ -765,7 +783,9 @@ func stripThoughtSignaturesRecursive(v any) {
 // default is a known-valid signature for the Antigravity backend.
 func ReplaceThoughtSignatures(body []byte, replacement string) []byte {
 	var v any
-	if err := json.Unmarshal(body, &v); err != nil {
+	// Numbered decode: the body is re-marshaled whole, and a plain
+	// any-decode would round >2^53 integers in it through float64.
+	if err := unmarshalNumbered(body, &v); err != nil {
 		return body
 	}
 	replaceThoughtSignaturesRecursive(v, replacement)

@@ -55,6 +55,6 @@ Keep these current so a new maintainer can take over without a handover call.
   public material.
 
 ## Related
-- [Provider Compliance & Risk](https://yanstd888.github.io/9routerx/compliance)
+- [Provider Compliance & Risk](https://9routerx.yanstd.dev/compliance)
 - [docs/reference/FREE_TIERS.md](reference/FREE_TIERS.md)
 - `CONTRIBUTING.md`

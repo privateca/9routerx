@@ -1,6 +1,6 @@
 # Panduan Singkat 9RouterX (Bahasa Indonesia)
 
-Panduan ini melengkapi [README Bahasa Indonesia](./README.md). Untuk dokumentasi lengkap, lihat README Inggris dan [wiki](https://yanstd888.github.io/9routerx/).
+Panduan ini melengkapi [README Bahasa Indonesia](./README.md). Untuk dokumentasi lengkap, lihat README Inggris dan [wiki](https://9routerx.yanstd.dev/).
 
 ## Persyaratan
 

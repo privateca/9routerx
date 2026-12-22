@@ -211,11 +211,11 @@
   }
 
   function handleOidcLogin() {
-    window.location.href = '/api/auth/oidc/start'
+    errorMessage = t('SSO login is not supported in this build')
   }
 
   function handleSamlLogin() {
-    window.location.href = '/api/auth/saml/start'
+    errorMessage = t('SSO login is not supported in this build')
   }
 
   const isSsoEnabled = $derived(['sso', 'oidc', 'saml', 'both'].includes(authMode))

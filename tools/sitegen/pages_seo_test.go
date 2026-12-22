@@ -383,7 +383,7 @@ func TestNotFoundPage(t *testing.T) {
 		t.Error("404.html is indexable")
 	}
 	for _, m := range regexp.MustCompile(`(?:href|src)="([^"]+)"`).FindAllStringSubmatch(page, -1) {
-		if !strings.HasPrefix(m[1], "/9routerx/") && !strings.HasPrefix(m[1], "https://") && !strings.HasPrefix(m[1], "#") {
+		if !strings.HasPrefix(m[1], "/") && !strings.HasPrefix(m[1], "https://") && !strings.HasPrefix(m[1], "#") {
 			t.Errorf("404.html uses relative URL %q; it breaks on a nested missing path", m[1])
 		}
 	}

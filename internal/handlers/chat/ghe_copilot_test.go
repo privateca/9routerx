@@ -113,9 +113,21 @@ func TestGHERealPrepareRenewWithoutRefreshGrant(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	})}
 	for i := 0; i < 2; i++ {
-		fresh, token, err := h.prepareGHE(t.Context(), "ghe-renew", &ConnectionData{AccessToken: "old"}, false, "")
+		incoming := &ConnectionData{AccessToken: "old", ResolvedRelayURL: "https://relay.example/relay"}
+		fresh, token, err := h.prepareGHE(t.Context(), "ghe-renew", incoming, false, "")
 		if err != nil || token != "renewed-derived" || fresh.BaseURL != "https://dynamic.api.example/chat/completions" {
 			t.Fatalf("prepare token=%s data=%v err=%v", token, fresh, err)
+		}
+		if fresh.ResolvedRelayURL != incoming.ResolvedRelayURL {
+			t.Fatalf("relay memo lost across rebuild: got %q, want %q", fresh.ResolvedRelayURL, incoming.ResolvedRelayURL)
+		}
+
+		src := &ConnectionData{ProxyPoolIDs: []string{"a", "b"}, StrictProxy: true}
+		var dst ConnectionData
+		carryRequestEgress(&dst, src)
+		src.ProxyPoolIDs[0] = "mutated"
+		if len(dst.ProxyPoolIDs) != 2 || dst.ProxyPoolIDs[0] != "a" || !dst.StrictProxy {
+			t.Fatalf("egress carry = %+v, want an independent copy of the binding", dst)
 		}
 	}
 	if calls != 1 {

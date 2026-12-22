@@ -51,7 +51,7 @@ func (h *DashboardHandler) writeNousModels(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	client, _ := h.probeHTTPClient(data, raw)
+	client, _, _ := h.probeHTTPClient(data, raw)
 	tokens := h.refreshConnectionToken(r.Context(), conn.ID, "nous", data, client)
 	if tokens == nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "Nous token refresh failed")

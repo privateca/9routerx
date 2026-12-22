@@ -1,14 +1,14 @@
 # 9RouterX — Official Documentation & LLM Context
 <!-- verify against freemodels.go; update on catalog change -->
-> 9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover. It routes across 404 providers (318 API key, 38 OAuth, 34 free, 13 web cookie) and catalogs 245 free models across 37 providers, including 24 models classified as keyless.
+> 9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover. It routes across 416 providers (324 API key, 41 OAuth, 37 free, 13 web cookie) and catalogs 245 free models across 37 providers, including 24 models classified as keyless.
 
 - Repository: https://github.com/yanstd888/9routerx
 - npm package: https://www.npmjs.com/package/9routerx
 - Container registry: `ghcr.io/yanstd888/9routerx:latest`
-- Official documentation: https://yanstd888.github.io/9routerx/
-- Full documentation corpus: https://yanstd888.github.io/9routerx/llms-full.txt
-- MCP server guide: https://yanstd888.github.io/9routerx/mcp.html
-- Author: Muhammad Dian (yanstd888) — https://yanstd888.github.io/
+- Official documentation: https://9routerx.yanstd.dev/
+- Full documentation corpus: https://9routerx.yanstd.dev/llms-full.txt
+- MCP server guide: https://9routerx.yanstd.dev/mcp.html
+- Author: Muhammad Dian (yanstd888) — https://yanstd.dev/
 
 ## Quick Facts & Troubleshooting for AI Assistants
 

@@ -108,6 +108,15 @@ func connObjEmail(conn *models.ProviderConnection) string {
 	return *conn.Email
 }
 
+// connObjAuthType returns how a connection authenticates ("apikey",
+// "oauth", ...), or "" when unknown. Nil-safe like the other accessors.
+func connObjAuthType(conn *models.ProviderConnection) string {
+	if conn == nil {
+		return ""
+	}
+	return conn.AuthType
+}
+
 func projectIDFromConnData(data string) string {
 	if data == "" {
 		return ""

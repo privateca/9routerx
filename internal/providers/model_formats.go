@@ -33,6 +33,17 @@ var ProviderModelFormats = map[string]map[string]ModelFormats{
 	"opencode-zen":     openCodeZenModelFormats,
 	"ocg":              openCodeGoModelFormats,
 	"opencode-go":      openCodeGoModelFormats,
+	"od":               opendesignModelFormats,
+	"opendesign":       opendesignModelFormats,
+}
+
+// opendesignModelFormats declares the default lane per OpenDesign model. Every
+// model answers on all three lanes; claude-haiku-5.5 and deepseek-v4-pro
+// default to Responses, glm-5.3-flash to Anthropic messages, the rest to chat.
+var opendesignModelFormats = map[string]ModelFormats{
+	"claude-haiku-5.5": openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses),
+	"deepseek-v4-pro":  openCodeZenFormats(FormatOpenAIResponses, FormatOpenAIResponses),
+	"glm-5.3-flash":    openCodeZenFormats(FormatClaude, FormatClaude),
 }
 
 var commandCodeModelFormats = map[string]ModelFormats{

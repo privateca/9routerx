@@ -32,6 +32,7 @@ export type ActiveTab =
   | 'jailbreak'
   | 'free-tier'
   | 'webexec'
+  | 'sessions'
   | 'webhooks'
   | 'keys' // legacy alias for the endpoint tab; see ROUTE_TO_TAB below
 
@@ -65,6 +66,7 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
   jailbreak: '/dashboard/jailbreak',
   'free-tier': '/dashboard/free-tier',
   webexec: '/dashboard/webexec',
+  sessions: '/dashboard/sessions',
   webhooks: '/dashboard/webhooks',
   // Legacy alias: keys are managed on the endpoint tab (issue #199), so both
   // tabs resolve to the same route rather than leaving one unreachable.
@@ -202,6 +204,10 @@ const ROUTE_TO_TAB: Record<string, ActiveTab> = {
   '/dashboard/webexec': 'webexec',
   '/webexec': 'webexec',
 
+  // sessions: the stored web sessions and the memories distilled from them
+  '/dashboard/sessions': 'sessions',
+  '/sessions': 'sessions',
+
   // webhooks: notification fan-out destinations (FASE 10.4)
   '/dashboard/webhooks': 'webhooks',
   '/webhooks': 'webhooks',
@@ -273,6 +279,7 @@ export function pathToTab(pathname: string): ActiveTab {
   if (normalized.includes('audit-log')) return 'audit-log'
   if (normalized.includes('free-tier')) return 'free-tier'
   if (normalized.includes('webexec')) return 'webexec'
+  if (normalized.includes('sessions')) return 'sessions'
   if (normalized.includes('webhooks')) return 'webhooks'
   if (normalized.includes('plans')) return 'plans'
   if (normalized.includes('profile') || normalized.includes('settings')) return 'settings'

@@ -10,6 +10,9 @@ package providers
 // stays the alias -> canonical id table used when resolving incoming model ids.
 var RegistryAliases = map[string]string{
 	"freemilk":             "fm",
+	"devin-cli":            "dv",
+	"agy-acp":              "agcpy",
+	"opencode-acp":         "ocacp",
 	"antigravity":          "ag",
 	"api-airforce":         "af",
 	"assemblyai":           "aai",
@@ -61,6 +64,7 @@ var RegistryAliases = map[string]string{
 	"featherless":          "fl",
 	"fish-audio":           "fish",
 	"gemini-cli":           "gc",
+	"google-ai-plan":       "gaip",
 	"gemini-web":           "gweb",
 	"github":               "gh",
 	"google-pse":           "gpse",
@@ -90,6 +94,7 @@ var RegistryAliases = map[string]string{
 	"opencode-server":     "ocs",
 	"opencode-go":         "ocg",
 	"opencode-zen":        "ocz",
+	"opendesign":          "od",
 	"perplexity":          "pplx",
 	"perplexity-agent":    "pa",
 	"perplexity-web":      "pw",
@@ -109,6 +114,7 @@ var RegistryAliases = map[string]string{
 	"xiaomi-mimo":         "mimo",
 	"xiaomi-tokenplan":    "xmtp",
 	"yiyan-web":           "mweb",
+	"musat-web":           "muse-hatch",
 	"zed":                 "zd",
 	"hcnsec":              "hc",
 }

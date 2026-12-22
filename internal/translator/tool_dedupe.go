@@ -42,7 +42,9 @@ func DedupeToolsDeepSeek(body []byte, model string) []byte {
 		return body
 	}
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	// Numbered decode: dropping a duplicate re-marshals the whole body, and
+	// a plain any-decode would round >2^53 integers in it through float64.
+	if err := unmarshalNumbered(body, &req); err != nil {
 		return body
 	}
 	tools, ok := req["tools"].([]any)

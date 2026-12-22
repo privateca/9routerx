@@ -102,3 +102,28 @@ func TestOpenCodeZenIsUsageEligibleConnection(t *testing.T) {
 		t.Error("a keyed opencode-zen connection must appear in the quota tracker")
 	}
 }
+
+// The Go gateway answers quotas on /zen/go/v1: deriving /zen/v1/usage from a
+// connection base URL produced a 404 in the quota tracker while chat worked.
+func TestZenUsageURLFromBase(t *testing.T) {
+	tests := []struct {
+		base string
+		want string
+	}{
+		{"https://opencode.ai/zen/v1/chat/completions", "https://opencode.ai/zen/go/v1/usage"},
+		{"https://opencode.ai/zen/v1/messages", "https://opencode.ai/zen/go/v1/usage"},
+		{"https://opencode.ai/zen/v1/responses/", "https://opencode.ai/zen/go/v1/usage"},
+		{"https://api.opencode.ai/zen/v1/chat/completions", "https://api.opencode.ai/zen/go/v1/usage"},
+		// The upstream rewrite is scoped to the opencode.ai origin: a relay may
+		// proxy /zen/v1/chat/completions yet serve quotas on its own /zen/v1/usage.
+		{"https://relay.example/v1/chat/completions", "https://relay.example/v1/usage"},
+		{"https://relay.example/zen/v1/chat/completions", "https://relay.example/zen/v1/usage"},
+		{"https://opencode.ai/zen/v1", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := zenUsageURLFromBase(tt.base); got != tt.want {
+			t.Errorf("zenUsageURLFromBase(%q) = %q, want %q", tt.base, got, tt.want)
+		}
+	}
+}

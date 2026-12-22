@@ -227,3 +227,43 @@ func TestHandleTestProxyPool_FallbackProbe(t *testing.T) {
 		}
 	})
 }
+
+// A pool whose URLs are all health-disabled still has URLs configured; the
+// dashboard must say they are unusable rather than claim the pool is empty.
+func TestHandleTestProxyPool_AllURLsDisabledMessage(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	if _, err := repo.RawDB().Exec(`CREATE TABLE IF NOT EXISTS proxyPools (
+		id TEXT PRIMARY KEY,
+		isActive INTEGER DEFAULT 1,
+		testStatus TEXT,
+		data TEXT NOT NULL,
+		createdAt TEXT NOT NULL,
+		updatedAt TEXT NOT NULL
+	);`); err != nil {
+		t.Fatalf("failed to create proxyPools table: %v", err)
+	}
+	const poolID = "pool-all-disabled"
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO proxyPools (id, isActive, data, createdAt, updatedAt) VALUES (?, 1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		poolID, `{"urls":["http://dead:8080"],"health":{"http://dead:8080":{"disabled":true}}}`,
+	); err != nil {
+		t.Fatalf("insert pool: %v", err)
+	}
+
+	router := setupTestRouter(repo)
+	req := httptest.NewRequest(http.MethodPost, "/api/proxy-pools/"+poolID+"/test", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var res map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if res["success"] != false || res["error"] != "no usable proxy URLs configured" {
+		t.Fatalf("expected a no-usable-URL message, got %v", res)
+	}
+}

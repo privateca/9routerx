@@ -52,6 +52,10 @@ type Options struct {
 	// missing key or a zero field means "unknown": the adapter decides
 	// whether to skip the write or fall back to its previous default.
 	ModelLimits map[string]ModelLimits
+	// MCPServers are MCP server definitions from the library, written into
+	// the clients whose config carries MCP entries. Empty is the default and
+	// leaves every adapter's output exactly as it was.
+	MCPServers []MCPServer
 }
 
 // ModelLimits is one model's published token capacity, mirroring the

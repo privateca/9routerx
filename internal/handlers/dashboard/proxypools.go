@@ -253,9 +253,13 @@ func (h *DashboardHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	targetURL := pool.NextURL()
+	targetURL := pool.NextProbeURL()
 	if targetURL == "" {
-		h.writeProbeResult(w, id, false, 0, "no proxy URLs configured")
+		msg := "no proxy URLs configured"
+		if len(pool.URLs) > 0 {
+			msg = "no usable proxy URLs configured"
+		}
+		h.writeProbeResult(w, id, false, 0, msg)
 		return
 	}
 

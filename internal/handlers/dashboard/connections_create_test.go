@@ -19,6 +19,34 @@ func postConnection(t *testing.T, router http.Handler, body string) *httptest.Re
 	return rec
 }
 
+func TestCreateConnectionRejectsLoopbackBaseURL(t *testing.T) {
+	// TestMain opts the dashboard suite into private networking so httptest
+	// servers are reachable; this test proves the remote-caller default.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	body := `{
+		"provider": "clinepass",
+		"authType": "apikey",
+		"name": "Local endpoint",
+		"providerSpecificData": {"baseUrl": "http://127.0.0.1:9"}
+	}`
+	rec := postConnection(t, router, body)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/connections with loopback baseUrl = %d, want 400 (%s)", rec.Code, rec.Body.String())
+	}
+
+	conns, err := repo.GetProviderConnections("clinepass", false)
+	if err != nil {
+		t.Fatalf("list connections: %v", err)
+	}
+	if len(conns) != 0 {
+		t.Fatalf("loopback connection was stored: %d row(s)", len(conns))
+	}
+}
+
 func TestHandleCreateConnection_StoresModalFields(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()

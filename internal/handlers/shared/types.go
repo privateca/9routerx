@@ -18,7 +18,7 @@ type ModelInfo struct {
 	Model        string
 	ConnectionID string   // optional — set when the resolver already found a connection
 	ComboModels  []string // non-empty when resolved from a combo; each entry is "provider/model"
-	Strategy     string   // combo routing strategy: "fallback", "round-robin", "sticky", "fusion", "cache-optimized", "auto", "quota-weighted", "reset-aware", "lkgp", "complexity"
+	Strategy     string   // combo routing strategy: "fallback", "round-robin", "sticky", "fusion", "cache-optimized", "auto", "quota-weighted", "reset-aware", "lkgp", "complexity", "freefirst", "freeexpiring", "freecheapest"
 	StickyLimit  int      // sticky round-robin: consecutive requests per model before rotating (default 1)
 	JudgeModel   string   // optional judge model for fusion strategy
 }
@@ -42,6 +42,11 @@ type ConnectionData struct {
 	// instead of printing a UUID nobody recognises. Set per request rather than
 	// persisted, so a rename shows up in the next log line.
 	ResolvedProxyPool string `json:"-"`
+	// ResolvedRelayURL is the edge relay this request already chose. The provider
+	// config (egress label, noProxy) and the client (actual dial) both read it, so
+	// one request cannot name two different relays or advance the pool cursor
+	// twice. Set per request, never persisted.
+	ResolvedRelayURL string `json:"-"`
 }
 
 // UsageLogInfo holds request context needed to log a usage record. ConnName and

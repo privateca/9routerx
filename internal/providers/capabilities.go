@@ -529,6 +529,15 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"Qwen/Qwen3.6-Max-Preview":              {Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 32768},
 		"Qwen/Qwen3.6-Plus":                     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 32768},
 	},
+	// SubQ Savant: 4M-token window shared by input and output, text/image/file
+	// input, tools and structured outputs, reasoning always on with
+	// reasoning_effort low/high/max (no off switch). MaxOutput is the shared
+	// 4M window: no separate output cap is published, and stating it
+	// explicitly prevents the generic 4096 fallback from understating it.
+	"subq": {
+		"subq-savant-1.4":    {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
+		"subq-savant-latest": {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
+	},
 	"poe": {
 		"gpt-5.2":         {Tools: true},
 		"claude-opus-4.8": {Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingEffortSupported: true},
@@ -978,6 +987,23 @@ func init() {
 		"gemini-argon":          geminiWebCaps,
 		"gemini-3-pro":          geminiWebCaps,
 		"gemini-4-argon":        geminiWebCaps,
+	}
+
+	providerCapabilities["google-ai-plan"] = map[string]Capabilities{
+		// Flash-Lite on the Google AI Ultra plan. The unversioned alias tracks
+		// the newest Flash-Lite; without this row it matches the generic
+		// *gemini* pattern (vision + search, no reasoning, no output limit).
+		"gemini-flash-lite-latest": {
+			Vision:             true,
+			AudioInput:         true,
+			VideoInput:         true,
+			Reasoning:          true,
+			Search:             true,
+			ThinkingFormat:     "gemini-level",
+			ThinkingCanDisable: new(false),
+			ContextWindow:      1048576,
+			MaxOutput:          65536,
+		},
 	}
 
 	providerCapabilities["opencode-go"] = map[string]Capabilities{
@@ -1904,5 +1930,18 @@ func applyCustomCaps(dst *Capabilities, custom Capabilities) {
 	}
 	if custom.MaxOutput != 0 {
 		dst.MaxOutput = custom.MaxOutput
+	}
+}
+
+// AutoClaw model limits: every model shares the 1,048,576-token context from
+// the installed 2.6.1 catalog; max output differs per model.
+func init() {
+	providerCapabilities["autoclaw"] = map[string]Capabilities{
+		"zai_auto":                 {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 131072},
+		"zai_auto-fast":            {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 393216},
+		"zai_glm-x-preview":        {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 307200},
+		"zaicoding_glm-5.3":        {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 307200},
+		"zai_glm-5.3-flash":        {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 131072},
+		"zai_glm-5.3-flashx-legal": {Reasoning: true, ThinkingFormat: "qwen", ContextWindow: 1000000, MaxOutput: 307200},
 	}
 }

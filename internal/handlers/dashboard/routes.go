@@ -223,6 +223,12 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Put("/webexec/{provider}/toggle", h.HandleToggleWebExec)
 		r.Post("/webexec/{provider}/test", h.HandleTestWebExec)
 
+		// Agent memory over the same session vault: list the stored sessions,
+		// read the distilled memories, and run a distill on request.
+		r.Get("/sessions", h.HandleSessions)
+		r.Get("/sessions/memories", h.HandleSessionMemories)
+		r.Post("/sessions/distill", h.HandleDistillSessions)
+
 		// FASE 10.7 TLS stealth banner: the yellow compliance banner reads this
 		// on load and while the flag is on it cannot be dismissed.
 		r.Get("/tls-stealth/status", h.HandleGetTLSStealthStatus)
@@ -277,6 +283,13 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Get("/settings", h.HandleGetSettings)
 		r.Put("/settings", h.HandleUpdateSettings)
 		r.Patch("/settings", h.HandleUpdateSettings)
+
+		// Two-factor state for the signed-in dashboard user. Not admin-only:
+		// every scope may inspect its own factor, and enroll/disable verify it.
+		r.Get("/totp/status", h.HandleTOTPStatus)
+		r.Post("/totp/enroll/start", h.HandleTOTPEnrollStart)
+		r.Post("/totp/enroll/verify", h.HandleTOTPEnrollVerify)
+		r.Post("/totp/disable", h.HandleTOTPDisable)
 		r.Put("/settings/freemilk-toggle", h.HandleToggleFreeMilk)
 		// Update check (banner) — mirrors the real-server mount in
 		// SetupDashboardRoutes so a route added in one place cannot 404 in the other.

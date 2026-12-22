@@ -21,7 +21,7 @@ func (h *DashboardHandler) handleGHEModels(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid GHE connection data")
 		return
 	}
-	client, _ := h.probeHTTPClient(data, fields)
+	client, _, _ := h.probeHTTPClient(data, fields)
 	if injected, ok := r.Context().Value(probeClientKey{}).(*http.Client); ok {
 		client = injected
 	}

@@ -30,7 +30,7 @@ func TestSeoClaimsAndCanonical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "9routerx/readme.html") {
+	if !strings.Contains(string(b), "9routerx.yanstd.dev/readme.html") {
 		t.Error("readme template canonical/og:url not scoped to readme.html")
 	}
 	b, err = os.ReadFile("wiki_template.go")
@@ -51,6 +51,7 @@ func TestSeoClaimsAndCanonical(t *testing.T) {
 		"tg.html":               `<a href="https://t.me/aiclub_id">tg</a>`,
 		"logo-9routerx-128.png": "logo",
 		"llms.txt":              "# 9RouterX\n",
+		indexNowKeyFile:         indexNowKeyFile + "\n",
 	}
 	for name, body := range fixtures {
 		if err := os.WriteFile(filepath.Join(assets, name), []byte(body), 0o644); err != nil {
@@ -90,7 +91,7 @@ func TestSeoClaimsAndCanonical(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s missing: %v", page, err)
 		}
-		want := "https://yanstd888.github.io/9routerx/" + page
+		want := "https://9routerx.yanstd.dev/" + page
 		if !strings.Contains(string(b), want) {
 			t.Errorf("%s canonical/og:url does not point at %s", page, want)
 		}
@@ -153,7 +154,7 @@ func TestFreeCountClaimsMatchCatalogSource(t *testing.T) {
 	if err := os.MkdirAll(assets, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"style.css": "body{}", "tg.html": "tg", "logo-9routerx-128.png": "logo", "llms.txt": "# x\n"} {
+	for name, body := range map[string]string{"style.css": "body{}", "tg.html": "tg", "logo-9routerx-128.png": "logo", "llms.txt": "# x\n", indexNowKeyFile: "key\n"} {
 		if err := os.WriteFile(filepath.Join(assets, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}

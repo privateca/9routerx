@@ -24,7 +24,7 @@ const settingsHistoryPerKey = 100
 
 // maskedSettingKeys are the settings keys whose values are credential
 // material — their history entries carry a fixed mask instead of the values.
-var maskedSettingKeys = []string{"password", "dashboardPasswordHash", "oidcClientSecret", "mitmSudoEncrypted"}
+var maskedSettingKeys = []string{"password", "dashboardPasswordHash", "oidcClientSecret", "mitmSudoEncrypted", "jwtSecret"}
 
 func isMaskedSettingKey(key string) bool {
 	lower := strings.ToLower(key)

@@ -1,6 +1,6 @@
 # Guía Rápida de 9RouterX (Español)
 
-Esta guía complementa el [README en español](./README.md). Para la documentación completa, consulta el README en inglés y la [wiki](https://yanstd888.github.io/9routerx/).
+Esta guía complementa el [README en español](./README.md). Para la documentación completa, consulta el README en inglés y la [wiki](https://9routerx.yanstd.dev/).
 
 ## Requisitos
 

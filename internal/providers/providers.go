@@ -197,6 +197,12 @@ var modelsListURL = map[string]string{
 	// SumoPod exposes the standard OpenAI /v1/models catalogue (auth required,
 	// same contract as tokenharbor/dahl).
 	"sumopod": "https://ai.sumopod.com/v1/models",
+	// Atlara serves the standard keyed OpenAI /v1/models catalogue (https://atlara.ai).
+	"atlara": "https://api.atlara.ai/v1/models",
+	// Nodecode serves public model metadata at /v1/models (https://nodecode.ai/cyber).
+	"nodecode": "https://api.nodecode.ai/v1/models",
+	// TOTU AI publishes the standard keyed OpenAI /v1/models catalogue.
+	"totu-ai": "https://totu-ai.com/v1/models",
 	// MartLLM publishes its catalogue on the standard OpenAI /v1/models shape
 	// without a key, so Check Latest Models works before a key is pasted.
 	"martllm":             "https://api.martllm.com/v1/models",
@@ -243,7 +249,11 @@ var modelsListURL = map[string]string{
 	// catalogue; the dashboard keeps only the chat-completions rows
 	// (FilterAimlapiChatModels), since those are what the chat lane can route.
 	"aimlapi": "https://api.aimlapi.com/v1/models",
-	"nous":    "https://inference-api.nousresearch.com/v1/models",
+	// SubQ lists the Savant chat model next to the Snap decision model, which
+	// only answers on POST /v1/systemone; the dashboard keeps the chat rows
+	// (FilterSubqChatModels) so Snap is never offered as a chat seat.
+	"subq": "https://api.subq.ai/v1/models",
+	"nous": "https://inference-api.nousresearch.com/v1/models",
 	// Command Code publishes its whole Provider API catalogue on the standard
 	// OpenAI /v1/models shape, keyless: every id it sells, the free tiers
 	// included (reflection/beam:free, stealth/glyph-cluster:free,
@@ -595,6 +605,15 @@ var KnownProviders = map[string]ProviderConfig{
 		FetchURL:     "https://tools.aimlapi.com/v1/tools/run",
 		FetchMethod:  "POST",
 	},
+	// SubQ Savant — OpenAI-compatible chat (api.subq.ai). Reasoning is always
+	// on and temperature is fixed at 1 upstream; ForwardSubQ normalizes both
+	// before the shared forwarder sends the body.
+	"subq": {
+		BaseURL:        "https://api.subq.ai/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "subq",
+	},
 	"groq": {
 		BaseURL:    "https://api.groq.com/openai/v1/chat/completions",
 		AuthHeader: "Authorization",
@@ -746,11 +765,22 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL:      "https://opencode.ai/zen/v1/chat/completions",
 		AuthHeader:   "Authorization",
 		AuthScheme:   "bearer",
-		UsageURL:     "https://opencode.ai/zen/v1/usage",
+		UsageURL:     "https://opencode.ai/zen/go/v1/usage",
 		SystemoneURL: "https://opencode.ai/zen/v1/systemone",
 		StaticHeaders: map[string]string{
 			"x-opencode-client": "desktop",
 			"User-Agent":        "opencode/1.19.4",
+		},
+	},
+	// Open Design OpenDesign Cloud (open-design.ai) / AMR: model traffic rides
+	// the runtime key (`sk-amr-…`) on the lane each model declares, while quota
+	// reads use the control key (`vela_ctrl_…`) at amr-api.open-design.ai.
+	"opendesign": {
+		BaseURL:    "https://amr-link.open-design.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		StaticHeaders: map[string]string{
+			"User-Agent": "9routerx",
 		},
 	},
 	"gemini": {
@@ -758,6 +788,15 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		Format:     "gemini-openai",
+	},
+	"google-ai-plan": {
+		BaseURL:    "https://generativelanguage.googleapis.com/v1beta",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		Format:     "gemini-native",
+		StaticHeaders: map[string]string{
+			"User-Agent": "opencode/2.5.1",
+		},
 	},
 	// Gemini Web: gemini.google.com reached directly over HTTP, the way the
 	// page's own JavaScript reaches it. This was never an API — but it is an
@@ -2268,6 +2307,21 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		Format:     FormatOpenAI,
 	},
+	"commandcode-go": {
+		// The CLI's own generate lane, reached with the API key the OAuth
+		// sign-in at commandcode.ai/studio issues (user_...). Headers follow
+		// command-code@1.96.2 (cmdcode2api reference, verified on
+		// /v1/generate); the executor adds the per-conversation
+		// x-session-id and x-project-slug/x-taste-learning.
+		BaseURL:    "https://api.commandcode.ai/v1/generate",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		StaticHeaders: map[string]string{
+			"User-Agent":             "cli",
+			"x-command-code-version": "1.96.2",
+			"x-cli-environment":      "production",
+		},
+	},
 	"commandcode-goat": {
 		BaseURL:       "https://api.commandcode.ai/provider/v1/chat/completions",
 		AuthHeader:    "Authorization",
@@ -2623,6 +2677,13 @@ var KnownProviders = map[string]ProviderConfig{
 		FetchURL:     "https://api.tavily.com/extract",
 		FetchMethod:  "POST",
 	},
+	"desearch": {
+		BaseURL:      "https://api.desearch.ai/web",
+		AuthHeader:   "authorization",
+		AuthScheme:   "raw",
+		SearchURL:    "https://api.desearch.ai/web",
+		SearchMethod: "GET",
+	},
 	"xquik": {
 		BaseURL:      "https://xquik.com/api/v1/x/tweets/search",
 		AuthHeader:   "x-api-key",
@@ -2856,6 +2917,11 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// ACP CLI lanes: the executor speaks JSON-RPC to a local CLI over stdio,
+	// so there is no HTTP upstream and no gateway credential.
+	"devin-cli":    {BaseURL: "acp://stdio", NoAuth: true},
+	"agy-acp":      {BaseURL: "acp://stdio", NoAuth: true},
+	"opencode-acp": {BaseURL: "acp://stdio", NoAuth: true},
 	"daoxe": {
 		BaseURL:    "https://api.daoxe.com/v1/chat/completions",
 		AuthHeader: "Authorization",
@@ -2871,6 +2937,7 @@ var KnownProviders = map[string]ProviderConfig{
 	"deepai":        {BaseURL: "https://api.deepai.org", AuthHeader: "api-key", AuthScheme: "raw"},
 	"deeprelay":     {BaseURL: "https://api.deeprelay.ai/v1/chat/completions", AuthHeader: "Authorization", AuthScheme: "bearer"},
 	"opendesign-go": {BaseURL: "https://amr-link.open-design.ai/v1/chat/completions", AuthHeader: "Authorization", AuthScheme: "bearer"},
+	"autoclaw":      {BaseURL: "https://autoglm-api.autoglm.ai", AuthHeader: "Authorization", AuthScheme: "bearer", Format: "openai"},
 	"qwencloud":     {BaseURL: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/chat/completions", AuthHeader: "Authorization", AuthScheme: "bearer", PreserveCacheControl: true},
 	"rime":          {BaseURL: "https://coda.api.rime.ai/v1", AuthHeader: "Authorization", AuthScheme: "bearer", TTSURL: "https://coda.api.rime.ai/v1/tts", STTURL: "https://stt.api.rime.ai/ws"},
 	"speechflow":    {BaseURL: "https://api.speechflow.io/asr/file/v1", AuthHeader: "X-API-Key", AuthScheme: "raw", STTURL: "https://api.speechflow.io/asr/file/v1"},
@@ -3015,6 +3082,21 @@ var KnownProviders = map[string]ProviderConfig{
 	},
 	"tokenharbor": {
 		BaseURL:    "https://tokenharbor.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	"atlara": {
+		BaseURL:    "https://api.atlara.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	"nodecode": {
+		BaseURL:    "https://api.nodecode.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	"totu-ai": {
+		BaseURL:    "https://totu-ai.com/v1/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},

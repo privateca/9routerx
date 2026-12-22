@@ -6,7 +6,7 @@
 
 **9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover.**
 
-**<!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN -->** provider entries · **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN -->** cataloged free models (**<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** keyless) · **<!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN -->** MCP tools · **<!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN -->** build targets · MIT
+**<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN -->** provider entries · **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN -->** cataloged free models (**<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** keyless) · **<!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN -->** MCP tools · **<!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN -->** build targets · MIT
 
 <a href="https://trendshift.io/repositories/348263?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-348263" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/348263/daily?language=Go" alt="yanstd888%2F9routerx | Trendshift" width="250" height="55"/></a> <br>
 [![CI](https://github.com/yanstd888/9routerx/actions/workflows/ci.yml/badge.svg)](https://github.com/yanstd888/9routerx/actions/workflows/ci.yml)
@@ -16,15 +16,20 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 [![Telegram Community](https://img.shields.io/badge/Telegram-%40aiclub__id-26A5E4?style=flat-square&logo=telegram)](https://t.me/aiclub_id)
 
-[Quick Start](#quick-start) • [Clients](#supported-ai-coding-clients) • [Capabilities](#core-capabilities) • [Free Models](#free-ai-providers-and-keyless-models-catalog) • [Comparison](#how-9routerx-compares) • [Deployment](#deployment) • [FAQ](#frequently-asked-questions-faq) • [Docs](#documentation) • [Wiki](https://yanstd888.github.io/9routerx/)
+[Quick Start](#quick-start) • [Clients](#supported-ai-coding-clients) • [Capabilities](#core-capabilities) • [Free Models](#free-ai-providers-and-keyless-models-catalog) • [Comparison](#how-9routerx-compares) • [Deployment](#deployment) • [FAQ](#frequently-asked-questions-faq) • [Docs](#documentation) • [Wiki](https://9routerx.yanstd.dev/)
 
 **Read this README in:** [English](README.md) • [Bahasa Indonesia](docs/i18n/id/README.md) • [中文](docs/i18n/zh-CN/README.md) • [日本語](docs/i18n/ja/README.md) • [Español](docs/i18n/es/README.md) • [Português](docs/i18n/pt-BR/README.md)
 
 </div>
 
+## Built with SubQ Savant
+This repo is developed with a coding agent driven by SubQ Savant 1.4. Since December 8, 2026: 9.7B tokens, 99.1K requests, daily peak of 2.2B tokens (Dec 12), and 485 commits merged through the Savant API.
+
 ## What is 9RouterX?
 
-9RouterX is an open-source (MIT), self-hosted LLM gateway written in Go. One process serves OpenAI-compatible Chat Completions, Anthropic Messages, the Responses API, embeddings, model catalogs and Ollama-compatible chat on port `20128`, plus an MCP server and opt-in A2A routes. It is built for developers and small teams who run AI coding agents (Claude Code, Codex, Cursor, Cline, OpenCode and others) against more than one provider account. The registry holds <!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> built-in provider entries, and the static free catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models. The Svelte 5 dashboard and the SQLite database are embedded in the same binary.
+9RouterX is an open-source (MIT), self-hosted LLM gateway written in Go. One process serves OpenAI-compatible Chat Completions, Anthropic Messages, the Responses API, embeddings, model catalogs and Ollama-compatible chat on port `20128`, plus an MCP server and opt-in A2A routes. It is built for developers and small teams who run AI coding agents (Claude Code, Codex, Cursor, Cline, OpenCode and others) against more than one provider account. The registry holds <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in provider entries, and the static free catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models. The Svelte 5 dashboard and the SQLite database are embedded in the same binary.
+
+<img src="docs/demo/9routerx.gif" alt="9RouterX demo: terminal version and status output, provider list, request-log failover, per-key usage charts." width="760" height="428">
 
 9RouterX continues the Go port of [9Router](https://github.com/decolua/9router) and stays compatible with its SQLite data directory. It is an independent project, **not affiliated with 9Router, OpenRouter, LiteLLM or OmniRoute**. You are responsible for each provider's terms of service; use official APIs where they exist.
 
@@ -61,11 +66,11 @@ curl http://127.0.0.1:20128/v1/chat/completions \
   -d '{"model":"oc/big-pickle","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-Prebuilt binaries for all <!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN --> build targets, Docker and source builds are covered in [Deployment](#deployment) and the [Installation guide](https://yanstd888.github.io/9routerx/installation.html).
+Prebuilt binaries for all <!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN --> build targets, Docker and source builds are covered in [Deployment](#deployment) and the [Installation guide](https://9routerx.yanstd.dev/installation.html).
 
 ## Supported AI Coding Clients
 
-9RouterX works with any client that speaks the OpenAI, Anthropic, Responses, Ollama, MCP or A2A protocol. Ready-to-copy settings for each one are in the [client setup guide](https://yanstd888.github.io/9routerx/client-setup.html).
+9RouterX works with any client that speaks the OpenAI, Anthropic, Responses, Ollama, MCP or A2A protocol. Ready-to-copy settings for each one are in the [client setup guide](https://9routerx.yanstd.dev/client-setup.html).
 
 <table align="center">
 <tbody>
@@ -99,28 +104,28 @@ Cline, Cursor and Roo Code take the same base URL (`http://127.0.0.1:20128/v1`) 
 
 | Capability | What it does | Guide |
 | :--- | :--- | :--- |
-| Combo routing and failover | Ordered model chains with <!-- GEN:PROVIDERCOUNT comboStrategies -->13<!-- /GEN --> strategy options (fallback, round-robin, sticky TTL, fusion, quota-aware and more), health probes and a circuit breaker | [Combos](https://yanstd888.github.io/9routerx/combos.html), [Failover](https://yanstd888.github.io/9routerx/failover-rate-limits.html) |
-| Token Saver | RTK tool-output compression, 50+ per-tool filters, GCF headroom, context squeezing and output-style directives | [Token Saver](https://yanstd888.github.io/9routerx/token-saver.html) |
-| Reversible compaction | Parks oversized payloads under a `[9rx-ref:<id>]` marker the model can recall with `get_original_context` | [Reversible Compaction](https://yanstd888.github.io/9routerx/reversible-compaction.html) |
-| Per-key governance | Daily USD cutoffs checked at request start, rate limits, CIDR allowlists, per-key system prompts, plan templates | [Governance](https://yanstd888.github.io/9routerx/governance.html), [Plans](https://yanstd888.github.io/9routerx/advanced-features.html) |
-| Caching | Semantic cache, prompt-cache passthrough and cache-aware sticky TTL routing | [Usage Analytics](https://yanstd888.github.io/9routerx/usage-analytics.html), [Combos](https://yanstd888.github.io/9routerx/combos.html) |
-| Security | Loopback bind by default, credential vault, guardrails, SSRF dispatch guard, opt-in PII masking, security log | [Security](https://yanstd888.github.io/9routerx/security.html) |
-| Observability | Request and payload inspector, usage analytics, uptime, webhooks and Telegram alerts | [Usage Analytics](https://yanstd888.github.io/9routerx/usage-analytics.html) |
-| MCP server | <!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN --> MCP tools over JSON-RPC 2.0 (stdio and `POST /api/mcp`), enabled only when `ROUTERX_MCP_TOKEN` is set | [MCP](https://yanstd888.github.io/9routerx/mcp.html) |
+| Combo routing and failover | Ordered model chains with <!-- GEN:PROVIDERCOUNT comboStrategies -->16<!-- /GEN --> strategy options (fallback, round-robin, sticky TTL, fusion, quota-aware and more), health probes and a circuit breaker | [Combos](https://9routerx.yanstd.dev/combos.html), [Failover](https://9routerx.yanstd.dev/failover-rate-limits.html) |
+| Token Saver | RTK tool-output compression, 50+ per-tool filters, GCF headroom, context squeezing and output-style directives | [Token Saver](https://9routerx.yanstd.dev/token-saver.html) |
+| Reversible compaction | Parks oversized payloads under a `[9rx-ref:<id>]` marker the model can recall with `get_original_context` | [Reversible Compaction](https://9routerx.yanstd.dev/reversible-compaction.html) |
+| Per-key governance | Daily USD cutoffs checked at request start, rate limits, CIDR allowlists, per-key system prompts, plan templates | [Governance](https://9routerx.yanstd.dev/governance.html), [Plans](https://9routerx.yanstd.dev/advanced-features.html) |
+| Caching | Semantic cache, prompt-cache passthrough and cache-aware sticky TTL routing | [Usage Analytics](https://9routerx.yanstd.dev/usage-analytics.html), [Combos](https://9routerx.yanstd.dev/combos.html) |
+| Security | Loopback bind by default, credential vault, guardrails, SSRF dispatch guard, opt-in PII masking, security log | [Security](https://9routerx.yanstd.dev/security.html) |
+| Observability | Request and payload inspector, usage analytics, uptime, webhooks and Telegram alerts | [Usage Analytics](https://9routerx.yanstd.dev/usage-analytics.html) |
+| MCP server | <!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN --> MCP tools over JSON-RPC 2.0 (stdio and `POST /api/mcp`), enabled only when `ROUTERX_MCP_TOKEN` is set | [MCP](https://9routerx.yanstd.dev/mcp.html) |
 
-Cost and account-protection controls ship **off by default** and change nothing until an operator enables them: cache-aware sticky TTL (a combo strategy), windowed-LRU rotation (`ROTATION_WINDOW`), dead-credential auto-prune (`AUTOPRUNE_ENABLED`) and account burn-in protection (`BURNIN_ENABLED`). See [Operations](https://yanstd888.github.io/9routerx/operations.html#optional-runtime-environment).
+Cost and account-protection controls ship **off by default** and change nothing until an operator enables them: cache-aware sticky TTL (a combo strategy), windowed-LRU rotation (`ROTATION_WINDOW`), dead-credential auto-prune (`AUTOPRUNE_ENABLED`) and account burn-in protection (`BURNIN_ENABLED`). See [Operations](https://9routerx.yanstd.dev/operations.html#optional-runtime-environment).
 
 ## Providers and Models
 
-The <!-- GEN:PROVIDERCOUNT total -->404<!-- /GEN --> built-in entries fall into these catalog categories (four credential groups plus one sponsored placement). These are catalog groupings, not authentication-flow counts: follow each provider's own credential form.
+The <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in entries fall into these catalog categories (four credential groups plus one sponsored placement). These are catalog groupings, not authentication-flow counts: follow each provider's own credential form.
 
-- **<!-- GEN:PROVIDERCOUNT apikey -->318<!-- /GEN --> API-key entries:** OpenAI, Anthropic, Gemini, DeepSeek, Groq and other API services.
-- **<!-- GEN:PROVIDERCOUNT oauth -->38<!-- /GEN --> OAuth-category entries:** browser, device-code, token-import and some API-key forms (for example `muse`), so this is not a count of one-click logins.
-- **<!-- GEN:PROVIDERCOUNT freeAll -->34<!-- /GEN --> free-category entries:** <!-- GEN:PROVIDERCOUNT freeTier -->22<!-- /GEN --> `CategoryFreeTier` plus <!-- GEN:PROVIDERCOUNT free -->12<!-- /GEN --> `CategoryFree`. Quotas belong to the upstream service and can change.
+- **<!-- GEN:PROVIDERCOUNT apikey -->324<!-- /GEN --> API-key entries:** OpenAI, Anthropic, Gemini, DeepSeek, Groq and other API services.
+- **<!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth-category entries:** browser, device-code, token-import and some API-key forms (for example `muse`), so this is not a count of one-click logins.
+- **<!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free-category entries:** <!-- GEN:PROVIDERCOUNT freeTier -->22<!-- /GEN --> `CategoryFreeTier` plus <!-- GEN:PROVIDERCOUNT free -->15<!-- /GEN --> `CategoryFree`. Quotas belong to the upstream service and can change.
 - **<!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> web-cookie entries:** browser-session lanes that stay off until enabled; see [Security and Privacy](#security-and-privacy).
 - **<!-- GEN:PROVIDERCOUNT sponsorship -->1<!-- /GEN --> sponsored placement:** a marked paid slot, never counted as a free-tier or OAuth lane.
 
-Any OpenAI- or Anthropic-compatible server (vLLM, Ollama, llama.cpp, LM Studio, LiteLLM or a private gateway) can be added under **Providers → Add Custom**, with custom headers and per-connection proxy pools. The Providers page also hosts marked sponsored placements; they are never counted as free-tier or OAuth lanes (contact [@yanstd888 on Telegram](https://t.me/yanstd888)). Credential forms per provider: [Providers](https://yanstd888.github.io/9routerx/providers.html).
+Any OpenAI- or Anthropic-compatible server (vLLM, Ollama, llama.cpp, LM Studio, LiteLLM or a private gateway) can be added under **Providers → Add Custom**, with custom headers and per-connection proxy pools. The Providers page also hosts marked sponsored placements; they are never counted as free-tier or OAuth lanes (contact [@yanstd888 on Telegram](https://t.me/yanstd888)). Credential forms per provider: [Providers](https://9routerx.yanstd.dev/providers.html).
 
 ## Free AI Providers and Keyless Models Catalog
 
@@ -185,7 +190,7 @@ AI coding agents re-read large amounts of tool output on every turn. The Token S
 - **GCF headroom and context squeezing** compress tabular output and long histories; **output-style directives** (Caveman, Ponytail, ADHD, Anti-Slop) change how the model writes.
 - **Tool-call repair** fixes malformed tool-call JSON from upstream providers in transit.
 
-Savings reach **up to 40% on tool-heavy workloads** and depend on the traffic; the dashboard's compression analytics report the ratio for your own runs. Method and caveats: [Token Saver](https://yanstd888.github.io/9routerx/token-saver.html) and the [benchmark method page](benchmark/README.md).
+Savings reach **up to 40% on tool-heavy workloads** and depend on the traffic; the dashboard's compression analytics report the ratio for your own runs. Method and caveats: [Token Saver](https://9routerx.yanstd.dev/token-saver.html) and the [benchmark method page](benchmark/README.md).
 
 ## Automatic Failover
 
@@ -197,7 +202,7 @@ When a candidate answers with a rate limit, quota exhaustion or a provider-side 
 2. **Cheap API:** low-cost API keys such as DeepSeek or Groq.
 3. **Free or keyless:** models from the free catalog when the first two tiers are exhausted.
 
-A `429` marks that connection unavailable for its rate-limit window, and a per-upstream circuit breaker (`CLOSED → DEGRADED → OPEN → HALF_OPEN`) stops traffic to a failing provider until probes succeed. A client error such as `400` does not trip the breaker. Failover cannot create capacity: when every candidate is limited, the request fails or waits for the earliest reset. Details: [Failover & Rate Limits](https://yanstd888.github.io/9routerx/failover-rate-limits.html).
+A `429` marks that connection unavailable for its rate-limit window, and a per-upstream circuit breaker (`CLOSED → DEGRADED → OPEN → HALF_OPEN`) stops traffic to a failing provider until probes succeed. A client error such as `400` does not trip the breaker. Failover cannot create capacity: when every candidate is limited, the request fails or waits for the earliest reset. Details: [Failover & Rate Limits](https://9routerx.yanstd.dev/failover-rate-limits.html).
 
 ## Dashboard and CLI
 
@@ -207,9 +212,9 @@ The dashboard (Svelte 5, Vite, Tailwind 4) is compiled into the binary and serve
 - **Connections & Authentication:** provider connections with their credential forms (API key, OAuth, Kiro JSON import, cookie paste, browser capture), model health and combo building.
 - **Per-Key Governance & Custom Usage Ranges:** client keys with budgets and limits, usage charts over `12h`, `14d` or custom ranges, and the request/response payload inspector.
 
-[![Providers view of the 9RouterX dashboard, dark theme](docs/screenshots/providers.png)](https://yanstd888.github.io/9routerx/screenshots.html)
+[![Providers view of the 9RouterX dashboard, dark theme](docs/screenshots/providers.png)](https://9routerx.yanstd.dev/screenshots.html)
 
-The full gallery, in dark and light themes at desktop and mobile widths, is on the [Screenshots](https://yanstd888.github.io/9routerx/screenshots.html) page. The same binary is a service manager:
+The full gallery, in dark and light themes at desktop and mobile widths, is on the [Screenshots](https://9routerx.yanstd.dev/screenshots.html) page. The same binary is a service manager:
 
 ```bash
 9routerx start               # run in the background (DATA_DIR/run/gateway.pid)
@@ -221,7 +226,7 @@ The full gallery, in dark and light themes at desktop and mobile widths, is on t
 9routerx version             # running version and build metadata
 ```
 
-On Windows, `9routerx stop` terminates the process without a graceful drain; use **Shutdown** in the dashboard or `9routerx restart` for a drain. Full reference: [CLI](https://yanstd888.github.io/9routerx/cli.html). A VS Code extension that exposes 9RouterX as a language-model provider is published on [Open VSX](https://open-vsx.org/extension/yanstd888/9routerx) ([source](https://github.com/yanstd888/9routerx-vscode)).
+On Windows, `9routerx stop` terminates the process without a graceful drain; use **Shutdown** in the dashboard or `9routerx restart` for a drain. Full reference: [CLI](https://9routerx.yanstd.dev/cli.html). A VS Code extension that exposes 9RouterX as a language-model provider is published on [Open VSX](https://open-vsx.org/extension/yanstd888/9routerx) ([source](https://github.com/yanstd888/9routerx-vscode)).
 
 ## Performance and Benchmark
 
@@ -231,18 +236,18 @@ The latest published gateway benchmark (2026-12-16, mock upstream, median of 3 r
 - **9Router** sustained much higher throughput: 190 req/s at c10 versus 23.4 req/s for 9RouterX.
 - **9RouterX** failed 193 of 500 requests at c50 in its default configuration; treat high concurrency as a known limit until a newer run says otherwise.
 
-Full tables, streaming results, hardware and the reproduce command: [Gateway benchmark](https://yanstd888.github.io/9routerx/benchmark.html).
+Full tables, streaming results, hardware and the reproduce command: [Gateway benchmark](https://9routerx.yanstd.dev/benchmark.html).
 
 ## How 9RouterX Compares
 
 One line per project; each links to a fact-only comparison page.
 
-- **[vs 9Router](https://yanstd888.github.io/9routerx/vs-9router.html):** the original Node.js + Next.js gateway (<!-- GEN:COMP:9router:providers -->40+<!-- /GEN --> providers and <!-- GEN:COMP:9router:models -->100+<!-- /GEN --> models per its README). 9RouterX shares its port and SQLite schema and adds per-key governance, the Token Saver and the free catalog.
-- **[vs OmniRoute](https://yanstd888.github.io/9routerx/vs-omniroute.html):** a TypeScript gateway with a larger catalog (<!-- GEN:COMP:omniroute:providers -->516<!-- /GEN --> providers, <!-- GEN:COMP:omniroute:freeModels -->304<!-- /GEN --> free models and <!-- GEN:COMP:omniroute:routingStrategies -->22<!-- /GEN --> routing strategies per its README, checked <!-- GEN:COMP:omniroute:catalogChecked -->2026-12-13<!-- /GEN -->). 9RouterX is one compiled binary with the dashboard embedded.
-- **[vs LiteLLM](https://yanstd888.github.io/9routerx/vs-litellm.html):** a Python SDK and proxy (<!-- GEN:COMP:litellm:providers -->100+<!-- /GEN --> providers per its README). Both have per-key budgets; 9RouterX needs no Python runtime and LiteLLM can run inside your Python code.
-- **[vs OpenRouter](https://yanstd888.github.io/9routerx/vs-openrouter.html):** a hosted service (<!-- GEN:COMP:openrouter:models -->472<!-- /GEN --> model entries in its public API, checked <!-- GEN:COMP:openrouter:checked -->2026-12-15<!-- /GEN -->) that meters and bills usage. 9RouterX runs on your machine, so prompts and keys stay local and you pay providers directly.
+- **[vs 9Router](https://9routerx.yanstd.dev/vs-9router.html):** the original Node.js + Next.js gateway (<!-- GEN:COMP:9router:providers -->40+<!-- /GEN --> providers and <!-- GEN:COMP:9router:models -->100+<!-- /GEN --> models per its README). 9RouterX shares its port and SQLite schema and adds per-key governance, the Token Saver and the free catalog.
+- **[vs OmniRoute](https://9routerx.yanstd.dev/vs-omniroute.html):** a TypeScript gateway with a larger catalog (<!-- GEN:COMP:omniroute:providers -->516<!-- /GEN --> providers, <!-- GEN:COMP:omniroute:freeModels -->304<!-- /GEN --> free models and <!-- GEN:COMP:omniroute:routingStrategies -->22<!-- /GEN --> routing strategies per its README, checked <!-- GEN:COMP:omniroute:catalogChecked -->2026-12-13<!-- /GEN -->). 9RouterX is one compiled binary with the dashboard embedded.
+- **[vs LiteLLM](https://9routerx.yanstd.dev/vs-litellm.html):** a Python SDK and proxy (<!-- GEN:COMP:litellm:providers -->100+<!-- /GEN --> providers per its README). Both have per-key budgets; 9RouterX needs no Python runtime and LiteLLM can run inside your Python code.
+- **[vs OpenRouter](https://9routerx.yanstd.dev/vs-openrouter.html):** a hosted service (<!-- GEN:COMP:openrouter:models -->472<!-- /GEN --> model entries in its public API, checked <!-- GEN:COMP:openrouter:checked -->2026-12-15<!-- /GEN -->) that meters and bills usage. 9RouterX runs on your machine, so prompts and keys stay local and you pay providers directly.
 
-Side-by-side matrix: [Comparison](https://yanstd888.github.io/9routerx/comparison.html).
+Side-by-side matrix: [Comparison](https://9routerx.yanstd.dev/comparison.html).
 
 ### When not to use 9RouterX
 
@@ -265,11 +270,11 @@ docker run -d --name 9routerx --restart unless-stopped \
   ghcr.io/yanstd888/9routerx:latest
 ```
 
-Keep `HOST=0.0.0.0`: when `HOST` is unset the gateway binds `127.0.0.1`, natively and inside the container (the image does not set `HOST`), so a published port would not be reachable. Set `INITIAL_PASSWORD`, because a remote login with the default password is refused. Experimental builds use the `exp` tag and never overwrite `latest`. More: [Docker guide](https://yanstd888.github.io/9routerx/deploy-docker.html), [Render and VPS](https://yanstd888.github.io/9routerx/deploy-render-vps.html), [Railway, Render and Unraid templates](docs/launch/deploy-templates.md) (the repository ships `railway.json`), [Operations](https://yanstd888.github.io/9routerx/operations.html).
+Keep `HOST=0.0.0.0`: when `HOST` is unset the gateway binds `127.0.0.1`, natively and inside the container (the image does not set `HOST`), so a published port would not be reachable. Set `INITIAL_PASSWORD`, because a remote login with the default password is refused. Experimental builds use the `exp` tag and never overwrite `latest`. More: [Docker guide](https://9routerx.yanstd.dev/deploy-docker.html), [Render and VPS](https://9routerx.yanstd.dev/deploy-render-vps.html), [Railway, Render and Unraid templates](docs/launch/deploy-templates.md) (the repository ships `railway.json`), [Operations](https://9routerx.yanstd.dev/operations.html).
 
 ### Release binaries and source
 
-Download `9routerx-linux-amd64`, `9routerx-linux-arm64`, `9routerx-darwin-amd64`, `9routerx-darwin-arm64` or `9routerx-windows-amd64.exe` from [GitHub Releases](https://github.com/yanstd888/9routerx/releases) and verify it against `SHA256SUMS.txt`; the assets are executables, not archives. Pre-releases are not picked up by `9routerx update`. To build from source you need Go 1.27 and Bun 1.x; `make build` builds the embedded dashboard and then the binary ([Installation guide](https://yanstd888.github.io/9routerx/installation.html)).
+Download `9routerx-linux-amd64`, `9routerx-linux-arm64`, `9routerx-darwin-amd64`, `9routerx-darwin-arm64` or `9routerx-windows-amd64.exe` from [GitHub Releases](https://github.com/yanstd888/9routerx/releases) and verify it against `SHA256SUMS.txt`; the assets are executables, not archives. Pre-releases are not picked up by `9routerx update`. To build from source you need Go 1.27 and Bun 1.x; `make build` builds the embedded dashboard and then the binary ([Installation guide](https://9routerx.yanstd.dev/installation.html)).
 
 ### Migrating from 9Router
 
@@ -281,13 +286,13 @@ Download `9routerx-linux-amd64`, `9routerx-linux-arm64`, `9routerx-darwin-amd64`
 | Windows | `%APPDATA%\9router` (opens `%APPDATA%\9router\db\data.sqlite`) |
 | Docker | mount `~/.9router:/data` and set `DATA_DIR=/data` |
 
-Never run 9Router and 9RouterX against the same SQLite file at once. Stop the old process or run `9routerx service take-over`, and back up `data.sqlite` first. Guide: [Migration](https://yanstd888.github.io/9routerx/migration.html). Runtime environment variables are listed in [Operations](https://yanstd888.github.io/9routerx/operations.html#optional-runtime-environment).
+Never run 9Router and 9RouterX against the same SQLite file at once. Stop the old process or run `9routerx service take-over`, and back up `data.sqlite` first. Guide: [Migration](https://9routerx.yanstd.dev/migration.html). Runtime environment variables are listed in [Operations](https://9routerx.yanstd.dev/operations.html#optional-runtime-environment).
 
 ## Security and Privacy
 
 9RouterX binds to loopback `127.0.0.1:20128` by default, so nothing is exposed to the network until you opt in. Client requests are authenticated against local `sk-...` keys stored in SQLite (`RequireApiKey`, `internal/middleware/auth.go`). Provider credentials and browser sessions are sealed at rest when `ROUTER_MASTER_KEY` is set (see below), and prompts, keys and logs stay on your machine except for the calls you route to providers.
 
-**Web-cookie lanes are opt-in and carry risk.** `claude-web` drives claude.ai with a `sessionKey` cookie; it violates [Anthropic's terms of service](https://www.anthropic.com/legal/consumer-terms), is unofficial, can break at any time and treats the cookie as a full-account credential. Enable it only with `CLAUDE_WEB_ENABLED=true` or the dashboard toggle; `CLAUDE_WEB_ENABLED=false` always wins. `musat-web` additionally requires `ENABLE_WEB_EXECUTORS` plus `MUSE_WEB_ENABLED=true` or its toggle. `musat-web` looks for Chrome via `CHROME_PATH`, `PATH` and standard locations, then downloads Chrome for Testing into `<data dir>/browser-runtime/` unless `BROWSER_AUTO_DOWNLOAD=false` ([runtime details](https://yanstd888.github.io/9routerx/operations.html#browser-runtime-for-web-lanes)). Which lane uses an official API, a published free tier or a browser session: [Provider Compliance & Risk](https://yanstd888.github.io/9routerx/compliance.html).
+**Web-cookie lanes are opt-in and carry risk.** `claude-web` drives claude.ai with a `sessionKey` cookie; it violates [Anthropic's terms of service](https://www.anthropic.com/legal/consumer-terms), is unofficial, can break at any time and treats the cookie as a full-account credential. Enable it only with `CLAUDE_WEB_ENABLED=true` or the dashboard toggle; `CLAUDE_WEB_ENABLED=false` always wins. `musat-web` additionally requires `ENABLE_WEB_EXECUTORS` plus `MUSE_WEB_ENABLED=true` or its toggle. `musat-web` looks for Chrome via `CHROME_PATH`, `PATH` and standard locations, then downloads Chrome for Testing into `<data dir>/browser-runtime/` unless `BROWSER_AUTO_DOWNLOAD=false` ([runtime details](https://9routerx.yanstd.dev/operations.html#browser-runtime-for-web-lanes)). Which lane uses an official API, a published free tier or a browser session: [Provider Compliance & Risk](https://9routerx.yanstd.dev/compliance.html).
 
 ## Credential encryption
 
@@ -298,21 +303,21 @@ The "Credential encryption: OFF" banner means provider credentials and browser s
 3. Persist the value in your protected service/container environment or secret store, then restart the gateway. A shell export does not change an already running service.
 4. Check Dashboard → Security → Credential Vault: sealing must show enabled. Keep the same key on later restarts and protect a separate backup of it alongside your database recovery plan.
 
-Do not replace the key casually. Losing it can make sealed credentials unrecoverable. The vault supports re-wrapping and an optional `ROUTER_MASTER_KEY_PREVIOUS`; preserve the old key during a planned rotation and persist the new current key before restarting. Without a usable old key, affected credentials must be re-entered. See [Security](https://yanstd888.github.io/9routerx/security.html) for the vault boundaries.
+Do not replace the key casually. Losing it can make sealed credentials unrecoverable. The vault supports re-wrapping and an optional `ROUTER_MASTER_KEY_PREVIOUS`; preserve the old key during a planned rotation and persist the new current key before restarting. Without a usable old key, affected credentials must be re-entered. See [Security](https://9routerx.yanstd.dev/security.html) for the vault boundaries.
 
 ## Documentation
 
-The full, searchable documentation lives on the [9RouterX wiki](https://yanstd888.github.io/9routerx/).
+The full, searchable documentation lives on the [9RouterX wiki](https://9routerx.yanstd.dev/).
 
 | Topic | Pages |
 | :--- | :--- |
-| Get started | [Installation](https://yanstd888.github.io/9routerx/installation.html) · [Client setup](https://yanstd888.github.io/9routerx/client-setup.html) · [Migration](https://yanstd888.github.io/9routerx/migration.html) · [FAQ](https://yanstd888.github.io/9routerx/faq.html) |
-| Routing | [Providers](https://yanstd888.github.io/9routerx/providers.html) · [Free models](https://yanstd888.github.io/9routerx/free-models.html) · [Combos](https://yanstd888.github.io/9routerx/combos.html) · [Failover & Rate Limits](https://yanstd888.github.io/9routerx/failover-rate-limits.html) |
-| Cost control | [Token Saver](https://yanstd888.github.io/9routerx/token-saver.html) · [Reversible Compaction](https://yanstd888.github.io/9routerx/reversible-compaction.html) · [Governance](https://yanstd888.github.io/9routerx/governance.html) · [Usage Analytics](https://yanstd888.github.io/9routerx/usage-analytics.html) |
-| Operate | [Dashboard](https://yanstd888.github.io/9routerx/dashboard.html) · [Settings](https://yanstd888.github.io/9routerx/settings.html) · [CLI](https://yanstd888.github.io/9routerx/cli.html) · [Operations](https://yanstd888.github.io/9routerx/operations.html) · [Docker](https://yanstd888.github.io/9routerx/deploy-docker.html) |
-| Secure | [Security](https://yanstd888.github.io/9routerx/security.html) · [Compliance](https://yanstd888.github.io/9routerx/compliance.html) · [Database](https://yanstd888.github.io/9routerx/database.html) |
-| Integrate | [API reference](https://yanstd888.github.io/9routerx/api.html) · [MCP](https://yanstd888.github.io/9routerx/mcp.html) · [Advanced features](https://yanstd888.github.io/9routerx/advanced-features.html) |
-| Compare | [Comparison](https://yanstd888.github.io/9routerx/comparison.html) · [Benchmark](https://yanstd888.github.io/9routerx/benchmark.html) · [Architecture](https://yanstd888.github.io/9routerx/architecture.html) · [Upstream parity](https://yanstd888.github.io/9routerx/parity.html) |
+| Get started | [Installation](https://9routerx.yanstd.dev/installation.html) · [Client setup](https://9routerx.yanstd.dev/client-setup.html) · [Migration](https://9routerx.yanstd.dev/migration.html) · [FAQ](https://9routerx.yanstd.dev/faq.html) |
+| Routing | [Providers](https://9routerx.yanstd.dev/providers.html) · [Free models](https://9routerx.yanstd.dev/free-models.html) · [Combos](https://9routerx.yanstd.dev/combos.html) · [Failover & Rate Limits](https://9routerx.yanstd.dev/failover-rate-limits.html) |
+| Cost control | [Token Saver](https://9routerx.yanstd.dev/token-saver.html) · [Reversible Compaction](https://9routerx.yanstd.dev/reversible-compaction.html) · [Governance](https://9routerx.yanstd.dev/governance.html) · [Usage Analytics](https://9routerx.yanstd.dev/usage-analytics.html) |
+| Operate | [Dashboard](https://9routerx.yanstd.dev/dashboard.html) · [Settings](https://9routerx.yanstd.dev/settings.html) · [CLI](https://9routerx.yanstd.dev/cli.html) · [Operations](https://9routerx.yanstd.dev/operations.html) · [Docker](https://9routerx.yanstd.dev/deploy-docker.html) |
+| Secure | [Security](https://9routerx.yanstd.dev/security.html) · [Compliance](https://9routerx.yanstd.dev/compliance.html) · [Database](https://9routerx.yanstd.dev/database.html) |
+| Integrate | [API reference](https://9routerx.yanstd.dev/api.html) · [MCP](https://9routerx.yanstd.dev/mcp.html) · [Advanced features](https://9routerx.yanstd.dev/advanced-features.html) |
+| Compare | [Comparison](https://9routerx.yanstd.dev/comparison.html) · [Benchmark](https://9routerx.yanstd.dev/benchmark.html) · [Architecture](https://9routerx.yanstd.dev/architecture.html) · [Upstream parity](https://9routerx.yanstd.dev/parity.html) |
 
 In the repository: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md) and [`CHANGELOG.md`](CHANGELOG.md). Work merged since the last release lives in `.changes/` fragments until the next tag; the dashboard's changelog view shows both, and `9routerx version` prints what you are running.
 
@@ -327,13 +332,13 @@ In the repository: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DATABASE.md`](DATABAS
 <details>
 <summary><strong>Is 9RouterX a LiteLLM alternative written in Go?</strong></summary>
 
-Yes: 9RouterX covers the gateway side of LiteLLM, including OpenAI-compatible routing, per-key budgets, caching and guardrails, in a single Go binary with no Python runtime, PostgreSQL or Redis. LiteLLM remains the better fit when you need its Python SDK inside your own application code. See [9RouterX vs LiteLLM](https://yanstd888.github.io/9routerx/vs-litellm.html).
+Yes: 9RouterX covers the gateway side of LiteLLM, including OpenAI-compatible routing, per-key budgets, caching and guardrails, in a single Go binary with no Python runtime, PostgreSQL or Redis. LiteLLM remains the better fit when you need its Python SDK inside your own application code. See [9RouterX vs LiteLLM](https://9routerx.yanstd.dev/vs-litellm.html).
 </details>
 
 <details>
 <summary><strong>Is 9RouterX a self-hosted OpenRouter alternative?</strong></summary>
 
-Yes: 9RouterX is the self-hosted model of the same idea. It runs on your own machine or server and routes to provider accounts and free tiers you connect, so prompts and keys stay local and you pay providers directly. OpenRouter is a hosted service that meters usage and needs no install. See [9RouterX vs OpenRouter](https://yanstd888.github.io/9routerx/vs-openrouter.html).
+Yes: 9RouterX is the self-hosted model of the same idea. It runs on your own machine or server and routes to provider accounts and free tiers you connect, so prompts and keys stay local and you pay providers directly. OpenRouter is a hosted service that meters usage and needs no install. See [9RouterX vs OpenRouter](https://9routerx.yanstd.dev/vs-openrouter.html).
 </details>
 
 <details>
@@ -345,7 +350,7 @@ Yes: 9RouterX is the self-hosted model of the same idea. It runs on your own mac
 <details>
 <summary><strong>Does 9RouterX support per-key budgets?</strong></summary>
 
-Yes: 9RouterX enforces budgets per client key. Every local `sk-...` key can carry a daily USD ceiling checked when each request starts, a request rate limit, a CIDR allowlist, a custom system prompt and scoped endpoint permissions. Reusable plan templates apply the same limits to many keys, which suits CI pipelines, agents and team members. See [Governance](https://yanstd888.github.io/9routerx/governance.html).
+Yes: 9RouterX enforces budgets per client key. Every local `sk-...` key can carry a daily USD ceiling checked when each request starts, a request rate limit, a CIDR allowlist, a custom system prompt and scoped endpoint permissions. Reusable plan templates apply the same limits to many keys, which suits CI pipelines, agents and team members. See [Governance](https://9routerx.yanstd.dev/governance.html).
 </details>
 
 <details>
@@ -363,7 +368,7 @@ Yes: point Claude Code at 9RouterX with `ANTHROPIC_BASE_URL=http://127.0.0.1:201
 <details>
 <summary><strong>What is reversible context compaction in 9RouterX?</strong></summary>
 
-9RouterX can park an oversized tool output or file in a recall store and replace it in the prompt with a short `[9rx-ref:<id>]` marker. The model can fetch the original bytes with a `get_original_context(id)` tool call within the recall window (6 hours by default), so context shrinks without being silently lost. See [Reversible Compaction](https://yanstd888.github.io/9routerx/reversible-compaction.html).
+9RouterX can park an oversized tool output or file in a recall store and replace it in the prompt with a short `[9rx-ref:<id>]` marker. The model can fetch the original bytes with a `get_original_context(id)` tool call within the recall window (6 hours by default), so context shrinks without being silently lost. See [Reversible Compaction](https://9routerx.yanstd.dev/reversible-compaction.html).
 </details>
 
 <details>
@@ -386,7 +391,7 @@ Issues and pull requests use templates, so pick the right one rather than openin
 - **Feature request** — the problem you cannot solve today, the surface it touches, and whether upstream already has it.
 - **Question** — configuration and usage help.
 
-PRs follow the checks CI runs: `go vet ./...`, `go test -count=1 ./...`, `make test-integration`, plus `cd web && bun test` and `make vet-svelte` for anything touching the dashboard. Before writing code, read [`AGENTS.md`](AGENTS.md); provider isolation and the Go/Svelte conventions keep reviews fast. Contributor guide: [Contributing](https://yanstd888.github.io/9routerx/contributing.html).
+PRs follow the checks CI runs: `go vet ./...`, `go test -count=1 ./...`, `make test-integration`, plus `cd web && bun test` and `make vet-svelte` for anything touching the dashboard. Before writing code, read [`AGENTS.md`](AGENTS.md); provider isolation and the Go/Svelte conventions keep reviews fast. Contributor guide: [Contributing](https://9routerx.yanstd.dev/contributing.html).
 
 ## Acknowledgments
 
@@ -407,7 +412,7 @@ PRs follow the checks CI runs: `go vet ./...`, `go test -count=1 ./...`, `make t
 | [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop) | antislop injector rules bundled in `internal/tokensaver/antislop` with their original text and attribution |
 | [huntabyte/shadcn-svelte](https://github.com/huntabyte/shadcn-svelte) | the dashboard component layer (bits-ui + layerchart) |
 
-The complete three-layer ownership inventory (inherited, ported, original) and the research references studied for the v1.7.0 work are in [ATTRIBUTION.md](ATTRIBUTION.md), and everyone whose commit landed here is credited on the [Owner & Contributors](https://yanstd888.github.io/9routerx/team.html) page.
+The complete three-layer ownership inventory (inherited, ported, original) and the research references studied for the v1.7.0 work are in [ATTRIBUTION.md](ATTRIBUTION.md), and everyone whose commit landed here is credited on the [Owner & Contributors](https://9routerx.yanstd.dev/team.html) page.
 
 ## Contributors
 

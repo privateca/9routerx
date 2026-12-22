@@ -23,7 +23,7 @@ import (
 // copied into the site by main.go), not the square logo: card renderers crop a
 // square to a strip, and the old 1.97 MB logo made every crawler fetch a heavy
 // image for a thumbnail. The logo stays the favicon.
-const ogImageURL = "https://yanstd888.github.io/9routerx/preview-1280x640.png"
+const ogImageURL = "https://9routerx.yanstd.dev/preview-1280x640.png"
 
 // heroStats carries everything the landing is allowed to claim. Every field is
 // gathered from the repository at build time; a field the build could not
@@ -828,12 +828,12 @@ var readmeTemplate = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>README — 9RouterX</title>
     <meta name="description" content="The full 9RouterX README: features, quickstart, provider catalog and FAQ for the single-binary local AI gateway." />
-    <link rel="canonical" href="https://yanstd888.github.io/9routerx/readme.html" />
+    <link rel="canonical" href="https://9routerx.yanstd.dev/readme.html" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <meta property="og:site_name" content="9RouterX" />
     <meta property="og:title" content="README — 9RouterX" />
     <meta property="og:description" content="The full 9RouterX README: features, quickstart, provider catalog and FAQ for the single-binary local AI gateway." />
-    <meta property="og:url" content="https://yanstd888.github.io/9routerx/readme.html" />
+    <meta property="og:url" content="https://9routerx.yanstd.dev/readme.html" />
     <meta property="og:type" content="article" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="README — 9RouterX" />

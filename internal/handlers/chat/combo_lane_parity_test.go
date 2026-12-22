@@ -16,7 +16,7 @@ import (
 func TestRouteComboModelsParity(t *testing.T) {
 	body := []byte(`{"model":"m","messages":[{"role":"user","content":"hello"}]}`)
 	models := []string{"a", "b", "c"}
-	strategies := []string{"smart", "tokenmaxxing", "cache-optimized", "auto", "quota-weighted", "reset-aware", "lkgp"}
+	strategies := []string{"smart", "tokenmaxxing", "cache-optimized", "auto", "quota-weighted", "reset-aware", "lkgp", "freefirst", "freeexpiring", "freecheapest"}
 
 	for _, strategy := range strategies {
 		t.Run(strategy, func(t *testing.T) {
@@ -47,6 +47,8 @@ func TestRouteComboModelsParity(t *testing.T) {
 				wantModels = want.applyResetAwareRouting(ctx, models)
 			case "lkgp":
 				wantModels = want.applyLKGPRouting(ctx, models)
+			case "freefirst", "freeexpiring", "freecheapest":
+				wantModels = want.applyFreeFamilyRouting(strategy, models)
 			default:
 				t.Fatalf("unhandled strategy %q", strategy)
 			}

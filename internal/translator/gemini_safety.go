@@ -9,7 +9,9 @@ import "encoding/json"
 // carries safetySettings is returned untouched: the caller knows better.
 func ApplyGeminiSafetySettings(body []byte) ([]byte, error) {
 	var m map[string]any
-	if err := json.Unmarshal(body, &m); err != nil {
+	// Numbered decode: the body is re-marshaled whole, and a plain
+	// any-decode would round >2^53 integers in it through float64.
+	if err := unmarshalNumbered(body, &m); err != nil {
 		return body, err
 	}
 	if _, present := m["safetySettings"]; present {

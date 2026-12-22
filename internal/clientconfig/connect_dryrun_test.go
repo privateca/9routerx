@@ -87,14 +87,20 @@ func TestCountingTransport_CountsEveryAttempt(t *testing.T) {
 	})}
 	req, _ := http.NewRequest(http.MethodPost, "https://example.com/", nil)
 
-	if _, err := tr.RoundTrip(req); err == nil {
+	if resp, err := tr.RoundTrip(req); err == nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		t.Fatal("stub error was swallowed")
 	}
 	// A failed attempt still left the process; the contract counts attempts.
 	if got := tr.Requests(); got != 1 {
 		t.Errorf("Requests() = %d, want 1", got)
 	}
-	_, _ = tr.RoundTrip(req)
+	resp, _ := tr.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	if got := tr.Requests(); got != 2 {
 		t.Errorf("Requests() = %d, want 2", got)
 	}

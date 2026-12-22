@@ -822,6 +822,8 @@ func (h *ChatHandler) routeComboModels(ctx context.Context, body []byte, comboMo
 		return ctx, h.applyLKGPRouting(ctx, comboModels)
 	case "complexity":
 		return ctx, h.applyComplexityRouting(body, comboModels)
+	case "freefirst", "freeexpiring", "freecheapest":
+		return ctx, h.applyFreeFamilyRouting(strategy, comboModels)
 	}
 	ordered = h.applyComboStrategy(strategy, comboModels, comboName, stickyLimit, detectNewTurn(body))
 	return ctx, ordered
@@ -1018,12 +1020,15 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 					connID = picked.ID
 					connData = cData
 				}
-				// Skip a connection that is already locked for this model
+				// Skip a connection that is already locked for this model.
+				// The raw data blob is already in hand (picked.Data): reading
+				// the lock from it avoids one or two SELECTs per connection
+				// attempt in the middle of the fallback hot path.
 				if connID != "" {
 					lockKey := canonicalLockModel(modelInfo.Provider, modelInfo.Model)
-					locked, _ := h.Repo.IsConnectionModelLocked(connID, lockKey)
+					locked := db.ConnectionModelLocked(picked.Data, lockKey)
 					if !locked && lockKey != modelInfo.Model {
-						locked, _ = h.Repo.IsConnectionModelLocked(connID, modelInfo.Model)
+						locked = db.ConnectionModelLocked(picked.Data, modelInfo.Model)
 					}
 					if locked {
 						log.Warn("combo", "skip locked connection", "provider", modelInfo.Provider, "model", modelInfo.Model, "lockKey", lockKey, "conn", connID)
@@ -1067,6 +1072,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						Ctx: fwdCtx, W: targetWriter, Provider: modelInfo.Provider, Model: modelInfo.Model,
 						RequestedModel: comboName, ComboName: comboName, Attempts: attemptCount(ctx),
 						ConnectionID: connID, ConnName: connObjName(picked), ConnEmail: connObjEmail(picked),
+						AuthType: connObjAuthType(picked),
 						ConnData: connData, Body: upstreamJSON,
 						IsStream: isStream, TranslateResponse: translateResponse,
 						Endpoint: forwardEndpoint(ctx, "/v1/chat/completions"),
@@ -1517,9 +1523,9 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				}
 				if connID != "" {
 					lockKey := canonicalLockModel(modelInfo.Provider, modelInfo.Model)
-					locked, _ := h.Repo.IsConnectionModelLocked(connID, lockKey)
+					locked := db.ConnectionModelLocked(picked.Data, lockKey)
 					if !locked && lockKey != modelInfo.Model {
-						locked, _ = h.Repo.IsConnectionModelLocked(connID, modelInfo.Model)
+						locked = db.ConnectionModelLocked(picked.Data, modelInfo.Model)
 					}
 					if locked {
 						log.Warn("combo", "skip locked connection", "provider", modelInfo.Provider, "model", modelInfo.Model, "lockKey", lockKey, "conn", connID)
@@ -1555,6 +1561,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					Ctx: fwdCtx, W: targetWriter, Provider: modelInfo.Provider, Model: modelInfo.Model,
 					RequestedModel: comboName, ComboName: comboName, Attempts: attemptCount(ctx),
 					ConnectionID: connID, ConnName: connObjName(picked), ConnEmail: connObjEmail(picked),
+					AuthType: connObjAuthType(picked),
 					ConnData: connData, Body: upstreamJSON,
 					IsStream: isStream, TranslateResponse: !translator.IsResponsesClient(ctx),
 					Endpoint: forwardEndpoint(ctx, "/v1/messages"),

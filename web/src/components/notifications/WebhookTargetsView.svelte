@@ -14,7 +14,7 @@
   // itself live server-side (internal/webhooks); this view drives the CRUD and
   // the per-target test ping.
 
-  const TARGET_TYPES = ['telegram', 'discord', 'slack', 'generic']
+  const TARGET_TYPES = ['telegram', 'discord', 'slack', 'generic', 'pushover', 'dingtalk', 'serverchan']
 
   let rows = $state<WebhookTarget[]>([])
   let loaded = $state(false)

@@ -133,8 +133,14 @@ func (s *liveSTTSession) run(ctx context.Context) (*liveSTTResult, error) {
 	result := &liveSTTResult{}
 
 	for {
-		socket, _, err := s.dialer.DialContext(ctx, s.wsURL, nil)
+		socket, resp, err := s.dialer.DialContext(ctx, s.wsURL, nil)
 		if err != nil {
+			// Defensive hygiene: gorilla already closes the connection on a
+			// non-101 handshake and hands back a body that owns no resource,
+			// but nothing guarantees that across versions, so release it.
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			if strings.TrimSpace(result.text) != "" {
 				return result, nil
 			}

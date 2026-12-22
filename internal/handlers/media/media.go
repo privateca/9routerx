@@ -1177,6 +1177,16 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 					}
 				}
 			}
+			if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && subInfo.Provider == "desearch" {
+				desearchURL, derr := desearchSearchParams(targetURL, body)
+				if derr != nil {
+					lastErr = derr.Error()
+					lastStatus = http.StatusBadRequest
+					continue
+				}
+				targetURL = desearchURL
+				finalBody = nil
+			}
 			req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))
 			if err != nil {
 				lastErr = err.Error()
@@ -1574,6 +1584,17 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				}
 			}
 		}
+	}
+	if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && modelInfo.Provider == "desearch" {
+		targetURL = providerCfg.SearchURL
+		method = http.MethodGet
+		desearchURL, derr := desearchSearchParams(targetURL, body)
+		if derr != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, derr.Error())
+			return
+		}
+		targetURL = desearchURL
+		finalBody = nil
 	}
 	log.Info("media", "forwarding to targetURL", "targetURL", targetURL, "method", method, "model", modelInfo.Model)
 	req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))

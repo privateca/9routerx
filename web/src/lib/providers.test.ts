@@ -152,8 +152,10 @@ describe('providers & media separation', () => {
     }
   })
 
-  it('withdraws unservable devin-cli lane', () => {
-    assert.strictEqual(PROVIDER_CATALOG.find((p) => p.id === 'devin-cli'), undefined)
+  it('serves the devin-cli ACP lane', () => {
+    const p = PROVIDER_CATALOG.find((e) => e.id === 'devin-cli')
+    assert.ok(p)
+    assert.strictEqual(p?.category, 'free')
   })
 
   it('matches upstream free category for gemini-cli', () => {

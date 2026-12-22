@@ -45,14 +45,18 @@ const (
 
 // Target types — the closed vocabulary of the webhookTargets.type column.
 const (
-	TargetTelegram = "telegram"
-	TargetDiscord  = "discord"
-	TargetSlack    = "slack"
-	TargetGeneric  = "generic"
+	TargetTelegram   = "telegram"
+	TargetDiscord    = "discord"
+	TargetSlack      = "slack"
+	TargetGeneric    = "generic"
+	TargetPushover   = "pushover"
+	TargetDingTalk   = "dingtalk"
+	TargetServerChan = "serverchan"
 )
 
 // TargetTypes is the closed set the dashboard API validates a type against.
-var TargetTypes = []string{TargetTelegram, TargetDiscord, TargetSlack, TargetGeneric}
+var TargetTypes = []string{TargetTelegram, TargetDiscord, TargetSlack, TargetGeneric,
+	TargetPushover, TargetDingTalk, TargetServerChan}
 
 // IsTargetType reports whether typ names a known adapter.
 func IsTargetType(typ string) bool {
@@ -160,6 +164,12 @@ func NewTarget(targetType, url string) Target {
 		return slackTarget{url: url}
 	case TargetGeneric:
 		return genericTarget{url: url}
+	case TargetPushover:
+		return pushoverTarget{url: url}
+	case TargetDingTalk:
+		return dingTalkTarget{url: url}
+	case TargetServerChan:
+		return serverChanTarget{url: url}
 	default:
 		return nil
 	}
@@ -255,12 +265,19 @@ func postMessage(dest string, payload any) error {
 // here so an adapter cannot forget it; a non-2xx answer is an error carrying
 // the status and a capped slice of the body.
 func postJSON(ctx context.Context, client *http.Client, dest string, payload any) error {
-	if err := assertPublicURL(dest); err != nil {
-		return fmt.Errorf("webhooks: %w", err)
-	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("webhooks: encode payload: %w", err)
+	}
+	return postRaw(ctx, client, dest, "application/json", body)
+}
+
+// postRaw sends body to dest with contentType and reports the outcome. The
+// SSRF guard runs here so an adapter cannot forget it; a non-2xx answer is an
+// error carrying the status and a capped slice of the body.
+func postRaw(ctx context.Context, client *http.Client, dest, contentType string, body []byte) error {
+	if err := assertPublicURL(dest); err != nil {
+		return fmt.Errorf("webhooks: %w", err)
 	}
 	if client == nil {
 		client = defaultClient
@@ -269,7 +286,9 @@ func postJSON(ctx context.Context, client *http.Client, dest string, payload any
 	if err != nil {
 		return fmt.Errorf("webhooks: build request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("webhooks: post: %w", err)

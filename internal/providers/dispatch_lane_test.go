@@ -15,13 +15,13 @@ import (
 // placeholder URLs) that are outside this task, so the check is scoped to the
 // five ids named by the audit rather than pretending the whole catalog is clean.
 func TestM5DispatchLane(t *testing.T) {
-	t.Run("cursor stays out of the chat catalog", func(t *testing.T) {
+	t.Run("cursor is offered through its wire executor", func(t *testing.T) {
 		meta, ok := providers.ProviderRegistry["cursor"]
 		if !ok {
 			t.Fatal("cursor registry entry disappeared")
 		}
-		if !meta.Hidden {
-			t.Error("cursor must stay hidden until its wire protocol is implemented")
+		if meta.Hidden {
+			t.Error("cursor must not stay hidden now that its wire protocol is implemented")
 		}
 	})
 

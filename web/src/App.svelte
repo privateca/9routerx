@@ -402,6 +402,10 @@
       title: 'Web Executors',
       description: 'Browser-session replay pool — ships OFF, may conflict with provider terms',
     },
+    sessions: {
+      title: 'Sessions',
+      description: 'Stored web sessions and the memories distilled from them — metadata only, never the session material',
+    },
     webhooks: {
       title: 'Webhooks',
       description: 'Push destinations for gateway notifications — quota, expired keys, security alerts',
@@ -774,6 +778,8 @@
               <FreeTierView />
             {:else if activeTab === 'webexec'}
               <WebExecView />
+            {:else if activeTab === 'sessions'}
+              <LazyView load={() => import('./components/sessions/SessionsView.svelte')} />
             {:else if activeTab === 'webhooks'}
               <LazyView load={() => import('./components/notifications/WebhookTargetsView.svelte')} />
             {/if}

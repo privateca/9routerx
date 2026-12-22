@@ -27,7 +27,9 @@ import (
 	"sync"
 	"time"
 
+	"9routerx/proxy/internal/config"
 	"9routerx/proxy/internal/daemon"
+	"9routerx/proxy/internal/handoff"
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/shutdown"
 	"net/url"
@@ -1230,10 +1232,24 @@ func RestartSelf() {
 		// Release the handle so the child is never killed with this process
 		// (Windows job control) and does not stay a zombie on POSIX.
 		_ = cmd.Process.Release()
-		os.Exit(0)
 	}
 
-	shutdown.RestartAfterStop(spawn)
+	if handoff.Active() && handoff.Held() {
+		// The port stays bound in this process until the replacement serves
+		// on the same socket, so no request is refused in between.
+		shutdown.RestartAfterStop(func() {
+			if err := handoff.HandOver(config.ResolveDataDir(), spawn); err != nil {
+				log.Error("updater", "handing the socket over failed", "error", err)
+			}
+			os.Exit(0)
+		})
+		return
+	}
+
+	shutdown.RestartAfterStop(func() {
+		spawn()
+		os.Exit(0)
+	})
 }
 
 // restartSelf is the indirection the cycle restarts through; a test swaps it so

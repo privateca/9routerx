@@ -118,32 +118,42 @@ func (s *Store) Delete(ctx context.Context, provider, accountID string) error {
 	return nil
 }
 
+// List returns every stored session, all providers, oldest first. The rows
+// carry the sealed form; decryption is per-account and only on Load.
+func (s *Store) List(ctx context.Context) ([]SessionEntry, error) {
+	return s.list(ctx, `SELECT provider, accountID, sessionData, createdAt, lastValidated
+	 FROM webexecSessions ORDER BY createdAt, provider, accountID`)
+}
+
 // ListByProvider returns every stored session of one provider, oldest first.
 // The rows are answered from the provider index and carry the sealed form;
 // decryption is per-account and only on Load.
 func (s *Store) ListByProvider(ctx context.Context, provider string) ([]SessionEntry, error) {
-	rows, err := s.repo.RawDB().QueryContext(ctx,
-		`SELECT provider, accountID, sessionData, createdAt, lastValidated
-		 FROM webexecSessions WHERE provider = ? ORDER BY createdAt, accountID`,
-		provider,
-	)
+	return s.list(ctx, `SELECT provider, accountID, sessionData, createdAt, lastValidated
+	 FROM webexecSessions WHERE provider = ? ORDER BY createdAt, accountID`, provider)
+}
+
+// list runs one listing query: the columns are fixed, the filter is the
+// caller's.
+func (s *Store) list(ctx context.Context, query string, args ...any) ([]SessionEntry, error) {
+	rows, err := s.repo.RawDB().QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("sessionvault.ListByProvider %s: %w", provider, err)
+		return nil, fmt.Errorf("sessionvault.List: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := []SessionEntry{}
 	for rows.Next() {
 		var e SessionEntry
 		var lastValidated sql.NullString
 		if err := rows.Scan(&e.Provider, &e.AccountID, &e.SessionData, &e.CreatedAt, &lastValidated); err != nil {
-			return nil, fmt.Errorf("sessionvault.ListByProvider %s: scan: %w", provider, err)
+			return nil, fmt.Errorf("sessionvault.List: scan: %w", err)
 		}
 		e.LastValidated = lastValidated.String
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("sessionvault.ListByProvider %s: %w", provider, err)
+		return nil, fmt.Errorf("sessionvault.List: %w", err)
 	}
 	return out, nil
 }

@@ -152,6 +152,7 @@ func TestGenerate(t *testing.T) {
 	writeFixture(t, filepath.Join(assets, "tg.html"), "<a href=\"tg\">tg</a>")
 	writeFixture(t, filepath.Join(assets, "logo-9routerx-128.png"), "logo-bytes")
 	writeFixture(t, filepath.Join(assets, "llms.txt"), "# 9RouterX\n")
+	writeFixture(t, filepath.Join(assets, indexNowKeyFile), indexNowKeyFile+"\n")
 
 	shot := filepath.Join(root, "docs", "screenshots", "providers.png")
 	if err := os.MkdirAll(filepath.Dir(shot), 0o755); err != nil {
@@ -270,6 +271,7 @@ func TestReadmeTemplateIconChrome(t *testing.T) {
 	writeFixture(t, filepath.Join(assets, "tg.html"), "<a></a>")
 	writeFixture(t, filepath.Join(assets, "logo-9routerx-128.png"), "logo-bytes")
 	writeFixture(t, filepath.Join(assets, "llms.txt"), "# 9RouterX\n")
+	writeFixture(t, filepath.Join(assets, indexNowKeyFile), indexNowKeyFile+"\n")
 
 	out := filepath.Join(root, "_site")
 	if err := generate(readme, assets, out, "yanstd888/9routerx", heroStats{Version: "9.9.9", Providers: 123, WikiPages: 7}); err != nil {
@@ -303,6 +305,7 @@ func TestGenerateFailsOnMissingImage(t *testing.T) {
 	writeFixture(t, filepath.Join(assets, "tg.html"), "<a></a>")
 	writeFixture(t, filepath.Join(assets, "logo-9routerx-128.png"), "logo-bytes")
 	writeFixture(t, filepath.Join(assets, "llms.txt"), "# 9RouterX\n")
+	writeFixture(t, filepath.Join(assets, indexNowKeyFile), indexNowKeyFile+"\n")
 
 	err := generate(readme, assets, filepath.Join(root, "_site"), "yanstd888/9routerx", heroStats{})
 	if err == nil {

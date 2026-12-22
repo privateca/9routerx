@@ -64,13 +64,11 @@ func (h *ChatHandler) prepareGHE(ctx context.Context, id string, incoming *Conne
 	if err := json.Unmarshal(raw, &fresh); err != nil {
 		return nil, "", err
 	}
-	// Request egress resolution is not a credential; keep the selected pool and strictness.
-	fresh.ProxyPoolID = incoming.ProxyPoolID
-	fresh.ConnectionProxyEnabled = incoming.ConnectionProxyEnabled
-	fresh.ConnectionProxyURL = incoming.ConnectionProxyURL
-	fresh.ConnectionNoProxy = incoming.ConnectionNoProxy
-	fresh.StrictProxy = incoming.StrictProxy
-	fresh.ResolvedProxyPool = incoming.ResolvedProxyPool
+	// Request egress resolution is not a credential; carry it across the
+	// rebuild. The persisted payload has no json:"-" fields, and re-resolving
+	// would pick a second relay (advancing the pool cursor twice) or drop an
+	// ordered multi-pool binding.
+	carryRequestEgress(&fresh, incoming)
 	base, err := ghecopilot.APIBase(fresh.ProviderSpecificData)
 	if err != nil {
 		return nil, "", err
@@ -81,4 +79,22 @@ func (h *ChatHandler) prepareGHE(ctx context.Context, id string, incoming *Conne
 		return nil, "", fmt.Errorf("GHE derived Copilot token is missing")
 	}
 	return &fresh, token, nil
+}
+
+// carryRequestEgress copies per-request egress state onto a connection data
+// value rebuilt from persisted JSON. Those fields are not credentials and some
+// are json:"-", so the rebuild would otherwise lose them and resolve egress a
+// second time for the same request.
+func carryRequestEgress(dst, src *ConnectionData) {
+	if dst == nil || src == nil {
+		return
+	}
+	dst.ProxyPoolID = src.ProxyPoolID
+	dst.ProxyPoolIDs = append([]string(nil), src.ProxyPoolIDs...)
+	dst.ConnectionProxyEnabled = src.ConnectionProxyEnabled
+	dst.ConnectionProxyURL = src.ConnectionProxyURL
+	dst.ConnectionNoProxy = src.ConnectionNoProxy
+	dst.StrictProxy = src.StrictProxy
+	dst.ResolvedProxyPool = src.ResolvedProxyPool
+	dst.ResolvedRelayURL = src.ResolvedRelayURL
 }

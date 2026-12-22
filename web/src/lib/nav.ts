@@ -95,6 +95,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // The sidebar's icon names are Material Symbols glyphs; 'language' is
       // the globe this entry wants.
       { kind: 'link', id: 'webexec', label: 'Web Executors', icon: 'language' },
+      { kind: 'link', id: 'sessions', label: 'Sessions', icon: 'view_list' },
       { kind: 'link', id: 'webhooks', label: 'Webhooks', icon: 'notifications' },
       PLANS_LINK,
     ],

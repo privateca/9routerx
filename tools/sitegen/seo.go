@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-const siteBaseURL = "https://yanstd888.github.io/9routerx/"
+const siteBaseURL = "https://9routerx.yanstd.dev/"
 
 // canonicalSentence is the one-line definition of 9RouterX. It is repeated
 // verbatim in README.md, CITATION.cff, Dockerfile, site/llms.txt, the npm
@@ -298,7 +298,7 @@ const (
 )
 
 func authorNode() map[string]any {
-	return map[string]any{"@type": "Person", "name": "Muhammad Dian", "url": "https://yanstd888.github.io/"}
+	return map[string]any{"@type": "Person", "name": "Muhammad Dian", "url": "https://yanstd.dev/"}
 }
 
 func softwareApplicationNode(version string) map[string]any {
@@ -552,6 +552,9 @@ func sitemapLocation(path string) string {
 	}
 	return siteBaseURL + path
 }
+
+// indexNowKeyFile is the public IndexNow key served at /<key>.txt.
+const indexNowKeyFile = "e4ea216d1f3f5f6f122225b53b303e49.txt"
 
 func writeCrawlFiles(outDir string, builtAt time.Time) error {
 	var paths []string

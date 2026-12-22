@@ -395,6 +395,49 @@ func (h *ChatHandler) applyComplexityRouting(body []byte, models []string) []str
 	return routing.ComplexityOrder(body, candidates)
 }
 
+// applyFreeFamilyRouting orders the combo ladder by the free-family strategies
+// ported from magpie: freefirst spends zero-price models first, freeexpiring
+// prefers the free one whose quota window is lost soonest, freecheapest then
+// takes the cheapest paid one, ties by soonest window. A model with no price
+// row is not free; a model with no window data keeps its listed place. Default
+// OFF: the order only runs when the operator selects one of the strategies.
+func (h *ChatHandler) applyFreeFamilyRouting(strategy string, models []string) []string {
+	if len(models) <= 1 {
+		return models
+	}
+	cands := make([]routing.FreeCandidate, len(models))
+	for i, m := range models {
+		prefix, modelID, ok := strings.Cut(m, "/")
+		provider := ""
+		if ok {
+			provider = resolveProviderAlias(prefix)
+		}
+		_, priced := pricing.GetPricingForModel(provider, modelID)
+		cands[i] = routing.FreeCandidate{
+			Priced:    priced,
+			CostPer1M: strategyCostPer1M(provider, modelID),
+		}
+		// ponytail: no per-model window source on the chat path yet; when one
+		// lands, fill HasWindow/ResetIn and the expiry ordering wakes up.
+	}
+	var order []int
+	switch strategy {
+	case "freefirst":
+		order = routing.OrderFreeFirst(cands)
+	case "freeexpiring":
+		order = routing.OrderFreeExpiring(cands)
+	case "freecheapest":
+		order = routing.OrderFreeCheapest(cands)
+	default:
+		return models
+	}
+	out := make([]string, 0, len(order))
+	for _, i := range order {
+		out = append(out, models[i])
+	}
+	return out
+}
+
 func clampStrategyUnit(v float64) float64 {
 	if math.IsNaN(v) || v < 0 {
 		return 0

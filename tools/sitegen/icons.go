@@ -112,6 +112,7 @@ var headingIcons = map[string]string{
 	"supported-ai-coding-clients": "monitor",
 	"core-capabilities":           "lightbulb",
 	"providers-and-models":        "globe",
+	"built-with-subq-savant":      "zap",
 
 	"free-ai-providers-and-keyless-models-catalog": "gift",
 

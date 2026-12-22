@@ -55,6 +55,9 @@ type RateLimiter struct {
 	// short-circuit means a nil reader is never dereferenced for a key that
 	// has no budget configured.
 	budgetSpend atomic.Pointer[budget.Reader]
+	// budgetConns lists connections so a budget can follow the provider's
+	// reported quota window. Set once before serving, like budgetSpend.
+	budgetConns ConnectionReader
 }
 
 // waitQueue is the FIFO of parked requests for one key.
@@ -134,6 +137,24 @@ func (rl *RateLimiter) SetBudgetReader(src budget.Reader) {
 		return
 	}
 	rl.budgetSpend.Store(&src)
+}
+
+// SetBudgetConnections wires the connection listing the budget uses to follow
+// a provider's reported quota window. Call it before serving; without it the
+// budget keeps the calendar window.
+func (rl *RateLimiter) SetBudgetConnections(src ConnectionReader) {
+	if rl == nil {
+		return
+	}
+	rl.budgetConns = src
+}
+
+// budgetConnections returns the wired connection reader, or nil.
+func (rl *RateLimiter) budgetConnections() ConnectionReader {
+	if rl == nil {
+		return nil
+	}
+	return rl.budgetConns
 }
 
 // budgetReader returns the wired spend reader, or nil when none was set.
@@ -1089,7 +1110,9 @@ func budgetCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, 
 	if reader == nil {
 		return false
 	}
-	d := budget.Check(r.Context(), reader.budgetReader(), secret, limits.Budget, time.Now())
+	now := time.Now()
+	limits.Budget.WindowResetAt = providerWindowReset(r, reader.budgetConnections(), now)
+	d := budget.Check(r.Context(), reader.budgetReader(), secret, limits.Budget, now)
 	if d.Alerting && !d.Refuse {
 		w.Header().Set("X-Budget-Status", "approaching")
 	}
