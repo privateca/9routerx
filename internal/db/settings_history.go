@@ -24,7 +24,7 @@ const settingsHistoryPerKey = 100
 
 // maskedSettingKeys are the settings keys whose values are credential
 // material — their history entries carry a fixed mask instead of the values.
-var maskedSettingKeys = []string{"password", "dashboardPasswordHash", "oidcClientSecret", "mitmSudoEncrypted", "jwtSecret"}
+var maskedSettingKeys = []string{"password", "dashboardPasswordHash", "oidcClientSecret", "mitmSudoEncrypted", "jwtSecret", "totp", "tunnelToken", "tunnelCfApiToken", "tailscaleAuthKey", "proxyUrl"}
 
 func isMaskedSettingKey(key string) bool {
 	lower := strings.ToLower(key)
@@ -79,7 +79,7 @@ func (r *Repo) recordSettingsHistoryDiff(before, after map[string]any) {
 		}
 		oldStr := maskSettingValue(key, oldValue)
 		newStr := maskSettingValue(key, newValue)
-		if _, err := r.db.Exec(
+		if _, err := r.db.ExecContext(context.Background(),
 			`INSERT INTO settingsHistory (key, oldValue, oldValueFull, newValue, source, at)
 			 VALUES (?, ?, ?, ?, ?, ?)`,
 			key, oldStr, fullSettingValue(key, oldValue), newStr, "write", now,
@@ -87,7 +87,7 @@ func (r *Repo) recordSettingsHistoryDiff(before, after map[string]any) {
 			return
 		}
 		// Retention: cap at settingsHistoryPerKey entries per key.
-		_, _ = r.db.Exec(
+		_, _ = r.db.ExecContext(context.Background(),
 			`DELETE FROM settingsHistory WHERE key = ? AND id NOT IN
 			 (SELECT id FROM settingsHistory WHERE key = ? ORDER BY id DESC LIMIT ?)`,
 			key, key, settingsHistoryPerKey,
@@ -129,7 +129,7 @@ func (r *Repo) GetSettingsHistory(key string, limit int) ([]SettingsHistoryEntry
 	if err != nil {
 		return nil, fmt.Errorf("settings history: query: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []SettingsHistoryEntry{}
 	for rows.Next() {
 		var e SettingsHistoryEntry
@@ -152,7 +152,7 @@ func (r *Repo) RollbackSettingsKey(entryID int64, source string) error {
 	var key, oldValue string
 	// oldValueFull is the uncapped payload; rows written before it existed
 	// fall back to the display image (whole unless it was capped).
-	err := r.db.QueryRow(
+	err := r.db.QueryRowContext(context.Background(),
 		`SELECT key, COALESCE(NULLIF(oldValueFull, ''), oldValue) FROM settingsHistory WHERE id = ?`, entryID,
 	).Scan(&key, &oldValue)
 	if err != nil {

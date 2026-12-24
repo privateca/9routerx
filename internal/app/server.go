@@ -320,12 +320,12 @@ func ProvideServer(p ServerParams) *http.Server {
 				}
 			}()
 
-			fmt.Fprintf(os.Stdout, "\n  🚀 9RouterX Proxy (%s) on %s\n\n", updater.CurrentVersion, addr)
+			_, _ = fmt.Fprintf(os.Stdout, "\n  🚀 9RouterX Proxy (%s) on %s\n\n", updater.CurrentVersion, addr)
 			log.Printf("Server is ready to handle requests at %s", addr)
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
-			fmt.Fprintln(os.Stdout, "\n  Shutting down...")
+			_, _ = fmt.Fprintln(os.Stdout, "\n  Shutting down...")
 			notifScanner.Stop()
 			// Shut the tunnel watchdog down before the repositories close, so a final tick never runs against a closed database.
 			StopTunnelWatchdog()
@@ -354,9 +354,27 @@ func ProvideServer(p ServerParams) *http.Server {
 			if !chat.FlushUsageWrites(3 * time.Second) {
 				log.Printf("Usage write queue did not fully drain before exit")
 			}
+			// Per-key usage counters are batched in memory between flushes;
+			// drain them so the last second of traffic is not lost to the exit.
+			if err := p.Repo.FlushApiKeyUsage(); err != nil {
+				log.Printf("API key usage counters did not flush before exit: %v", err)
+			}
 			return nil
 		},
 	})
+
+	// F2: flush the per-key usage counters on a background ticker instead of on
+	// the request path. The shutdown hook above drains the last batch, so the
+	// worst-case loss window is one apiKeyUsageFlushInterval (1 s).
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for range t.C {
+			if err := p.Repo.FlushApiKeyUsage(); err != nil {
+				log.Printf("API key usage flush failed: %v", err)
+			}
+		}
+	}()
 
 	return server
 }

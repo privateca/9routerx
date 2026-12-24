@@ -5,7 +5,6 @@ import (
 	"9routerx/proxy/internal/log"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 // Manager handles MITM proxy lifecycle.
@@ -36,14 +35,14 @@ func (m *Manager) Enable() error {
 	log.Info("mitm", "ensuring root CA")
 	server, err := NewServer(m.baseDir)
 	if err != nil {
-		RemoveHostsEntries()
+		_ = RemoveHostsEntries()
 		return fmt.Errorf("CA setup: %w", err)
 	}
 
 	// 3. Start TLS server
 	log.Info("mitm", "starting TLS proxy")
 	if err := server.Start(); err != nil {
-		RemoveHostsEntries()
+		_ = RemoveHostsEntries()
 		return fmt.Errorf("server start: %w", err)
 	}
 
@@ -95,18 +94,4 @@ func (m *Manager) Status() map[string]any {
 	status["cert_dir"] = CertDir(m.baseDir)
 
 	return status
-}
-
-// ConfigFilePath returns the path to the MITM config file.
-func ConfigFilePath(baseDir string) string {
-	return filepath.Join(MITMDir(baseDir), "config.json")
-}
-
-// LogDir returns the MITM log directory.
-func LogDir(baseDir string) string {
-	d := filepath.Join(MITMDir(baseDir), "logs")
-	if err := os.MkdirAll(d, 0700); err != nil {
-		log.Warn("mitm", "create log dir failed", "dir", d, "error", err)
-	}
-	return d
 }

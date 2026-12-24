@@ -365,7 +365,7 @@ func TestMenuModelNumberKeysSelectDirectly(t *testing.T) {
 
 	rec2 := &recordedActions{}
 	m3 := newMenuModel(testContext(), rec2.actions())
-	m3, cmd = press(m3, "0")
+	_, cmd = press(m3, "0")
 	if cmd == nil {
 		t.Fatal("key 0 returned no command (want quit)")
 	}

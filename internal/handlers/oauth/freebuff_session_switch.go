@@ -15,7 +15,6 @@ import (
 	"9routerx/proxy/internal/proxy/executor"
 )
 
-
 // freebuffUpstreamSession is the part of the upstream session payload the
 // dashboard needs in order to describe, and later release, the held seat.
 type freebuffUpstreamSession struct {
@@ -40,7 +39,7 @@ func fetchFreebuffUpstreamSession(ctx context.Context, token string) (*freebuffU
 	if err != nil {
 		return nil, fmt.Errorf("freebuff session request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusUnauthorized ||
 		resp.StatusCode == http.StatusForbidden ||
@@ -108,7 +107,7 @@ func (h *OAuthHandler) HandleFreebuffSessionSwitch(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		ConnectionID      string `json:"connectionId"`

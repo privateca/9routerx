@@ -13,6 +13,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// ErrBatchNotCancellable is the sentinel for a batch that is missing or already
+// in a terminal state (F5): the HTTP layer matches it with errors.Is instead of
+// comparing an error string.
+var ErrBatchNotCancellable = errors.New("CancelBatch: batch not found or not cancellable")
+
 type Batch struct {
 	ID               string         `json:"id"`
 	InputFileID      string         `json:"input_file_id"`
@@ -208,7 +213,7 @@ func (r *Repo) CancelBatch(ctx context.Context, id, apiKeyID string) error {
 		return fmt.Errorf("CancelBatch rows: %w", err)
 	}
 	if affected == 0 {
-		return fmt.Errorf("CancelBatch: batch not found or not cancellable")
+		return ErrBatchNotCancellable
 	}
 	return nil
 }

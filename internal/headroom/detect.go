@@ -177,11 +177,15 @@ func ProbeProxyRunning(urlStr string) bool {
 		return false
 	}
 	base := strings.TrimRight(urlStr, "/")
-	resp, err := healthClient.Get(base + "/health")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/health", nil)
 	if err != nil {
 		return false
 	}
-	defer resp.Body.Close()
+	resp, err := healthClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
@@ -233,9 +237,10 @@ func ParsePipList(data []byte) ExtrasStatus {
 	for _, extra := range CompressionExtras {
 		for _, marker := range ExtraMarkers[extra] {
 			if names[strings.ToLower(marker)] {
-				if extra == "code" {
+				switch extra {
+				case "code":
 					st.Extras.Code = true
-				} else if extra == "ml" {
+				case "ml":
 					st.Extras.ML = true
 				}
 				break

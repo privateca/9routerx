@@ -140,6 +140,9 @@ type freeProviderInfo struct {
 func parseFreeCatalogByProvider(data []byte) map[string]freeProviderInfo {
 	out := map[string]freeProviderInfo{}
 	for _, row := range freeCatalogRowRE.FindAllSubmatch(data, -1) {
+		if string(row[2]) == "regimeDiscontinued" {
+			continue
+		}
 		info := out[string(row[1])]
 		info.Models++
 		if string(row[2]) == "regimeKeyless" {

@@ -167,8 +167,10 @@ func TestHandleModels_ConnectedModeIncludesActiveConnections(t *testing.T) {
 	if !strings.Contains(joined, "kr/") {
 		t.Errorf("expected connected kiro models, got:\n%s", firstLines(joined, 20))
 	}
-	if strings.Contains(joined, "nvidia/") || strings.Contains(joined, "nv/") {
-		t.Errorf("connected mode leaked an unconnected provider:\n%s", firstLines(joined, 20))
+	for _, id := range connected.ids() {
+		if strings.HasPrefix(id, "nvidia/") || strings.HasPrefix(id, "nv/") {
+			t.Errorf("connected mode leaked an unconnected provider: %s", id)
+		}
 	}
 }
 

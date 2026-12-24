@@ -35,10 +35,10 @@ func ForwardChatGPTWeb(w http.ResponseWriter, req *Request) error {
 	}
 
 	var parsed struct {
-		Model    string                   `json:"model"`
+		Model    string                     `json:"model"`
 		Messages []translator.OpenAIMessage `json:"messages"`
-		Stream   bool                     `json:"stream"`
-		Tools    []any                    `json:"tools,omitempty"`
+		Stream   bool                       `json:"stream"`
+		Tools    []any                      `json:"tools,omitempty"`
 	}
 	if err := json.Unmarshal(req.Body, &parsed); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "chatgpt-web: invalid request body")
@@ -126,7 +126,7 @@ func ForwardChatGPTWeb(w http.ResponseWriter, req *Request) error {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "chatgpt-web: upstream request failed: "+err.Error())
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// Detect Sentinel / Cloudflare challenges
 	if resp.StatusCode == http.StatusForbidden {
@@ -185,7 +185,7 @@ func renderChatGPTWebMessages(messages []translator.OpenAIMessage) string {
 }
 
 func streamChatGPTWebResponse(w http.ResponseWriter, upstream io.Reader, model string, isStream bool) error {
-	scanner := bufio.NewScanner(upstream)
+	scanner := bufio.NewScanner(cappedStream(upstream))
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	flusher, isFlusher := w.(http.Flusher)

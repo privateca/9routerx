@@ -43,7 +43,7 @@ func newReset2FACommand() *cli.Command {
 			if err != nil {
 				return fmt.Errorf("open database at %s: %w", cfg.DatabasePath, err)
 			}
-			defer database.Close()
+			defer func() { _ = database.Close() }()
 			repo := db.NewRepo(database)
 
 			raw, err := repo.GetSettingsRaw()

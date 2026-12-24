@@ -122,13 +122,13 @@ func (h *ChatHandler) forwardMultimodal(w http.ResponseWriter, r *http.Request, 
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if ct := resp.Header.Get(constants.HeaderContentType); ct != "" {
 		w.Header().Set(constants.HeaderContentType, ct)
 	}
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
 		_ = h.Repo.RecordConnectionSuccess(ctx.conn)
@@ -142,7 +142,7 @@ func (h *ChatHandler) HandleImages(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	_, ctx, err := h.resolveSingleModel(body)
 	if err != nil {
@@ -159,7 +159,7 @@ func (h *ChatHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request) 
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	_, ctx, err := h.resolveSingleModel(body)
 	if err != nil {
@@ -182,7 +182,7 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	modelInfo, err := h.resolveModel(model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
@@ -210,13 +210,13 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if ct := resp.Header.Get(constants.HeaderContentType); ct != "" {
 		w.Header().Set(constants.HeaderContentType, ct)
 	}
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
 		_ = h.Repo.RecordConnectionSuccess(ctx.conn)
@@ -233,7 +233,7 @@ func (h *ChatHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Requ
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	_, ctx, err := h.resolveSingleModel(body)
 	if err != nil {
@@ -251,7 +251,7 @@ func (h *ChatHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	_, ctx, err := h.resolveSingleModel(body)
 	if err != nil {
@@ -269,7 +269,7 @@ func (h *ChatHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Reque
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	_, ctx, err := h.resolveSingleModel(body)
 	if err != nil {
@@ -333,11 +333,11 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
 		_ = h.Repo.RecordConnectionSuccess(conn)

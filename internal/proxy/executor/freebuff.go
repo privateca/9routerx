@@ -142,7 +142,7 @@ func startFreebuffRun(ctx context.Context, client *http.Client, baseURL, token, 
 	if err != nil {
 		return "", fmt.Errorf("start freebuff run failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	if err != nil {
@@ -189,7 +189,7 @@ func finishFreebuffRun(ctx context.Context, client *http.Client, baseURL, token,
 
 	resp, err := DoFreebuffHTTP(finishCtx, client, req)
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 }
 
@@ -314,7 +314,7 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 	// Stale session check (428 waiting_room_required, 409 session_superseded, 410 session_expired)
 	if resp.StatusCode == 428 || resp.StatusCode == 409 || resp.StatusCode == 410 {
 		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		var errData struct {
 			Status             string `json:"status"`
@@ -382,7 +382,7 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 
 	if resp.StatusCode != http.StatusOK {
 		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		var errData struct {
 			Status             string `json:"status"`
@@ -409,10 +409,10 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 
 	if req.IsStream {
 		stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "freebuff")
-		defer stallReader.Close()
+		defer func() { _ = stallReader.Close() }()
 		return execSSEStream(w, stallReader, req)
 	}
 
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return jsonResponse(ctx, w, resp.Body, req.TranslateResp, req.ResponseBuf)
 }

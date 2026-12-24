@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
 )
 
@@ -52,7 +53,12 @@ func ensureUsageWorker() {
 		usageWriteQueue = make(chan usageWriteJob, usageWriteQueueDepth)
 		go func() {
 			for job := range usageWriteQueue {
-				job()
+				// CCE-06: one panicking job must not kill the usage worker (and
+				// with it the whole process); recover per job and keep draining.
+				func() {
+					defer handlerutil.RecoverWorker("usage-writer")
+					job()
+				}()
 			}
 		}()
 	})

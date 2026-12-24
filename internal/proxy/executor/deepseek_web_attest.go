@@ -211,13 +211,14 @@ func (c *deepSeekHifCache) readAttestation(resp *http.Response, err error, url s
 		log.Debug("deepseek-web", "attestation fetch failed", "url", url, "error", err)
 		return "", 0
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		log.Debug("deepseek-web", "attestation host refused", "url", url, "status", resp.StatusCode)
+		_ = resp.Body.Close()
 		return "", 0
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, deepSeekHifMaxBodyBytes))
+	_ = resp.Body.Close()
 	if err != nil {
 		log.Debug("deepseek-web", "attestation body unreadable", "url", url, "error", err)
 		return "", 0

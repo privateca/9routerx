@@ -113,7 +113,7 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 
 	// On auth failure, re-bootstrap and retry once
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		mimoJWTMu.Lock()
 		mimoJWT = ""
 		mimoJWTExp = time.Time{}
@@ -130,7 +130,7 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 		}
 	}
 
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
@@ -146,11 +146,11 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 	}
 
 	if isStream {
-		h.handleStreamResponse(ctx, w, resp.Body, false, time.Now(), metrics)
+		_ = h.handleStreamResponse(ctx, w, resp.Body, false, time.Now(), metrics)
 	} else {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		io.Copy(w, resp.Body)
+		_, _ = io.Copy(w, resp.Body)
 	}
 
 	return nil
@@ -180,7 +180,7 @@ func getMimoJWT(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("bootstrap request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("bootstrap status: %d", resp.StatusCode)

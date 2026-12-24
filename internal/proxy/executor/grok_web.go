@@ -381,7 +381,7 @@ type grokChunk struct {
 // grokScanNDJSON walks the NDJSON body and hands each decoded chunk to emit.
 // Partial or unparsable lines are skipped the way upstream's reader does.
 func grokScanNDJSON(body io.Reader, emit func(grokChunk)) error {
-	scanner := bufio.NewScanner(body)
+	scanner := bufio.NewScanner(cappedStream(body))
 	scanner.Buffer(make([]byte, 0, 64*1024), 16<<20)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())

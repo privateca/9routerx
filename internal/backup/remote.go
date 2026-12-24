@@ -130,7 +130,7 @@ func pushTelegram(ctx context.Context, r db.AutoBackupRemote, name string, paylo
 		}
 		return fmt.Errorf("telegram sendDocument failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 		return fmt.Errorf("telegram answered %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
@@ -173,9 +173,9 @@ func pushGithub(ctx context.Context, r db.AutoBackupRemote, payload []byte) erro
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&existing); err == nil {
 			existingSHA = existing.SHA
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	} else {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
 			return fmt.Errorf("github contents probe answered %d", resp.StatusCode)
 		}
@@ -205,7 +205,7 @@ func pushGithub(ctx context.Context, r db.AutoBackupRemote, payload []byte) erro
 	if err != nil {
 		return err
 	}
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 	if resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
 		return nil
 	}

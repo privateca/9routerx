@@ -184,7 +184,9 @@ func TestFreeCountClaimsMatchCatalogSource(t *testing.T) {
 			t.Errorf("rendered homepage missing %q", want)
 		}
 	}
-	if strings.Contains(stripped, "227 free models") || strings.Contains(stripped, "248") {
+	// 248 was a stale literal retired when the counts became derived; it is the
+	// live count now, so it only counts as stale when the catalog says otherwise.
+	if strings.Contains(stripped, "227 free models") || (wantModels != 248 && strings.Contains(stripped, "248")) {
 		t.Error("rendered homepage still carries a stale free-model literal")
 	}
 }

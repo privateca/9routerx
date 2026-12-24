@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -30,14 +31,14 @@ func (r *Repo) GetAllowedModels(apiKeyID string) ([]string, error) {
 	if r == nil || r.db == nil || apiKeyID == "" {
 		return []string{}, nil
 	}
-	rows, err := r.db.Query(
+	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT model FROM `+modelAccessTable+` WHERE api_key_id = ? ORDER BY model`,
 		apiKeyID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get allowed models %s: %w", apiKeyID, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make([]string, 0, 8)
 	for rows.Next() {
@@ -83,11 +84,11 @@ func (r *Repo) GetAllowedModelsForKeys(ids []string) (map[string][]string, error
 
 	query := `SELECT api_key_id, model FROM ` + modelAccessTable +
 		` WHERE api_key_id IN (` + strings.Join(placeholders, ",") + `) ORDER BY api_key_id, model`
-	rows, err := r.db.Query(query, args...)
+	rows, err := r.db.QueryContext(context.Background(), query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get allowed models for keys: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var keyID, model string
@@ -116,13 +117,13 @@ func (r *Repo) SetAllowedModels(apiKeyID string, models []string) error {
 		return fmt.Errorf("set allowed models: empty apiKey id")
 	}
 
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return fmt.Errorf("set allowed models %s: begin transaction: %w", apiKeyID, err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after a successful Commit
 
-	if _, err := tx.Exec(`DELETE FROM `+modelAccessTable+` WHERE api_key_id = ?`, apiKeyID); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM `+modelAccessTable+` WHERE api_key_id = ?`, apiKeyID); err != nil {
 		return fmt.Errorf("set allowed models %s: clear: %w", apiKeyID, err)
 	}
 
@@ -134,7 +135,7 @@ func (r *Repo) SetAllowedModels(apiKeyID string, models []string) error {
 			continue
 		}
 		seen[m] = true
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT INTO `+modelAccessTable+` (api_key_id, model, created_at) VALUES (?, ?, ?)`,
 			apiKeyID, m, now,
 		); err != nil {
@@ -156,7 +157,7 @@ func (r *Repo) HasAllowedModelsTable() bool {
 		return false
 	}
 	var name string
-	err := r.db.QueryRow(
+	err := r.db.QueryRowContext(context.Background(),
 		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
 		modelAccessTable,
 	).Scan(&name)

@@ -224,7 +224,6 @@ func zenHeaders(cfg *providers.ProviderConfig, session string, stream bool, free
 	return headers
 }
 
-
 func zenAuthHeaders(apiKey string) map[string]string {
 	return map[string]string{"x-api-key": apiKey}
 }
@@ -287,7 +286,7 @@ func forwardZenChat(w http.ResponseWriter, req *Request, cleanModel, sourceForma
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeZen: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := upstreamStatusError(resp); err != nil {
 		return err
 	}
@@ -369,14 +368,14 @@ func forwardZenResponses(w http.ResponseWriter, req *Request, cleanModel, source
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeZen (responses): %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := upstreamStatusError(resp); err != nil {
 		return err
 	}
 
 	if req.IsStream {
 		stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, cfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "opencode-zen-responses")
-		defer stallReader.Close()
+		defer func() { _ = stallReader.Close() }()
 		return handleCodexStream(w, req, stallReader)
 	}
 	return handleCodexStream(w, req, resp.Body)
@@ -455,7 +454,7 @@ func forwardZenMessages(w http.ResponseWriter, req *Request, cleanModel string, 
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeZen (messages): %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := upstreamStatusError(resp); err != nil {
 		return err
 	}

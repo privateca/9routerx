@@ -187,7 +187,7 @@ func platformRequest(ctx context.Context, client *http.Client, method, url, toke
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyLen))
 	if err != nil {
 		return resp.StatusCode, nil, err
@@ -213,7 +213,7 @@ func pollDeployStatus(ctx context.Context, client *http.Client, url, token strin
 		}
 		data := map[string]any{}
 		if status == http.StatusOK {
-			json.Unmarshal(raw, &data) // best-effort parse
+			_ = json.Unmarshal(raw, &data) // best-effort parse
 		}
 		done, err := check(data)
 		if err != nil {
@@ -309,7 +309,7 @@ func (h *MediaHandler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		json.Unmarshal(raw, &e)
+		_ = json.Unmarshal(raw, &e)
 		msg := e.Error.Message
 		if msg == "" {
 			msg = "Failed to create Vercel deployment"
@@ -322,7 +322,7 @@ func (h *MediaHandler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request
 		UID       string `json:"uid"`
 		ProjectID string `json:"projectId"`
 	}
-	json.Unmarshal(raw, &deployment)
+	_ = json.Unmarshal(raw, &deployment)
 	deploymentID := deployment.ID
 	if deploymentID == "" {
 		deploymentID = deployment.UID
@@ -334,7 +334,7 @@ func (h *MediaHandler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request
 
 	// Disable deployment protection (Vercel Authentication) — best effort.
 	if p, err := json.Marshal(map[string]any{"ssoProtection": nil}); err == nil {
-		platformRequest(r.Context(), h.Client, http.MethodPatch, vercelAPI+"/v9/projects/"+projectID, vercelToken, p)
+		_, _, _ = platformRequest(r.Context(), h.Client, http.MethodPatch, vercelAPI+"/v9/projects/"+projectID, vercelToken, p)
 	}
 
 	ready, err := pollDeployStatus(r.Context(), h.Client, vercelAPI+"/v13/deployments/"+deploymentID, vercelToken, 3*time.Second, 40, func(data map[string]any) (bool, error) {
@@ -342,7 +342,7 @@ func (h *MediaHandler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request
 		case "READY":
 			return true, nil
 		case "ERROR", "CANCELED":
-			return false, fmt.Errorf("Deployment failed: %s", state)
+			return false, fmt.Errorf("deployment failed: %s", state)
 		}
 		return false, nil
 	})
@@ -414,7 +414,7 @@ func (h *MediaHandler) HandleDenoDeploy(w http.ResponseWriter, r *http.Request) 
 	var app struct {
 		ID string `json:"id"`
 	}
-	json.Unmarshal(raw, &app)
+	_ = json.Unmarshal(raw, &app)
 
 	deployBody, _ := json.Marshal(map[string]any{
 		"assets": map[string]any{
@@ -435,7 +435,7 @@ func (h *MediaHandler) HandleDenoDeploy(w http.ResponseWriter, r *http.Request) 
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	}
-	json.Unmarshal(raw, &revision)
+	_ = json.Unmarshal(raw, &revision)
 
 	finalStatus, waitErr := awaitDenoRevision(r.Context(), h.Client, denoV2API+"/revisions/"+revision.ID, denoToken, revision.Status)
 	if waitErr != nil {
@@ -470,7 +470,7 @@ func deleteDenoApp(ctx context.Context, client *http.Client, token, appID string
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 }
 
@@ -506,7 +506,7 @@ func (h *MediaHandler) HandleCloudflareDeploy(w http.ResponseWriter, r *http.Req
 	indexHdr.Set("Content-Disposition", `form-data; name="index.js"; filename="index.js"`)
 	indexHdr.Set("Content-Type", "application/javascript+module")
 	indexPart, _ := mw.CreatePart(indexHdr)
-	indexPart.Write([]byte(cloudflareRelayCode))
+	_, _ = indexPart.Write([]byte(cloudflareRelayCode))
 
 	metaJSON, _ := json.Marshal(map[string]any{
 		"main_module":        "index.js",
@@ -517,8 +517,8 @@ func (h *MediaHandler) HandleCloudflareDeploy(w http.ResponseWriter, r *http.Req
 	metaHdr.Set("Content-Disposition", `form-data; name="metadata"; filename="metadata.json"`)
 	metaHdr.Set("Content-Type", "application/json")
 	metaPart, _ := mw.CreatePart(metaHdr)
-	metaPart.Write(metaJSON)
-	mw.Close()
+	_, _ = metaPart.Write(metaJSON)
+	_ = mw.Close()
 
 	uploadReq, err := http.NewRequestWithContext(r.Context(), http.MethodPut, workerScriptURL, &buf)
 	if err != nil {
@@ -533,14 +533,14 @@ func (h *MediaHandler) HandleCloudflareDeploy(w http.ResponseWriter, r *http.Req
 		return
 	}
 	raw, _ := io.ReadAll(io.LimitReader(uploadRes.Body, maxBodyLen))
-	uploadRes.Body.Close()
+	_ = uploadRes.Body.Close()
 	if uploadRes.StatusCode < 200 || uploadRes.StatusCode >= 300 {
 		var e struct {
 			Errors []struct {
 				Message string `json:"message"`
 			} `json:"errors"`
 		}
-		json.Unmarshal(raw, &e)
+		_ = json.Unmarshal(raw, &e)
 		msg := "Failed to upload Worker to Cloudflare"
 		if len(e.Errors) > 0 && e.Errors[0].Message != "" {
 			msg = e.Errors[0].Message
@@ -551,7 +551,7 @@ func (h *MediaHandler) HandleCloudflareDeploy(w http.ResponseWriter, r *http.Req
 
 	// Enable workers.dev subdomain for the script — best effort.
 	if sub, err := json.Marshal(map[string]any{"enabled": true}); err == nil {
-		platformRequest(r.Context(), h.Client, http.MethodPost, workerScriptURL+"/subdomain", apiToken, sub)
+		_, _, _ = platformRequest(r.Context(), h.Client, http.MethodPost, workerScriptURL+"/subdomain", apiToken, sub)
 	}
 
 	// Get the workers.dev subdomain for the account to construct the final URL.

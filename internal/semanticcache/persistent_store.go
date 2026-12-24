@@ -115,7 +115,7 @@ FROM semanticCacheEntries`
 	if err != nil {
 		return fmt.Errorf("PersistentLRUStore.Hydrate: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var (
@@ -190,7 +190,7 @@ func (p *PersistentLRUStore) DBLen() int {
 		return 0
 	}
 	var count int
-	_ = p.db.QueryRow(`SELECT COUNT(*) FROM semanticCacheEntries`).Scan(&count)
+	_ = p.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM semanticCacheEntries`).Scan(&count)
 	return count
 }
 
@@ -198,7 +198,7 @@ func (p *PersistentLRUStore) DBLen() int {
 func (p *PersistentLRUStore) Clear() {
 	p.lru.Clear()
 	if p.db != nil {
-		_, _ = p.db.Exec(`DELETE FROM semanticCacheEntries`)
+		_, _ = p.db.ExecContext(context.Background(), `DELETE FROM semanticCacheEntries`)
 	}
 }
 

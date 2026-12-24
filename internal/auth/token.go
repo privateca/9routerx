@@ -113,7 +113,7 @@ func RefreshToken(ctx context.Context, token *TokenInfo, psd *ProviderSpecificDa
 	if err != nil {
 		return nil, fmt.Errorf("refresh request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {

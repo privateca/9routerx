@@ -279,9 +279,9 @@ func TestResolveProfile(t *testing.T) {
 	if got.Region != "eu-central-1" {
 		t.Errorf("Region = %q, want eu-central-1", got.Region)
 	}
-	// Temporary credentials stop being trusted RefreshLeadMS early, so an in-flight
+	// Temporary credentials stop being trusted RefreshLead early, so an in-flight
 	// request cannot outlive the key that signed it.
-	if want := expiry.Add(-RefreshLeadMS); !got.ExpiresAt.Equal(want) {
+	if want := expiry.Add(-RefreshLead); !got.ExpiresAt.Equal(want) {
 		t.Errorf("ExpiresAt = %v, want %v", got.ExpiresAt, want)
 	}
 }

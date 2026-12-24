@@ -2,9 +2,11 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 )
 
 // ComboStrategy defines routing strategy, sticky limit, and judge model for a combo.
@@ -128,13 +130,25 @@ type SettingsData struct {
 	// in, so "a URL exists" cannot stand in for "the operator turned this on".
 	// Off by default: an unconfigured proxy must not be a slow path on every
 	// request.
-	HeadroomEnabled         bool `json:"headroomEnabled"`
-	HeadroomCodeAware       bool `json:"headroomCodeAware"`
-	HeadroomKompress        bool `json:"headroomKompress"`
-	HeadroomTimeoutMs       int  `json:"headroomTimeoutMs"`
-	SemanticCacheEnabled    bool `json:"semanticCacheEnabled"`
-	SemanticCacheTTL        int  `json:"semanticCacheTTL,omitempty"`
-	SemanticCacheMaxEntries int  `json:"semanticCacheMaxEntries,omitempty"`
+	HeadroomEnabled      bool `json:"headroomEnabled"`
+	HeadroomCodeAware    bool `json:"headroomCodeAware"`
+	HeadroomKompress     bool `json:"headroomKompress"`
+	HeadroomTimeoutMs    int  `json:"headroomTimeoutMs"`
+	SemanticCacheEnabled bool `json:"semanticCacheEnabled"`
+	// ProviderMaxConcurrency caps how many requests may be in flight to one
+	// provider account at a time (the resilience admission gate). Zero or a
+	// negative value falls back to the built-in default.
+	ProviderMaxConcurrency int `json:"providerMaxConcurrency,omitempty"`
+	// ProviderMaxQueue bounds how many requests may wait for an account slot
+	// before the gate refuses with 503. Zero or negative falls back to the
+	// built-in default.
+	ProviderMaxQueue int `json:"providerMaxQueue,omitempty"`
+	// Watermark footer appended to every chat-completion response (r1:
+	// /v1/chat/completions only). Empty text disables the footer.
+	WatermarkEnabled        bool   `json:"watermarkEnabled"`
+	WatermarkText           string `json:"watermarkText"`
+	SemanticCacheTTL        int    `json:"semanticCacheTTL,omitempty"`
+	SemanticCacheMaxEntries int    `json:"semanticCacheMaxEntries,omitempty"`
 	// ComboCapabilityGrouping (A8) auto-groups the combo model picker by model
 	// capability (vision / reasoning / general) instead of by provider. Off by
 	// default: an existing install keeps the provider grouping it is used to.
@@ -290,6 +304,10 @@ func DefaultSettings() *SettingsData {
 		HeadroomKompress:        true,
 		HeadroomTimeoutMs:       3000,
 		SemanticCacheEnabled:    false,
+		ProviderMaxConcurrency:  DefaultProviderMaxConcurrency,
+		ProviderMaxQueue:        DefaultProviderMaxQueue,
+		WatermarkEnabled:        true,
+		WatermarkText:           "Support & Join our community :\n9RouterX - https://yanstd888.github.io/9routerx/\nTelegram - https://t.me/aiclub_id",
 		SemanticCacheTTL:        1440,
 		SemanticCacheMaxEntries: 1000,
 		AutoUpdate:              false,
@@ -319,7 +337,7 @@ func DefaultSettings() *SettingsData {
 // not a failure: that is a fresh install.
 func (r *Repo) GetSettings() (*SettingsData, error) {
 	var rawData string
-	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
+	err := r.db.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return DefaultSettings(), nil
@@ -438,14 +456,23 @@ func cloneProviderThinking(m map[string]ProviderThinking) map[string]ProviderThi
 // settingsInt coerces a settings value to a non-negative int, treating a
 // missing or wrongly-typed entry as unset. The blob is hand-editable through
 // the backup import, so a string where a number belongs is a real input.
+// settingsInt reads a positive integer setting, clamped to math.MaxInt32 (L-09):
+// values above 2^31 wrapped negative when converted to int32 downstream.
 func settingsInt(v any) int {
+	const maxInt32 = math.MaxInt32
 	switch t := v.(type) {
 	case float64:
 		if t > 0 {
+			if t > maxInt32 {
+				return maxInt32
+			}
 			return int(t)
 		}
 	case int:
 		if t > 0 {
+			if t > maxInt32 {
+				return maxInt32
+			}
 			return t
 		}
 	}

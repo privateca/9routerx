@@ -365,7 +365,7 @@ func RefreshAntigravityQuota(ctx context.Context, client *http.Client, connectio
 		log.Warn("ag_quota", "refresh failed", "connection", connectionID[:min(8, len(connectionID))], "error", err)
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		log.Warn("ag_quota", "quota API auth error", "connection", connectionID[:min(8, len(connectionID))], "status", resp.StatusCode)
@@ -760,7 +760,7 @@ func FetchAntigravityWeeklyQuota(ctx context.Context, client *http.Client, acces
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("retrieveUserQuotaSummary returned %d", resp.StatusCode)

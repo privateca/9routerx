@@ -206,7 +206,7 @@ func fetchAntigravityProjectID(ctx context.Context, client *http.Client, accessT
 		log.Error("antigravity", "loadCodeAssist HTTP error", "error", err)
 		return "", false, false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := readAntigravityBody(resp.Body)
 	if err != nil {
@@ -291,7 +291,7 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 		}
 
 		body, err := readAntigravityBody(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if err != nil {
 			log.Error("antigravity", "onboardUser read failed", "error", err)
 			if !probeBackoffWait(ctx, attempt) {

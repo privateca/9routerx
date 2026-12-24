@@ -138,7 +138,7 @@ func (r *Repo) ListNotifications(ctx context.Context, limit int) ([]Notification
 	if err != nil {
 		return nil, 0, fmt.Errorf("list notifications: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	list := make([]Notification, 0)
 	for rows.Next() {

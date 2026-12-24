@@ -136,7 +136,7 @@ func TestHandleAudioVoices_DeepgramNoConnection(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("parse response: %v", err)
 	}
-	if resp.Error.Message != "No Deepgram connection found" {
+	if resp.Error.Message != "no Deepgram connection found" {
 		t.Errorf("wrong error: %q", resp.Error.Message)
 	}
 }

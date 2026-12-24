@@ -79,7 +79,7 @@ func Encode(rows []map[string]any) (string, error) {
 	var b strings.Builder
 	b.WriteString(profileLine)
 	b.WriteString("\n## [")
-	b.WriteString(fmt.Sprintf("%d", len(rows)))
+	fmt.Fprintf(&b, "%d", len(rows))
 	b.WriteString("]{")
 	for i, c := range cols {
 		if i > 0 {

@@ -4,6 +4,7 @@ package resilience
 import (
 	"9routerx/proxy/internal/fairshare"
 	"context"
+	"sync"
 	"time"
 )
 
@@ -23,8 +24,14 @@ import (
 // provider that is answering 500 to everyone; one that only consulted the
 // breaker would let a single account pile up until it earns a 429.
 type Controller struct {
-	Breaker   BreakerOptions
+	Breaker BreakerOptions
+	// Semaphore is the account gate's option set. Read it through
+	// SemaphoreOptions() on the request path: SetSemaphoreOptions rewrites it
+	// live when the operator changes the admission settings, so a direct field
+	// read would race with that write.
 	Semaphore SemaphoreOptions
+
+	mu sync.RWMutex
 }
 
 // NewController returns a Controller with the given options.
@@ -36,7 +43,34 @@ func NewController(breaker BreakerOptions, semaphore SemaphoreOptions) *Controll
 func DefaultController() *Controller {
 	// The semaphore must be given a real cap: a zero MaxConcurrency bypasses
 	// the limiter, which is the opposite of a default on the inference path.
-	return NewController(BreakerOptions{}, SemaphoreOptions{MaxConcurrency: defaultMaxConcurrency})
+	return NewController(BreakerOptions{}, SemaphoreOptions{
+		MaxConcurrency: DefaultMaxConcurrency,
+		MaxQueueSize:   DefaultMaxQueueSize,
+	})
+}
+
+// SetSemaphoreOptions replaces the account gate's option set on a live
+// controller. The settings handler calls it after an operator writes
+// providerMaxConcurrency/providerMaxQueue, so the change lands on the next
+// request instead of waiting for a restart.
+func (c *Controller) SetSemaphoreOptions(opts SemaphoreOptions) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.Semaphore = opts
+	c.mu.Unlock()
+}
+
+// SemaphoreOptions returns a copy of the current account gate options, safe to
+// read while a settings write is replacing them.
+func (c *Controller) SemaphoreOptions() SemaphoreOptions {
+	if c == nil {
+		return SemaphoreOptions{}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Semaphore
 }
 
 // Decision is what Admit reports.
@@ -74,7 +108,7 @@ func (c *Controller) Reserve(ctx context.Context, provider, accountKey, proxyHas
 	if d := c.Admit(provider, accountKey, proxyHash); !d.Allowed {
 		return nil, false
 	}
-	release, err := Acquire(ctx, SemaphoreKey(provider, accountKey, proxyHash), c.Semaphore)
+	release, err := Acquire(ctx, SemaphoreKey(provider, accountKey, proxyHash), c.SemaphoreOptions())
 	if err != nil {
 		// The slot was refused, which is not a provider failure: the breaker
 		// must not be charged for this account's queue being full.
@@ -92,7 +126,7 @@ func (c *Controller) ReserveForKey(ctx context.Context, provider, accountKey, pr
 	if d := c.Admit(provider, accountKey, proxyHash); !d.Allowed {
 		return nil, false
 	}
-	release, err := AcquireWeighted(ctx, SemaphoreKey(provider, accountKey, proxyHash), c.Semaphore, fairshare.Share(clientKey))
+	release, err := AcquireWeighted(ctx, SemaphoreKey(provider, accountKey, proxyHash), c.SemaphoreOptions(), fairshare.Share(clientKey))
 	if err != nil {
 		return nil, false
 	}

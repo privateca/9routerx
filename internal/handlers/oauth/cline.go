@@ -168,7 +168,7 @@ func (h *OAuthHandler) HandleClineExchange(w http.ResponseWriter, r *http.Reques
 
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
 		if err == nil && existing != "" {
 			if refreshToken == "" {
 				var old map[string]any
@@ -179,12 +179,12 @@ func (h *OAuthHandler) HandleClineExchange(w http.ResponseWriter, r *http.Reques
 				}
 				dataBytes, _ = json.Marshal(dataMap)
 			}
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 				connName, string(dataBytes), now, connID,
 			)
 		} else {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
 				connID, provider, connName, string(dataBytes), now, now,
 			)
@@ -309,7 +309,7 @@ func exchangeClineCode(ctx context.Context, tokenURL, code, verifier, redirectUR
 	if err != nil {
 		return "", "", err
 	}
-	defer tokenResp.Body.Close()
+	defer func() { _ = tokenResp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, 1<<20))
 	if err != nil {
 		return "", "", err

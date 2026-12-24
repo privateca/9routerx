@@ -187,10 +187,8 @@ func TestExportedWrappers(t *testing.T) {
 	}
 
 	// DetectRequiredCapabilities should handle empty body
-	caps := DetectRequiredCapabilities([]byte(`{"messages":[{"role":"user","content":"hello"}]}`))
-	if caps == nil {
-		// nil is fine (no capabilities detected)
-	}
+	// nil caps are fine (no capabilities detected)
+	_ = DetectRequiredCapabilities([]byte(`{"messages":[{"role":"user","content":"hello"}]}`))
 
 	// ReorderByCapabilities with no required caps should return same order
 	reordered := ReorderByCapabilities(models, nil)

@@ -202,7 +202,7 @@ func (h *Handler) HandleSamlMetadata(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, spMetadataXML(issuer, acsURL))
+	_, _ = fmt.Fprint(w, spMetadataXML(issuer, acsURL))
 }
 
 // spMetadataXML renders the Service Provider metadata document IdPs expect.
@@ -235,21 +235,25 @@ type probeOutcome struct {
 func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
 	discoveryURL := strings.TrimRight(strings.TrimSpace(issuerURL), "/") + discoveryPath
 	client := guardedOIDCClient(15 * time.Second)
-	resp, err := client.Get(discoveryURL)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, discoveryURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
+		return nil, fmt.Errorf("failed to load OIDC discovery document from %s", discoveryURL)
 	}
-	defer resp.Body.Close()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load OIDC discovery document from %s", discoveryURL)
+	}
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
+		return nil, fmt.Errorf("failed to load OIDC discovery document from %s", discoveryURL)
 	}
 	var doc discoveryDocument
 	raw := mustRead(resp)
 	if raw == nil {
-		return nil, fmt.Errorf("Failed to read OIDC discovery document from %s", discoveryURL)
+		return nil, fmt.Errorf("failed to read OIDC discovery document from %s", discoveryURL)
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("Failed to parse OIDC discovery document from %s", discoveryURL)
+		return nil, fmt.Errorf("failed to parse OIDC discovery document from %s", discoveryURL)
 	}
 	return &doc, nil
 }
@@ -353,11 +357,16 @@ func probeClientSecret(tokenEndpoint, clientID, clientSecret, redirectURI string
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	resp, err := client.PostForm(tokenEndpoint, form)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
 
 	var data map[string]any
 	_ = json.Unmarshal(mustRead(resp), &data)
@@ -503,7 +512,7 @@ func writeError(w http.ResponseWriter, status int, message string) {
 func writeMetadataError(w http.ResponseWriter, message string) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(http.StatusInternalServerError)
-	fmt.Fprintf(w, `<?xml version="1.0"?><Error>%s</Error>`, xmlEscape(message))
+	_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><Error>%s</Error>`, xmlEscape(message))
 }
 
 // xmlEscape escapes XML text nodes/attributes.

@@ -55,7 +55,7 @@ func (h *ChatHandler) resilienceAdmit(ctx context.Context, provider string, cfg 
 		// semaphore still applies, unweighted like every dashboard diagnostic,
 		// so a probe cannot pile onto a busy account.
 		release, err := resilience.Acquire(ctx,
-			resilience.SemaphoreKey(providers.ResolveAlias(provider), account, proxy), h.Resilience.Semaphore)
+			resilience.SemaphoreKey(providers.ResolveAlias(provider), account, proxy), h.Resilience.SemaphoreOptions())
 		if err != nil {
 			return nil, false
 		}

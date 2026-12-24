@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -74,7 +75,7 @@ func startDetached(cCtx *cli.Context) error {
 
 func startDetachedOn(cCtx *cli.Context, url string) error {
 	res, err := daemon.Start(url, forwardArgs(cCtx))
-	if err == daemon.ErrAlreadyRunning {
+	if errors.Is(err, daemon.ErrAlreadyRunning) {
 		fmt.Printf("9routerx already running (pid %d) → %s\n", res.PID, res.URL)
 		return nil
 	}

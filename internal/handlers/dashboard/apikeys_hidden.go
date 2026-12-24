@@ -60,7 +60,7 @@ func (h *DashboardHandler) HandleSetApiKeyHiddenModels(w http.ResponseWriter, r 
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read request body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	patterns, err := parseHiddenModelPatterns(body)
 	if err != nil {

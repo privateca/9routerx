@@ -31,7 +31,7 @@ func TestDoctorProbeDoesNotFollowSymlink(t *testing.T) {
 			t.Skipf("links unsupported here: %v", err)
 		}
 	}
-	if err := repo.SetAutoBackupConfig(context.Background(), db.AutoBackupConfig{Destination: dir}); err != nil {
+	if err := repo.SetAutoBackupConfig(context.Background(), db.AutoBackupConfig{IntervalHours: 24, Destination: dir}); err != nil {
 		t.Fatalf("set backup destination: %v", err)
 	}
 

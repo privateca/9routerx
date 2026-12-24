@@ -115,7 +115,7 @@ func forwardMuseChat(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardMuse: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := upstreamStatusError(resp); err != nil {
 		return err
 	}
@@ -153,13 +153,13 @@ func forwardMuseResponses(w http.ResponseWriter, req *Request, cleanModel string
 	if err != nil {
 		return fmt.Errorf("ForwardMuse (responses): %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := upstreamStatusError(resp); err != nil {
 		return err
 	}
 	if req.IsStream {
 		stallReader := proxy.NewStallReaderWithContext(reqCtx(req), resp.Body, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "muse-responses")
-		defer stallReader.Close()
+		defer func() { _ = stallReader.Close() }()
 		return handleCodexStream(w, req, stallReader)
 	}
 	return handleCodexStream(w, req, resp.Body)

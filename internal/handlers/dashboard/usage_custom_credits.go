@@ -146,7 +146,7 @@ func fetchCustomCreditsUsage(ctx context.Context, provider string, data map[stri
 	if err != nil {
 		return usageResult{message: fmt.Sprintf("Quota request failed: %v", err), bare: true}, true
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return usageResult{
@@ -180,7 +180,6 @@ func fetchCustomCreditsUsage(ctx context.Context, provider string, data map[stri
 	if !hasCredits {
 		if hasTotal && hasUsed {
 			credits = total - used
-			hasCredits = true
 		} else {
 			return usageResult{
 				message: fmt.Sprintf("%s: quota response must include a numeric credits field.", provider),

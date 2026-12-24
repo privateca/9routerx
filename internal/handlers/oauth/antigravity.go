@@ -2,6 +2,7 @@
 package oauth
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
@@ -176,7 +177,7 @@ func (h *OAuthHandler) HandleAntigravityExchange(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "antigravity token exchange failed")
 		return
 	}
-	defer tokenResp.Body.Close()
+	defer func() { _ = tokenResp.Body.Close() }()
 
 	respBody, err := io.ReadAll(tokenResp.Body)
 	if err != nil {
@@ -258,7 +259,7 @@ func (h *OAuthHandler) HandleAntigravityExchange(w http.ResponseWriter, r *http.
 
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existingDataStr string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existingDataStr)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existingDataStr)
 		if err == nil && existingDataStr != "" {
 			var existingData map[string]any
 			if err := json.Unmarshal([]byte(existingDataStr), &existingData); err == nil {
@@ -276,7 +277,7 @@ func (h *OAuthHandler) HandleAntigravityExchange(w http.ResponseWriter, r *http.
 				}
 			}
 			dataBytes, _ = json.Marshal(dataMap)
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 				connName, string(dataBytes), now, connID,
 			)
@@ -285,7 +286,7 @@ func (h *OAuthHandler) HandleAntigravityExchange(w http.ResponseWriter, r *http.
 			if h.Repo != nil {
 				priority = h.Repo.ResolveDefaultPriority("antigravity")
 			}
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, 'antigravity', 'oauth', ?, ?, 1, ?, ?, ?)",
 				connID, connName, priority, string(dataBytes), now, now,
 			)

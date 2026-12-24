@@ -20,7 +20,7 @@ import (
 // which unwraps the {"response": ...} envelope per frame.
 func geminiStream(w http.ResponseWriter, upstream io.Reader, ctx context.Context, req *Request) error {
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 	startTime := time.Time{}
 	if req != nil && !req.StartTime.IsZero() {
@@ -52,8 +52,8 @@ func geminiStream(w http.ResponseWriter, upstream io.Reader, ctx context.Context
 		if req != nil && req.ResponseBuf != nil {
 			_, _ = req.ResponseBuf.Write(oc)
 		}
-		hw.Write(oc)
-		hw.Write([]byte("\n\n"))
+		_, _ = hw.Write(oc)
+		_, _ = hw.Write([]byte("\n\n"))
 		if flusher != nil {
 			flusher.Flush()
 		}

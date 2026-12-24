@@ -53,7 +53,7 @@ func warnOnce(current, legacy string) {
 	logged[key] = true
 	// A plain stderr line: this runs before/without the structured logger in
 	// some call sites, and the warning must survive either way.
-	os.Stderr.WriteString("WARNING: environment variable " + legacy +
+	_, _ = os.Stderr.WriteString("WARNING: environment variable " + legacy +
 		" is deprecated; rename it to " + current + " (the old name still works this release)\n")
 }
 

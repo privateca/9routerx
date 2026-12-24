@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"time"
 
@@ -43,12 +44,12 @@ func parseProviderNodeData(raw string) *ProviderNodeData {
 // Returns nil, nil when no row matches.
 func (r *Repo) GetProviderNodeByID(id string) (*models.ProviderNode, *ProviderNodeData, error) {
 	var node models.ProviderNode
-	err := scanProviderNode(r.db.QueryRow(
+	err := scanProviderNode(r.db.QueryRowContext(context.Background(),
 		"SELECT "+providerNodeColumns+" FROM providerNodes WHERE id = ? LIMIT 1",
 		id,
 	).Scan, &node)
 
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil
 	}
 	if err != nil {
@@ -62,11 +63,11 @@ func (r *Repo) GetProviderNodeByID(id string) (*models.ProviderNode, *ProviderNo
 // GetProviderNodeByPrefix searches providerNodes for one whose data JSON "prefix" field matches.
 // Returns nil, nil when no row matches.
 func (r *Repo) GetProviderNodeByPrefix(prefix string) (*models.ProviderNode, *ProviderNodeData, error) {
-	rows, err := r.db.Query("SELECT " + providerNodeColumns + " FROM providerNodes")
+	rows, err := r.db.QueryContext(context.Background(), "SELECT "+providerNodeColumns+" FROM providerNodes")
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var node models.ProviderNode
@@ -87,11 +88,11 @@ func (r *Repo) GetProviderNodeByPrefix(prefix string) (*models.ProviderNode, *Pr
 
 // GetProviderNodePrefixMap returns a mapping of providerNode.id -> prefix from the data JSON.
 func (r *Repo) GetProviderNodePrefixMap() (map[string]string, error) {
-	rows, err := r.db.Query("SELECT id, data FROM providerNodes")
+	rows, err := r.db.QueryContext(context.Background(), "SELECT id, data FROM providerNodes")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	prefixMap := make(map[string]string)
 	for rows.Next() {
@@ -111,13 +112,13 @@ func (r *Repo) GetProviderNodePrefixMap() (map[string]string, error) {
 
 // GetProviderNodes returns all provider nodes from the database.
 func (r *Repo) GetProviderNodes() ([]*models.ProviderNode, error) {
-	rows, err := r.db.Query(
-		"SELECT " + providerNodeColumns + " FROM providerNodes ORDER BY createdAt ASC",
+	rows, err := r.db.QueryContext(context.Background(),
+		"SELECT "+providerNodeColumns+" FROM providerNodes ORDER BY createdAt ASC",
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get provider nodes: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var nodes []*models.ProviderNode
 	for rows.Next() {
@@ -144,7 +145,7 @@ func (r *Repo) CreateProviderNode(id, nodeType, name, data string) (*models.Prov
 	if nodeType != "" {
 		typeVal = nodeType
 	}
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		"INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
 		id, typeVal, nameVal, data, now, now,
 	)
@@ -172,14 +173,14 @@ func (r *Repo) UpdateProviderNode(id, name, data string) (*models.ProviderNode, 
 	if name != "" {
 		nameVal = name
 	}
-	if _, err := r.db.Exec(
+	if _, err := r.db.ExecContext(context.Background(),
 		"UPDATE providerNodes SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 		nameVal, data, now, id,
 	); err != nil {
 		return nil, fmt.Errorf("update provider node %s: %w", id, err)
 	}
 	var node models.ProviderNode
-	if err := scanProviderNode(r.db.QueryRow(
+	if err := scanProviderNode(r.db.QueryRowContext(context.Background(),
 		"SELECT "+providerNodeColumns+" FROM providerNodes WHERE id = ? LIMIT 1",
 		id,
 	).Scan, &node); err != nil {

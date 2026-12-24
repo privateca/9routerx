@@ -60,7 +60,7 @@ func WriteJSONError(w http.ResponseWriter, status int, message string) {
 		},
 	}
 	if err := json.MarshalWrite(w, errResp, deterministicJSON); err != nil {
-		w.Write([]byte(`{"error":{"message":"internal error","type":"server_error","code":"internal_server_error"}}`))
+		_, _ = w.Write([]byte(`{"error":{"message":"internal error","type":"server_error","code":"internal_server_error"}}`))
 	}
 }
 
@@ -93,7 +93,7 @@ func WriteJSONErrorCode(w http.ResponseWriter, status int, code, message string)
 		},
 	}
 	if err := json.MarshalWrite(w, errResp, deterministicJSON); err != nil {
-		w.Write([]byte(`{"error":{"message":"internal error","type":"server_error","code":"internal_server_error"}}`))
+		_, _ = w.Write([]byte(`{"error":{"message":"internal error","type":"server_error","code":"internal_server_error"}}`))
 	}
 }
 
@@ -102,7 +102,7 @@ func WriteJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	w.WriteHeader(status)
 	if err := json.MarshalWrite(w, data, deterministicJSON); err != nil {
-		w.Write([]byte(`{"error":{"message":"internal error","type":"invalid_request_error","code":500}}`))
+		_, _ = w.Write([]byte(`{"error":{"message":"internal error","type":"invalid_request_error","code":500}}`))
 	}
 }
 
@@ -114,7 +114,7 @@ func WriteJSONIndented(w http.ResponseWriter, status int, data any) {
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	w.WriteHeader(status)
 	if err := json.MarshalWrite(w, data, deterministicJSON, jsontext.WithIndent("  ")); err != nil {
-		w.Write([]byte(`{"error":{"message":"internal error","type":"invalid_request_error","code":500}}`))
+		_, _ = w.Write([]byte(`{"error":{"message":"internal error","type":"invalid_request_error","code":500}}`))
 	}
 }
 

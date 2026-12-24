@@ -8,13 +8,13 @@ import (
 	"9routerx/proxy/internal/freeresilience"
 	"9routerx/proxy/internal/handlers/shared"
 	"9routerx/proxy/internal/middleware"
+	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/piivault"
 	"9routerx/proxy/internal/promptcache"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/proxy"
 	"9routerx/proxy/internal/proxy/executor"
 	"9routerx/proxy/internal/proxy/oauth"
-	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/shutdown"
 	"9routerx/proxy/internal/thinking"
 	"context"
@@ -171,7 +171,7 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 		TokenSaver:      cfg,
 		SemanticCache:   sc,
 		PromptCache:     pc,
-		Resilience:      resilience.DefaultController(),
+		Resilience:      newAdmissionController(repo),
 		FreeResilience:  freeTracker,
 		stickyState:     make(map[string]*comboStickyState),
 		SessionAffinity: NewSessionAffinityStore(10000, 2*time.Hour),
@@ -286,9 +286,82 @@ func (h *ChatHandler) resolveModelEntryGuarded(entry string, visiting map[string
 	return &ModelInfo{Provider: provider, Model: model}
 }
 
-// expandComboModels recursively expands combo names into concrete model leaves
-// with cycle detection (visiting map) and max depth guard (max 5).
-func (h *ChatHandler) expandComboModels(models []string, visiting map[string]bool, depth int) []string {
+// flattenComboModels recursively expands combo-name entries into concrete
+// "provider/model" leaves, keeping order and deduping consecutive identical
+// leaves so a nested combo can't create pointless rotation slots. Guards
+// against cyclic combo references by skipping recursive cycles. Inner-combo
+// strategies are not applied here; the top-level combo's strategy governs
+// the flattened list.
+func (h *ChatHandler) flattenComboModels(models []string) ([]string, error) {
+	seen := make(map[string]bool)
+	// Batch-load combos and aliases once for this expansion so nested levels
+	// and repeated names do not each cost a per-name SELECT. Skip the load
+	// when every entry is already a concrete "provider/model" leaf: there is
+	// nothing to expand, and the model list flattens each combo per row, so
+	// an unconditional load would be pure per-row work.
+	combos, aliases, loaded := h.loadExpansionLookups(models, seen, 0)
+	expanded := h.expandComboModelsWith(models, seen, 0, combos, aliases, loaded)
+	if len(expanded) == 0 {
+		return nil, fmt.Errorf("combo has no valid leaf models")
+	}
+	return expanded, nil
+}
+
+// hasExpandableEntry reports whether any entry still needs a combo or alias
+// lookup. A concrete "provider/model" string passes straight through the
+// expansion loop, so an input made only of those needs no second query.
+func hasExpandableEntry(entries []string) bool {
+	for _, e := range entries {
+		if !strings.Contains(e, "/") {
+			return true
+		}
+	}
+	return false
+}
+
+// loadExpansionLookups loads every combo and model alias from the database
+// once per expansion. The last result reports whether both tables were read:
+// when true a lookup miss is authoritative (the name simply does not exist),
+// so the expansion never falls back to a per-name SELECT. When false the maps
+// stay empty and the expansion reads per name as before.
+func (h *ChatHandler) loadExpansionLookups(entries []string, seen map[string]bool, depth int) (map[string]*models.Combo, map[string]string, bool) {
+	combos := make(map[string]*models.Combo)
+	aliases := make(map[string]string)
+	if h == nil || h.Repo == nil || depth > 5 {
+		return combos, aliases, false
+	}
+	if !hasExpandableEntry(entries) {
+		// Nothing to expand: every entry is a concrete leaf. No query needed
+		// and no fallback either, since the expansion loop passes them through.
+		return combos, aliases, true
+	}
+	allCombos, err := h.Repo.GetCombos()
+	if err != nil {
+		return combos, aliases, false
+	}
+	for _, c := range allCombos {
+		if c != nil {
+			combos[c.Name] = c
+		}
+	}
+	allAliases, err := h.Repo.GetModelAliases()
+	if err != nil {
+		return map[string]*models.Combo{}, map[string]string{}, false
+	}
+	for k, v := range allAliases {
+		aliases[k] = v
+	}
+	for k := range seen {
+		delete(seen, k)
+	}
+	return combos, aliases, true
+}
+
+// expandComboModelsWith is expandComboModels with optional pre-loaded combo and
+// alias maps. loaded reports whether those maps are complete: when true a miss
+// is authoritative and no per-name DB read happens at all; when false (nil maps
+// or a failed load) each name falls back to the old per-name read.
+func (h *ChatHandler) expandComboModelsWith(models []string, visiting map[string]bool, depth int, combos map[string]*models.Combo, aliases map[string]string, loaded bool) []string {
 	if depth > 5 {
 		return nil
 	}
@@ -298,45 +371,49 @@ func (h *ChatHandler) expandComboModels(models []string, visiting map[string]boo
 			if h.Repo == nil || visiting[m] {
 				continue
 			}
-			if combo, err := h.Repo.GetComboByName(m); err == nil && combo != nil && combo.Models != "" {
+			combo, comboOK := combos[m]
+			if !loaded && !comboOK {
+				var err error
+				combo, err = h.Repo.GetComboByName(m)
+				if err != nil {
+					combo = nil
+				}
+				comboOK = combo != nil
+			}
+			if comboOK && combo != nil && combo.Models != "" {
 				var subModels []string
 				if err := json.Unmarshal([]byte(combo.Models), &subModels); err == nil && len(subModels) > 0 {
 					if visiting == nil {
 						visiting = make(map[string]bool, 4)
 					}
 					visiting[m] = true
-					expanded := h.expandComboModels(subModels, visiting, depth+1)
+					expanded := h.expandComboModelsWith(subModels, visiting, depth+1, combos, aliases, loaded)
 					delete(visiting, m)
 					out = append(out, expanded...)
 					continue
 				}
 			}
-			if aliasTarget, err := h.Repo.GetModelAlias(m); err == nil && aliasTarget != "" && strings.Contains(aliasTarget, "/") {
-				m = aliasTarget
-			} else {
+			aliasTarget, aliasOK := aliases[m]
+			if !aliasOK {
+				if !loaded {
+					if t, err := h.Repo.GetModelAlias(m); err == nil && t != "" && strings.Contains(t, "/") {
+						aliasTarget, aliasOK = t, true
+					}
+				}
+				if !aliasOK {
+					continue
+				}
+			}
+			if aliasTarget == "" || !strings.Contains(aliasTarget, "/") {
 				continue
 			}
+			m = aliasTarget
 		}
 		if len(out) == 0 || out[len(out)-1] != m {
 			out = append(out, m)
 		}
 	}
 	return out
-}
-
-// flattenComboModels recursively expands combo-name entries into concrete
-// "provider/model" leaves, keeping order and deduping consecutive identical
-// leaves so a nested combo can't create pointless rotation slots. Guards
-// against cyclic combo references by skipping recursive cycles. Inner-combo
-// strategies are not applied here; the top-level combo's strategy governs
-// the flattened list.
-func (h *ChatHandler) flattenComboModels(models []string) ([]string, error) {
-	seen := make(map[string]bool)
-	expanded := h.expandComboModels(models, seen, 0)
-	if len(expanded) == 0 {
-		return nil, fmt.Errorf("combo has no valid leaf models")
-	}
-	return expanded, nil
 }
 
 // stripModelContextMarker strips trailing [1m] marker that Claude Code appends for 1M context beta.

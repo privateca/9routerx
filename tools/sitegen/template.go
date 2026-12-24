@@ -86,12 +86,18 @@ func parseFreeCatalogCounts(data []byte) (models, providersCount, keyless int) {
 	seen := map[string]bool{}
 	for _, row := range rows {
 		provider, regime := string(row[1]), string(row[2])
+		if regime == "regimeDiscontinued" {
+			// Retired ids stay in the source for provenance and grant no
+			// access (freeBudgetGrantsAccess); they are not catalogued models.
+			continue
+		}
 		seen[provider] = true
+		models++
 		if regime == "regimeKeyless" {
 			keyless++
 		}
 	}
-	return len(rows), len(seen), keyless
+	return models, len(seen), keyless
 }
 
 // collectHeroStats gathers all the numbers, cards and FAQ entries. Paths are

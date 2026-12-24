@@ -26,6 +26,7 @@
   import CreateComboModal from './CreateComboModal.svelte'
   import ModelPickerModal from './ModelPickerModal.svelte'
   import CapacityAdapterSection from './CapacityAdapterSection.svelte'
+  import ComboPresetsModal from './ComboPresetsModal.svelte'
   import ConfirmModal from '../../lib/ui/ConfirmModal.svelte'
   import { copyToClipboard } from '../../lib/clipboard'
   interface Props {
@@ -437,6 +438,9 @@
   // Applying the rules on demand covers what no model write announces: a
   // catalogue sync that published new models, or a restore.
   let isReconciling = $state(false)
+  let isAutoFreeBusy = $state(false)
+  let isAutoFamilyBusy = $state(false)
+  let showPresetsModal = $state(false)
 
   // N18b arena: one prompt against up to six combo members, answered in a
   // grid so a model choice can be compared on real output.
@@ -508,6 +512,43 @@
       console.error('Failed to reconcile combos:', e)
     } finally {
       isReconciling = false
+    }
+  }
+
+  // Auto Free: rebuilds the free-tier combo from the free models of providers
+  // with a connection. Explicit button on purpose — the write is an upsert that
+  // replaces edits to that combo, so it must never run on connection changes.
+  async function handleAutoFree() {
+    if (isAutoFreeBusy) return
+    isAutoFreeBusy = true
+    try {
+      const res = await api.autoFreeCombo()
+      notifications.success(`Auto Free Tier combo rebuilt (${res.models?.length ?? 0} models)`)
+      onRefresh()
+    } catch (e) {
+      notifications.error(formatApiError(e))
+    } finally {
+      isAutoFreeBusy = false
+    }
+  }
+
+  // Auto Family: one fallback combo per model family (e.g. claude-sonnet)
+  // across connected providers; additive, existing family combos are refreshed.
+  async function handleAutoFamily() {
+    if (isAutoFamilyBusy) return
+    isAutoFamilyBusy = true
+    try {
+      const res = await api.autoFamilyCombos()
+      if (res.count > 0) {
+        notifications.success(`Built ${res.count} family combo${res.count === 1 ? '' : 's'}: ${res.created.join(', ')}`)
+      } else {
+        notifications.info('No model family has enough connected members yet')
+      }
+      onRefresh()
+    } catch (e) {
+      notifications.error(formatApiError(e))
+    } finally {
+      isAutoFamilyBusy = false
     }
   }
 
@@ -619,7 +660,14 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-  <CombosHeader onCreateClick={openCreateModal} />
+  <CombosHeader
+    onCreateClick={openCreateModal}
+    onAutoFree={handleAutoFree}
+    onAutoFamily={handleAutoFamily}
+    onOpenPresets={() => (showPresetsModal = true)}
+    autoFreeBusy={isAutoFreeBusy}
+    autoFamilyBusy={isAutoFamilyBusy}
+  />
   <div class="flex flex-wrap items-center justify-end gap-2">
     <div class="relative w-full sm:w-64">
       <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
@@ -903,4 +951,11 @@
   }
   onClose={() => (confirmState = null)}
   onConfirm={handleDeleteCombos}
+/>
+
+<!-- Combo presets import (Cursor / Claude) -->
+<ComboPresetsModal
+  isOpen={showPresetsModal}
+  onClose={() => (showPresetsModal = false)}
+  onCreated={onRefresh}
 />

@@ -356,19 +356,33 @@ var freeModelCatalog = []freeBudget{
 	{"hyperbolic", "Qwen/Qwen2.5-Coder-32B-Instruct", regimeOneTimeInitial, ""},
 	{"hyperbolic", "NousResearch/Hermes-3-Llama-3.1-70B", regimeOneTimeInitial, ""},
 
-	// Kilo Gateway (free auto-router lane; trains on prompts per omni).
+	// Kilo Gateway anonymous lane: 200 req/hour per IP, no account needed
+	// (live-verified 2026-12-22). Free models may train on prompts — upstream
+	// catalog flags `mayTrainOnYourPrompts`. Snapshot: 15 isFree of 480 models.
 	{"kilo-gateway", "kilo-auto/free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "tencent/hy3:free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "stepfun/step-3.7-flash:free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "openrouter/free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "poolside/laguna-xs-2.1:free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "poolside/laguna-m.1:free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "cohere/north-mini-code:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "upstage/solar-mini-4-5-free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "prime-intellect/intellect-4:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "scaledown/toolcall-fast:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "~recursive/flint-latest:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "recursive/flint-v1.1:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "scaledown/toolcall:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "liquid/lfm-3-1.7b:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "nvidia/nemotron-3.5-super-vl:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "nvidia/nemotron-3.5-lightning:free", regimeRecurringUncapped, ""},
 	{"kilo-gateway", "nvidia/nemotron-3-ultra-550b-a55b:free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "nvidia/nemotron-3-super-120b-a12b:free", regimeRecurringUncapped, ""},
 	{"kilo-gateway", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "nvidia/nemotron-3.5-content-safety:free", regimeRecurringUncapped, ""},
-	{"kilo-gateway", "kwaipilot/kat-coder-pro-v2.5:free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "openrouter/free", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "reflection/beam-contributor", regimeRecurringUncapped, ""},
+	{"kilo-gateway", "stealth/glyph-cluster", regimeRecurringUncapped, ""},
+	// Stale since the 2026-12-22 live probe (absent from upstream isFree list):
+	{"kilo-gateway", "tencent/hy3:free", regimeDiscontinued, ""},
+	{"kilo-gateway", "stepfun/step-3.7-flash:free", regimeDiscontinued, ""},
+	{"kilo-gateway", "poolside/laguna-xs-2.1:free", regimeDiscontinued, ""},
+	{"kilo-gateway", "poolside/laguna-m.1:free", regimeDiscontinued, ""},
+	{"kilo-gateway", "cohere/north-mini-code:free", regimeDiscontinued, ""},
+	{"kilo-gateway", "nvidia/nemotron-3-super-120b-a12b:free", regimeDiscontinued, ""},
+	{"kilo-gateway", "nvidia/nemotron-3.5-content-safety:free", regimeDiscontinued, ""},
+	{"kilo-gateway", "kwaipilot/kat-coder-pro-v2.5:free", regimeDiscontinued, ""},
 
 	// Kiro (free plan, 25K tokens/month pool).
 	{"kiro", "claude-sonnet-4.5", regimeRecurringMonthly, ""},

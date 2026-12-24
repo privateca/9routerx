@@ -9,10 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 BUN="${BUN:-$(command -v bun || true)}"
-if [[ -z "${BUN}" ]]; then
-  for candidate in "$HOME/.bun/bin/bun"; do
-    [[ -x "$candidate" ]] && BUN="$candidate" && break
-  done
+if [[ -z "${BUN}" && -x "$HOME/.bun/bin/bun" ]]; then
+  # DY-04: a one-item quoted `for` list tripped ShellCheck SC2066.
+  BUN="$HOME/.bun/bin/bun"
 fi
 
 if [[ ! -f web/dist/index.html ]]; then

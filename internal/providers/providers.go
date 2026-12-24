@@ -3040,9 +3040,10 @@ var KnownProviders = map[string]ProviderConfig{
 		Hidden:     true,
 	},
 	"kilo-gateway": {
-		BaseURL:    "https://api.kilo.ai/api/gateway/chat/completions",
-		AuthHeader: "Authorization",
-		AuthScheme: "bearer",
+		BaseURL:      "https://api.kilo.ai/api/gateway/chat/completions",
+		AuthHeader:   "Authorization",
+		AuthScheme:   "bearer",
+		AuthOptional: true,
 	},
 	"llm7": {
 		BaseURL:    "https://api.llm7.io/v1/chat/completions",

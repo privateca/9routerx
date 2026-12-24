@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -346,7 +347,7 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 		// badges (⏱), quota/rate-limit panels, model assignment. Secret
 		// keys (apiKey/accessToken/refreshToken/authToken/...) stay dropped.
 		"backoffLevel", "rateLimitedUntil", "rateLimit", "rateLimitsByModel",
-		"freebuffModel", "assignedModel", "freebucks",
+		"freebuffModel", "assignedModel", "freebucks", "scheduleWeight",
 	} {
 		if v, ok := data[f]; ok && v != nil {
 			if f == "lastError" {
@@ -545,7 +546,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req createConnectionRequest
 	if len(body) > 0 {
@@ -861,7 +862,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var rawBody map[string]any
 	if err := json.Unmarshal(body, &rawBody); err != nil {
@@ -895,6 +896,34 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	hasAPIKey := newAPIKey != ""
 	a, hasIsActive := rawBody["isActive"].(bool)
 
+	// Weighted credential scheduling (B8): an integer weight stored in the
+	// connection data blob (0 excludes the connection from rotation, absent =
+	// egalitarian weight 1). null or "" clears the weight; a negative or
+	// fractional value is refused instead of silently truncated.
+	var scheduleWeight *int
+	hasScheduleWeight := false
+	if sw, present := rawBody["scheduleWeight"]; present {
+		hasScheduleWeight = true
+		switch v := sw.(type) {
+		case nil:
+		case string:
+			if strings.TrimSpace(v) != "" {
+				handlerutil.WriteJSONError(w, http.StatusBadRequest, "scheduleWeight must be a non-negative integer or null")
+				return
+			}
+		case float64:
+			if v < 0 || v != math.Trunc(v) {
+				handlerutil.WriteJSONError(w, http.StatusBadRequest, "scheduleWeight must be a non-negative integer or null")
+				return
+			}
+			w := int(v)
+			scheduleWeight = &w
+		default:
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "scheduleWeight must be a non-negative integer or null")
+			return
+		}
+	}
+
 	// Upstream normalizeProxyPoolUpdate: null/""/"__none__" unbinds, anything
 	// else must reference an existing pool.
 	proxyPoolID := ""
@@ -923,7 +952,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	}
 
 	// Fast path: if only updating active status
-	if hasIsActive && !hasName && !hasPriority && !hasData && !hasPSD && !hasAssignedModel && !hasProxyPool && !hasAPIKey {
+	if hasIsActive && !hasName && !hasPriority && !hasData && !hasPSD && !hasAssignedModel && !hasProxyPool && !hasAPIKey && !hasScheduleWeight {
 		// Write-ahead audit with the state the toggle came from.
 		h.recordAudit(r, AuditActionUpdateConnection, id,
 			connectionAuditState(existing), map[string]any{"isActive": a})
@@ -955,7 +984,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	}
 
 	dataStr := existing.Data
-	if hasData || hasPSD || hasAssignedModel || hasProxyPool || hasAPIKey {
+	if hasData || hasPSD || hasAssignedModel || hasProxyPool || hasAPIKey || hasScheduleWeight {
 		dataMap := make(map[string]any)
 		if existing.Data != "" {
 			_ = json.Unmarshal([]byte(existing.Data), &dataMap)
@@ -1023,6 +1052,14 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 				dataMap["assignedModel"] = am
 			} else if rawBody["assignedModel"] == nil {
 				delete(dataMap, "assignedModel")
+			}
+		}
+
+		if hasScheduleWeight {
+			if scheduleWeight == nil {
+				delete(dataMap, "scheduleWeight")
+			} else {
+				dataMap["scheduleWeight"] = *scheduleWeight
 			}
 		}
 

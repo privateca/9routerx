@@ -60,7 +60,7 @@ func (s *geminiWebSession) batchPayload(ctx context.Context, rpcID, payload stri
 	if err != nil {
 		return nil, fmt.Errorf("gemini-web: call %s: %w", rpcID, err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return nil, &geminiWebUpstreamStatus{Status: response.StatusCode, Operation: rpcID}
 	}

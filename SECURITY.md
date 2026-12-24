@@ -66,6 +66,10 @@ the latest stable release.
 - The updater only fetches from `https://raw.githubusercontent.com/yanstd888/9routerx/main/version.json`
   and GitHub Releases for `yanstd888/9routerx` — report any other URL in a
   running binary as suspicious.
+- Opencode free-tier lanes replay refused requests over a **direct egress,
+  bypassing any assigned proxy** (`forwardOpencodeRequestDirect`, deliberate
+  free-tier replay). Operator egress assignment, proxy logging and egress IP
+  policy do not apply to those replays.
 
 Full hardening guidance: [`README.md`](README.md#security-and-privacy)
 (auth and remote access) and [`ARCHITECTURE.md`](ARCHITECTURE.md) (proxy

@@ -63,7 +63,7 @@ func (h *MediaHandler) HandleTestModel(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSON(w, http.StatusBadRequest, testModelResult{Error: "failed to read body"})
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	if len(body) > probeRequestLimit {
 		handlerutil.WriteJSON(w, http.StatusRequestEntityTooLarge, testModelResult{Error: "request body too large"})
 		return

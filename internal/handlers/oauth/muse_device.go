@@ -94,19 +94,19 @@ func museStart(ctx context.Context) (map[string]any, error) {
 		"Content-Type": "application/x-www-form-urlencoded",
 	}))
 	if err != nil {
-		return nil, fmt.Errorf("Muse Code device code request failed: %w", err)
+		return nil, fmt.Errorf("muse code device code request failed: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("Muse Code device code request failed: status %d", status)
+		return nil, fmt.Errorf("muse code device code request failed: status %d", status)
 	}
 	if strVal(data, "device_code") == "" {
-		return nil, fmt.Errorf("Muse Code device code response missing device_code")
+		return nil, fmt.Errorf("muse code device code response missing device_code")
 	}
 	if strVal(data, "user_code") == "" {
-		return nil, fmt.Errorf("Muse Code device code response missing user_code")
+		return nil, fmt.Errorf("muse code device code response missing user_code")
 	}
 	if strVal(data, "verification_uri") == "" {
-		return nil, fmt.Errorf("Muse Code device code response missing verification_uri")
+		return nil, fmt.Errorf("muse code device code response missing verification_uri")
 	}
 	data["session"] = map[string]any{}
 	return data, nil
@@ -175,11 +175,11 @@ func musePoll(ctx context.Context, code string) (deviceTokens, error) {
 				// devicePoll maps any "*pending*" message to the pending
 				// status, so the modal keeps polling with the same device
 				// code and the next poll retries only the mint.
-				return t, fmt.Errorf("mint_pending: Muse key mint failed (try %d/%d): %v",
+				return t, fmt.Errorf("mint_pending: Muse key mint failed (try %d/%d): %w",
 					pm.mintTries, musePendingMintMaxTries, err)
 			}
 			musePendingMints.Delete(code)
-			return t, fmt.Errorf("Muse Code key mint failed after %d tries: %w — please try logging in again", pm.mintTries, err)
+			return t, fmt.Errorf("muse code key mint failed after %d tries: %w — please try logging in again", pm.mintTries, err)
 		}
 		return t, err
 	}
@@ -187,7 +187,7 @@ func musePoll(ctx context.Context, code string) (deviceTokens, error) {
 
 	apiKey := strVal(key, "api_key")
 	if apiKey == "" {
-		return t, fmt.Errorf("Muse Code key mint returned no api_key")
+		return t, fmt.Errorf("muse code key mint returned no api_key")
 	}
 	// The stored credential is the minted Model API key, not the Meta account
 	// token; the account token is kept so a future re-mint needs no new login.
@@ -227,7 +227,7 @@ func museMintKey(ctx context.Context, accessToken string) (map[string]any, error
 		var err error
 		data, status, err = postJSON(ctx, museKeyURL, map[string]any{"onboard": true}, headers)
 		if err != nil {
-			return nil, fmt.Errorf("Muse Code key mint failed (%w): %v", errMuseMintTransient, err)
+			return nil, fmt.Errorf("muse code key mint failed (%w): %w", errMuseMintTransient, err)
 		}
 		if status < 500 && status != http.StatusTooManyRequests {
 			break
@@ -238,16 +238,16 @@ func museMintKey(ctx context.Context, accessToken string) (map[string]any, error
 		time.Sleep(museMintBackoff * time.Duration(attempt+1))
 	}
 	if status != http.StatusOK {
-		err := fmt.Errorf("Muse Code key mint failed: status %d %s", status, museKeyErrorText(data))
+		err := fmt.Errorf("muse code key mint failed: status %d %s", status, museKeyErrorText(data))
 		if status == http.StatusTooManyRequests || status >= 500 {
-			return nil, fmt.Errorf("%w: %v", errMuseMintTransient, err)
+			return nil, fmt.Errorf("%w: %w", errMuseMintTransient, err)
 		}
 		return nil, err
 	}
 	// Meta's envelope distinguishes "subscription not activated" from "no key
 	// because payment is required", and only the second carries a fix-it URL.
 	if inactive, ok := data["is_subs_active"].(bool); ok && !inactive {
-		return nil, fmt.Errorf("Muse Code subscription is inactive — activate it on muse.ai first")
+		return nil, fmt.Errorf("muse code subscription is inactive — activate it on muse.ai first")
 	}
 	if _, needsPayment := data["require_payment"]; needsPayment {
 		return nil, fmt.Errorf("subscription or pay-as-you-go credit required to mint a Muse Code Model API key — the free chat plan's quota on muse.ai does not apply here%s", museActionURL(data))

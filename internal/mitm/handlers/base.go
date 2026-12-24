@@ -81,7 +81,7 @@ func PipeJSON(upstream *http.Response, w http.ResponseWriter) error {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(upstream.StatusCode)
-	w.Write(body)
+	_, _ = w.Write(body)
 	return nil
 }
 

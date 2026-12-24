@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"9routerx/proxy/internal/auth"
@@ -34,6 +35,10 @@ type Manager struct {
 	stopCh chan struct{}
 	doneCh chan struct{}
 	mu     sync.Mutex
+	// seq disambiguates backups taken in the same instant (a frozen test
+	// clock, or a coarse system clock), so the name is unique even when the
+	// nanosecond part is equal (F-08).
+	seq atomic.Uint64
 }
 
 // NewManager creates a backup manager for the given repository.
@@ -94,13 +99,21 @@ func (m *Manager) CreateBackup(ctx context.Context, jsonExporter func(context.Co
 
 	now := m.now().UTC()
 	stamp := now.Format("2006-01-02-150405")
-	sqliteFile := filepath.Join(dir, fmt.Sprintf("backup-%s.sqlite", stamp))
+	// F-08: the second-resolution stamp collided when a manual and a scheduled
+	// backup landed in the same second (VACUUM INTO refuses an existing target
+	// and the JSON was overwritten). A nanosecond suffix keeps the name
+	// sortable and unique.
+	base := fmt.Sprintf("backup-%s-%09d-%d", stamp, now.Nanosecond(), m.seq.Add(1))
+	sqliteFile := filepath.Join(dir, base+".sqlite")
 
 	if err := m.repo.VacuumInto(ctx, sqliteFile); err != nil {
+		// F-08: a failed attempt records LastAttemptAt only — LastSuccessAt /
+		// LastBackupAt keep the last real snapshot, and the scheduler retries
+		// instead of waiting a full interval from the failure.
 		status := db.AutoBackupStatus{
-			LastBackupAt: now.Format(time.RFC3339),
-			LastStatus:   "error",
-			LastError:    err.Error(),
+			LastAttemptAt: now.Format(time.RFC3339),
+			LastStatus:    "error",
+			LastError:     err.Error(),
 		}
 		if stErr := m.repo.SetAutoBackupStatus(ctx, status); stErr != nil {
 			log.Warn("backup", "write auto-backup status failed", "error", stErr)
@@ -115,14 +128,21 @@ func (m *Manager) CreateBackup(ctx context.Context, jsonExporter func(context.Co
 	totalBytes := fi.Size()
 
 	var jsonFile string
+	jsonErr := ""
 	if jsonExporter != nil {
 		jsonData, expErr := jsonExporter(ctx)
-		if expErr == nil && len(jsonData) > 0 {
-			jsonFile = filepath.Join(dir, fmt.Sprintf("backup-%s.json", stamp))
-			if err := os.WriteFile(jsonFile, jsonData, 0600); err == nil {
-				if jfi, sErr := os.Stat(jsonFile); sErr == nil {
-					totalBytes += jfi.Size()
-				}
+		switch {
+		case expErr != nil:
+			jsonErr = "json export failed: " + expErr.Error()
+		case len(jsonData) == 0:
+			jsonErr = "json export returned no data"
+		default:
+			jsonFile = filepath.Join(dir, base+".json")
+			if werr := os.WriteFile(jsonFile, jsonData, 0600); werr != nil {
+				jsonErr = "write json backup: " + werr.Error()
+				jsonFile = ""
+			} else if jfi, sErr := os.Stat(jsonFile); sErr == nil {
+				totalBytes += jfi.Size()
 			}
 		}
 	}
@@ -130,13 +150,21 @@ func (m *Manager) CreateBackup(ctx context.Context, jsonExporter func(context.Co
 	// Rotate backups exceeding retention limit
 	m.rotateBackups(dir, cfg.Retention)
 
-	// Update status
+	// Update status. F-08: a JSON exporter failure no longer reports a clean
+	// success — the durable SQLite snapshot exists, so the status is "partial"
+	// with the JSON error attached.
 	status := db.AutoBackupStatus{
 		LastBackupAt:    now.Format(time.RFC3339),
+		LastAttemptAt:   now.Format(time.RFC3339),
+		LastSuccessAt:   now.Format(time.RFC3339),
 		LastBackupFile:  filepath.Base(sqliteFile),
 		LastBackupBytes: totalBytes,
 		LastStatus:      "success",
 		LastError:       "",
+	}
+	if jsonErr != "" {
+		status.LastStatus = "partial"
+		status.LastError = jsonErr
 	}
 	if stErr := m.repo.SetAutoBackupStatus(ctx, status); stErr != nil {
 		log.Warn("backup", "write auto-backup status failed", "error", stErr)
@@ -234,30 +262,6 @@ func (m *Manager) ListBackups(customDir string) ([]BackupItem, error) {
 	return items, nil
 }
 
-// Start launches a periodic auto-backup scheduler checking hourly.
-func (m *Manager) Start(jsonExporter func(context.Context) ([]byte, error)) {
-	go func() {
-		defer close(m.doneCh)
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-m.stopCh:
-				return
-			case <-ticker.C:
-				m.tick(jsonExporter)
-			}
-		}
-	}()
-}
-
-// Stop terminates the backup manager scheduler.
-func (m *Manager) Stop() {
-	close(m.stopCh)
-	<-m.doneCh
-}
-
 // StartOnContext is Start bound to a shutdown context: the ticker exits when
 // the context does, so a caller that owns no Stop() hook — the boot path's
 // scheduler helpers — still terminates the goroutine cleanly. Reaching the
@@ -292,8 +296,15 @@ func (m *Manager) tick(jsonExporter func(context.Context) ([]byte, error)) {
 	interval := time.Duration(cfg.IntervalHours) * time.Hour
 	now := m.now().UTC()
 
-	if status.LastBackupAt != "" {
-		if last, err := time.Parse(time.RFC3339, status.LastBackupAt); err == nil {
+	// F-08: schedule from the last SUCCESS. A failed attempt records only
+	// LastAttemptAt, so the next hourly tick retries instead of waiting a full
+	// interval; legacy status rows only carry lastBackupAt.
+	lastSuccess := status.LastSuccessAt
+	if lastSuccess == "" && status.LastStatus == "success" {
+		lastSuccess = status.LastBackupAt
+	}
+	if lastSuccess != "" {
+		if last, err := time.Parse(time.RFC3339, lastSuccess); err == nil {
 			if now.Sub(last) < interval {
 				return
 			}

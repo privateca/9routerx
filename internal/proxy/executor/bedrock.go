@@ -35,7 +35,7 @@ func ForwardBedrock(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardBedrock: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	forwardUpstreamResponseHeaders(w, resp.Header)
 
@@ -221,7 +221,7 @@ func bedrockChunkFinished(inner []byte) bool {
 func handleBedrockClaudeStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	pr, pw := io.Pipe()
 	go func() {
-		defer pw.Close()
+		defer func() { _ = pw.Close() }()
 		// D3-FA-3: recover from panics in bedrockStreamToSSE. Without this,
 		// a panic in the stream transform hangs the pipe reader permanently
 		// and leaks the goroutine.
@@ -240,7 +240,7 @@ func handleBedrockClaudeStream(w http.ResponseWriter, req *Request, upstream io.
 func handleBedrockOpenAIStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	pr, pw := io.Pipe()
 	go func() {
-		defer pw.Close()
+		defer func() { _ = pw.Close() }()
 		// D3-FA-3: recover from panics in bedrockStreamToSSE (same as Claude path).
 		defer func() {
 			if r := recover(); r != nil {

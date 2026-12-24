@@ -74,7 +74,7 @@ func (r *Repo) ListDashboardTokens(ctx context.Context) ([]*models.DashboardToke
 	if err != nil {
 		return nil, fmt.Errorf("list dashboard tokens: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []*models.DashboardToken{}
 	for rows.Next() {
 		t := &models.DashboardToken{}

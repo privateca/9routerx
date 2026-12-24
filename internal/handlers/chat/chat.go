@@ -57,7 +57,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var reqBody struct {
 		Model  string `json:"model"`
@@ -152,7 +152,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 				w.Header().Set("X-Cache", "HIT")
 				w.Header().Set("X-Semantic-Similarity", fmt.Sprintf("%.4f", score))
 				w.WriteHeader(http.StatusOK)
-				w.Write(entry.ResponseBody)
+				_, _ = w.Write(entry.ResponseBody)
 				log.Info("chat", "semantic cache hit", "model", reqBody.Model, "similarity", fmt.Sprintf("%.4f", score))
 				return
 			}
@@ -374,7 +374,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	// N6 PII vault: the raw Claude-format body is tokenized before parsing so
 	// everything downstream — the parsed map, the serialized upstream body,
@@ -1102,11 +1102,11 @@ func (h *ChatHandler) HandleAudioVoices(w http.ResponseWriter, r *http.Request) 
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 }
 
 // HandleCountTokens estimates Anthropic-format token count.
@@ -1117,7 +1117,7 @@ func (h *ChatHandler) HandleCountTokens(w http.ResponseWriter, r *http.Request) 
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	inputTokens := estimateAnthropicTokens(body)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1273,7 +1273,7 @@ func (h *ChatHandler) HandleResponsesCompact(w http.ResponseWriter, r *http.Requ
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -1301,7 +1301,7 @@ func (h *ChatHandler) HandleOllamaChat(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	// Ollama request format is close to OpenAI — forward to chat completions.
 	newReq, _ := http.NewRequestWithContext(r.Context(), "POST", "/v1/chat/completions", bytes.NewReader(body))

@@ -30,7 +30,7 @@ func (r *Repo) ListWebhookTargets(ctx context.Context) ([]WebhookTarget, error) 
 	if err != nil {
 		return nil, fmt.Errorf("list webhook targets: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	targets := make([]WebhookTarget, 0)
 	for rows.Next() {

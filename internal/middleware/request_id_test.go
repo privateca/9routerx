@@ -52,6 +52,7 @@ func TestGetRequestID_EdgeCases(t *testing.T) {
 	if got := GetRequestID(nil); got != "" {
 		t.Errorf("GetRequestID(nil) = %q, want empty", got)
 	}
+	//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 	if got := GetRequestIDFromContext(nil); got != "" {
 		t.Errorf("GetRequestIDFromContext(nil) = %q, want empty", got)
 	}

@@ -49,7 +49,7 @@ func newResponsesBridge(ctx context.Context, hw *internalproxy.HeartbeatWriter, 
 				if metrics.TTFT == 0 {
 					metrics.TTFT = time.Since(start).Milliseconds()
 				}
-				metrics.ResponseBuf.Write(frame)
+				_, _ = metrics.ResponseBuf.Write(frame)
 			}
 			if _, err := hw.Write(frame); err != nil {
 				return err
@@ -77,7 +77,7 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var reqBody struct {
 		Model  string `json:"model"`
@@ -266,7 +266,7 @@ func (h *ChatHandler) handleResponsesSingleModel(ctx context.Context, w http.Res
 		}
 		cw.Header().Set("Content-Type", "application/json")
 		cw.WriteHeader(ue.StatusCode)
-		cw.Write(ue.Body)
+		_, _ = cw.Write(ue.Body)
 		return
 	}
 	handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))

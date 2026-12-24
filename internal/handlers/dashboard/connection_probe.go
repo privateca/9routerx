@@ -121,7 +121,7 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 	resp, err := client.Do(req)
 	if isProxyFailure(err, resp) {
 		if resp != nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		var directReader io.Reader
 		if len(body) > 0 {
@@ -138,7 +138,7 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode, out, err
 }
@@ -474,11 +474,11 @@ func probeProxyURL(ctx context.Context, proxyURLStr string) error {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("Proxy test failed: %s", err.Error())
+		return fmt.Errorf("proxy test failed: %s", err.Error())
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("Proxy test failed with status %d", resp.StatusCode)
+		return fmt.Errorf("proxy test failed with status %d", resp.StatusCode)
 	}
 	return nil
 }
@@ -812,7 +812,7 @@ func isClineWorkOSJWT(token string) bool {
 	}
 	for i := 0; i < dot; i++ {
 		c := token[i]
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
 			return false
 		}
 	}
@@ -844,7 +844,7 @@ func (h *DashboardHandler) probeFreebuff(ctx context.Context, conn *models.Provi
 	if err != nil {
 		return probeOutcome{message: fmt.Sprintf("connection failed: %v", err)}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound {
 		return probeOutcome{valid: true}

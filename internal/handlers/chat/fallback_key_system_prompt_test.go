@@ -45,7 +45,7 @@ func TestApplyTokenSaversPerKeySystemPrompt(t *testing.T) {
 		if head < 0 || key < 0 || tail < 0 {
 			t.Fatalf("body = %s, want all three prompt parts", s)
 		}
-		if !(head < tail && tail < key) {
+		if head >= tail || tail >= key {
 			// "Global dulu": the operator's global prompt completes first —
 			// prefix then suffix — and the key's own prompt appends after it,
 			// exactly the order the injection chain runs in.

@@ -11,8 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -63,6 +66,50 @@ var authSettingKeys = []string{
 	"requireLogin", "authMode", "ssoType", "totp",
 	"oidcIssuerUrl", "oidcClientId", "oidcClientSecret",
 	"samlEntryPoint", "samlCert",
+	// AZ-02: the password-change path (newPassword/currentPassword) is the
+	// other way to take over the dashboard from a write token; it is admin-only
+	// exactly like the auth keys above.
+	"newPassword", "currentPassword",
+	// Session-revival and host-trust switches (M-01): reviving revoked
+	// sessions, opening provider URLs to the LAN, and the tunnel credentials.
+	"sessionRevokedBefore", "allowPrivateProviderURLs",
+	"tunnelToken", "tunnelCfApiToken", "tailscaleAuthKey", "proxyUrl",
+}
+
+// scopedWriteSettingKeys is the allowlist of settings a non-admin dashboard
+// access token (write scope) may change (M-01). Everything else — including
+// keys added later — is admin-only by default, so a forgotten entry fails
+// closed instead of granting a write token control of the host.
+var scopedWriteSettingKeys = map[string]bool{
+	"fallbackStrategy": true, "stickyRoundRobinLimit": true, "forceFallback": true,
+	"comboStrategy": true, "comboStickyRoundRobinLimit": true, "comboStrategies": true,
+	"comboCapabilityGrouping": true, "providerStrategies": true, "providerThinking": true,
+	"providerOverrides": true, "capacityAdapter": true,
+	"rtkEnabled": true, "rtkMode": true, "rtkIntensity": true, "rtkMaxLines": true,
+	"rtkMaxChars": true, "rtkDeduplicate": true, "rtkCategories": true, "rtkFilters": true,
+	"rtkRawRetention": true,
+	"cavemanEnabled":  true, "cavemanMode": true, "cavemanLevel": true,
+	"cavemanAutoClarity": true, "cavemanLanguage": true, "cavemanInputMode": true,
+	"cavemanPreserveKeywords": true,
+	"ponytailEnabled":         true, "ponytailLevel": true, "adhdEnabled": true, "adhdLevel": true,
+	"antislopLevel":   true,
+	"headroomEnabled": true, "headroomUrl": true, "headroomCodeAware": true,
+	"headroomKompress": true, "headroomTimeoutMs": true,
+	"semanticCacheEnabled": true, "semanticCacheTTL": true, "semanticCacheMaxEntries": true,
+	"enableObservability": true, "observabilityMode": true, "retentionDays": true,
+	"maxRequestRecords": true, "usageHistoryRetentionDays": true,
+	"displayCurrency": true, "navVisibility": true, "hiddenModels": true,
+	"watermarkEnabled": true, "watermarkText": true,
+	"systemPromptEnabled": true, "systemPromptPrefix": true, "systemPromptSuffix": true,
+	"defaultRpm": true, "defaultTpm": true, "defaultConcurrency": true,
+	"rateWindowSeconds":      true,
+	"providerMaxConcurrency": true, "providerMaxQueue": true,
+	"quotaWaitEnabled": true, "quotaWaitMaxSeconds": true,
+	"contextWindowFallbackEnabled": true, "weightedCredentialScheduling": true,
+	"reversibleCompaction": true, "seatAttemptBudgetMs": true, "statuslineEnabled": true,
+	"uptimeKumaEnabled": true, "uptimeKumaPushUrl": true, "uptimeKumaInterval": true,
+	"proxyHarvestEnabled": true, "proxyHarvestTarget": true, "proxyHarvestLoopMinutes": true,
+	"freemilkEnabled": true, "webExecMaxReqPerMin": true,
 }
 
 // callerMayWriteAuthSettings reports whether the request may change
@@ -83,6 +130,22 @@ func writePlainError(w http.ResponseWriter, status int, message string) {
 // server (Next strips password + oidcClientSecret from GET /api/settings).
 var secretSettingKeys = []string{"password", "oidcClientSecret", "jwtSecret"}
 
+// exportSecretSettingKeys are stripped from the JSON export only (M-03): the
+// TOTP enrollment (secret + backup-code hashes) is 2FA material, and the
+// tunnel / Cloudflare / Tailscale credentials are host credentials a config
+// export must not carry. GET /api/settings keeps its own sanitiser for them.
+var exportSecretSettingKeys = []string{"totp", "tunnelToken", "tunnelCfApiToken", "tailscaleAuthKey"}
+
+// importFormatVersion is the export payload format this build reads.
+const importFormatVersion = 1
+
+// importSectionKeys are the sections an export payload can carry. A payload
+// with none of them is not a 9RouterX export and is refused before any wipe.
+var importSectionKeys = []string{
+	"settings", "providerConnections", "providerNodes", "proxyPools", "apiKeys",
+	"combos", "modelAliases", "customModels", "mitmAlias", "pricing", "connectionSecrets",
+}
+
 // HandleGetSettings handles GET /api/settings.
 // Reads raw settings data map minus secret keys, mirroring the Next dashboard.
 func (h *DashboardHandler) HandleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +165,7 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var updates map[string]any
 	if err := json.Unmarshal(body, &updates); err != nil {
@@ -119,6 +182,18 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		for _, key := range authSettingKeys {
 			if _, ok := updates[key]; ok {
 				handlerutil.WriteJSONErrorCode(w, http.StatusForbidden, "forbidden", "Admin scope required to change "+key)
+				return
+			}
+		}
+	}
+
+	// M-01: a scoped access token writes only allowlisted operator settings;
+	// anything else is admin-only by default. Sessions, the CLI token and the
+	// open-install caller carry no access token and are untouched.
+	if scope, ok := middleware.AccessTokenScope(h.Repo, r); ok && scope != db.DashboardTokenScopeAdmin {
+		for key := range updates {
+			if !scopedWriteSettingKeys[key] {
+				handlerutil.WriteJSONErrorCode(w, http.StatusForbidden, "forbidden", "Token scope does not allow changing setting "+key)
 				return
 			}
 		}
@@ -212,6 +287,26 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		chat.InvalidateHiddenModelsCache()
 	}
 
+	// Watermark footer: drop the cached snapshot so a text/toggle change is
+	// live on the next chat-completion response (the 5s TTL would otherwise
+	// serve the old footer).
+	if _, touched := updates["watermarkEnabled"]; touched {
+		middleware.InvalidateWatermark()
+	}
+	if _, touched := updates["watermarkText"]; touched {
+		middleware.InvalidateWatermark()
+	}
+
+	// Provider admission gate: the live controller keeps the bounds it was
+	// built with, so a concurrency/queue change is pushed to it here rather
+	// than waiting for a restart.
+	if _, touched := updates["providerMaxConcurrency"]; touched {
+		h.applyAdmissionSettings()
+	}
+	if _, touched := updates["providerMaxQueue"]; touched {
+		h.applyAdmissionSettings()
+	}
+
 	// "Check updates" is live, not next-boot: the engine's runtime flag flips
 	// here (updater.SetCheckEnabled) so a ticker already sleeping on a 6h tick
 	// honors the toggle without a restart. Boot reads the same flag from the
@@ -276,7 +371,7 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var payload map[string]any
 
@@ -302,7 +397,7 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 					continue
 				}
 				jsonBytes, _ = io.ReadAll(io.LimitReader(rc, maxImportJSONBytes+1))
-				rc.Close()
+				_ = rc.Close()
 				break
 			}
 		}
@@ -331,11 +426,34 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if err := validateImportPayload(payload); err != nil {
+		writePlainError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateImportRows(payload); err != nil {
+		writePlainError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	dryRun := isDryRun(r)
+	// F-04: a real import takes a VACUUM INTO snapshot first and reports the
+	// path, so a wrong file is recoverable even after the wipe commits.
+	snapshot := ""
+	if !dryRun {
+		snap, snapErr := h.preImportSnapshot(r.Context())
+		if snapErr != nil {
+			writePlainError(w, http.StatusInternalServerError, "pre-import snapshot failed: "+snapErr.Error())
+			return
+		}
+		snapshot = snap
+	}
 	report, err := h.importDatabase(r.Context(), payload, dryRun)
 	if err != nil {
 		writePlainError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if snapshot != "" {
+		report["snapshot"] = snapshot
 	}
 
 	// upstream re-applies the outbound proxy env here; the Go runtime has no
@@ -415,7 +533,7 @@ func (h *DashboardHandler) HandleProxyTest(w http.ResponseWriter, r *http.Reques
 		Timeout:   timeout,
 	}
 	started := time.Now()
-	req, err := http.NewRequest(http.MethodHead, testURL, nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodHead, testURL, nil)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -427,7 +545,7 @@ func (h *DashboardHandler) HandleProxyTest(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)
 
 	elapsedMs := time.Since(started).Milliseconds()
@@ -458,7 +576,7 @@ func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword 
 	hash, _ := raw["password"].(string)
 	if hash != "" {
 		if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(currentPassword)); err != nil {
-			return errors.New("Invalid current password")
+			return errors.New("invalid current password")
 		}
 	} else {
 		initial := config.LoadConfig().InitialPassword
@@ -466,7 +584,7 @@ func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword 
 			initial = defaultInitialPassword
 		}
 		if currentPassword != "" && currentPassword != initial && currentPassword != defaultInitialPassword {
-			return errors.New("Invalid current password")
+			return errors.New("invalid current password")
 		}
 	}
 
@@ -508,10 +626,11 @@ func trustedRequest(r *http.Request) bool {
 	return auth.ValidCLIToken(r.Header.Get(cliTokenHeader))
 }
 
-// exportAuthorized gates the backup download. A dashboard session is enough on
-// its own, matching every other dashboard read; the re-typed password header and
-// the local CLI token remain valid ways in for a caller that is not carrying a
-// session, and an instance with no password set at all has nothing to protect.
+// exportAuthorized gates the backup download. A dashboard session, the local
+// CLI token, or a re-typed password (step-up) are the only ways in. The old
+// `|| !auth.RequireLogin` branch let anyone who could reach the port download
+// the whole database on a login-off install just by sending a dummy password
+// header (M-02); the export stays locked even when the dashboard itself is open.
 func (h *DashboardHandler) exportAuthorized(r *http.Request) bool {
 	if trustedRequest(r) {
 		return true
@@ -519,7 +638,7 @@ func (h *DashboardHandler) exportAuthorized(r *http.Request) bool {
 	if h.stepUpPasswordAccepted(r, r.Header.Get(passwordHeader)) {
 		return true
 	}
-	return auth.SessionValid(r) || !auth.RequireLogin(h.Repo)
+	return auth.SessionValid(r)
 }
 
 // stepUpPasswordAccepted verifies a re-typed dashboard password on a
@@ -587,6 +706,11 @@ var numericSettingKeys = []string{
 	"semanticCacheTTL", "semanticCacheMaxEntries",
 	"stickyRoundRobinLimit", "comboStickyRoundRobinLimit",
 	"proxyHarvestTarget", "proxyHarvestLoopMinutes",
+	// Operator-facing numeric settings that gained a Settings UI: the
+	// admission bounds, the quota-wait ceiling, the per-attempt seat budget
+	// and the Uptime Kuma heartbeat interval.
+	"providerMaxConcurrency", "providerMaxQueue", "quotaWaitMaxSeconds",
+	"seatAttemptBudgetMs", "uptimeKumaInterval",
 }
 
 func validateNumericSettings(updates map[string]any) error {
@@ -705,6 +829,19 @@ func stripSecretSettings(raw map[string]any) map[string]any {
 	for _, key := range secretSettingKeys {
 		delete(out, key)
 	}
+	for _, key := range exportSecretSettingKeys {
+		delete(out, key)
+	}
+	return out
+}
+
+// settingsSecretKeys is the full list of credential-bearing settings: the
+// ones GET /api/settings strips plus the ones only the export strips. Restore
+// reads the live values of all of them so a stripped key is not deleted.
+func settingsSecretKeys() []string {
+	out := make([]string, 0, len(secretSettingKeys)+len(exportSecretSettingKeys))
+	out = append(out, secretSettingKeys...)
+	out = append(out, exportSecretSettingKeys...)
 	return out
 }
 
@@ -713,7 +850,7 @@ func stripSecretSettings(raw map[string]any) map[string]any {
 // need it because a backup no longer carries these keys.
 func readSettingsSecrets(tx *sql.Tx) (map[string]any, error) {
 	var data string
-	err := tx.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&data)
+	err := tx.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -724,8 +861,8 @@ func readSettingsSecrets(tx *sql.Tx) (map[string]any, error) {
 	if err := json.Unmarshal([]byte(data), &raw); err != nil {
 		return nil, err
 	}
-	secrets := make(map[string]any, len(secretSettingKeys))
-	for _, key := range secretSettingKeys {
+	secrets := make(map[string]any, len(settingsSecretKeys()))
+	for _, key := range settingsSecretKeys() {
 		if v, ok := raw[key]; ok && v != nil {
 			secrets[key] = v
 		}
@@ -862,6 +999,10 @@ func protectExportSlot(h *DashboardHandler, wrapped, ciphertext string) (string,
 // databaseExport is the backup payload shape shared with the Next dashboard so
 // a backup taken on one runtime restores on the other.
 type databaseExport struct {
+	Format              string                   `json:"format"`
+	Version             int                      `json:"version"`
+	Kind                string                   `json:"kind"`
+	Excluded            []string                 `json:"excluded"`
 	Settings            map[string]any           `json:"settings,omitempty"`
 	ProviderConnections []map[string]any         `json:"providerConnections"`
 	ConnectionSecrets   []ConnectionSecretExport `json:"connectionSecrets,omitempty"`
@@ -899,6 +1040,17 @@ func (h *DashboardHandler) exportDatabase(ctx context.Context) (*databaseExport,
 	defer tx.Rollback() //nolint:errcheck // read-only; nothing to salvage
 
 	out := &databaseExport{
+		// F-06 / M-03: the export is a configuration export, not a full
+		// backup — it names itself, its version and what it deliberately
+		// leaves out, so a restore operator knows what the file is.
+		Format:  "9routerx-export",
+		Version: importFormatVersion,
+		Kind:    "config-export",
+		Excluded: []string{
+			"usage history", "dashboard tokens", "plans", "teams", "guardrails",
+			"audit log", "security log", "request details", "sessions", "batches/files",
+			"totp enrollment", "tunnel/cloudflare/tailscale credentials",
+		},
 		ProviderConnections: []map[string]any{},
 		ProviderNodes:       []map[string]any{},
 		ProxyPools:          []map[string]any{},
@@ -1083,7 +1235,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	// Secrets are stripped from the backup, so a restore must not let their
 	// absence delete the live credentials: wiping the settings row without
 	// them would silently reset the dashboard to the default password and
@@ -1094,7 +1246,9 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 	}
 
 	wipes := []string{
-		`DELETE FROM settings`,
+		// F-04: the settings row is NOT wiped up front. When the payload has
+		// no settings section the live row stays as-is; when it has one the
+		// upsert below replaces it (merged with the live secrets).
 		`DELETE FROM providerConnections`,
 		`DELETE FROM providerNodes`,
 		`DELETE FROM proxyPools`,
@@ -1106,7 +1260,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`,
 	}
 	for _, stmt := range wipes {
-		if _, err := tx.Exec(stmt); err != nil {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return nil, err
 		}
 	}
@@ -1129,7 +1283,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, string(b),
 		); err != nil {
 			return nil, err
@@ -1143,7 +1297,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			continue
 		}
 		data := restData(c, "id", "provider", "authType", "name", "email", "priority", "isActive", "createdAt", "updatedAt")
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt)
 			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c["id"], c["provider"], stringDefault(c["authType"], "oauth"), stringDefault(c["name"], nil),
@@ -1175,7 +1329,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		data := restData(n, "id", "type", "name", "createdAt", "updatedAt",
 			"rpmLimit", "tpmLimit", "concurrencyLimit", "tokenQuota", "queueTimeoutMs",
 			"quotaResetId", "contractExpiresAt")
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO providerNodes(id, type, name, data, createdAt, updatedAt,
 			        rpmLimit, tpmLimit, concurrencyLimit, tokenQuota, queueTimeoutMs, quotaResetId,
 			        contractExpiresAt)
@@ -1198,7 +1352,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			continue
 		}
 		data := restData(p, "id", "isActive", "testStatus", "createdAt", "updatedAt")
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
 			p["id"], boolToInt(p["isActive"]), stringDefault(p["testStatus"], "unknown"), data,
 			stringDefault(p["createdAt"], nowISO()), stringDefault(p["updatedAt"], nowISO()),
@@ -1217,7 +1371,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		if keyID == "" {
 			continue
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO apiKeys(id, key, keyHash, lookupHash, keyDisplay, name, machineId, isActive, createdAt,
 			        rateLimitRPM, rateLimitTPM, rateLimitConcurrency, tokenQuota, queueTimeoutMs,
 			        limitMicros, limitTokens, budgetPeriod, alertPct, hardCutoff,
@@ -1268,7 +1422,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 			return nil, err
 		}
 		for _, model := range importAllowlist(k) {
-			if _, err := tx.Exec(
+			if _, err := tx.ExecContext(ctx,
 				`INSERT OR REPLACE INTO api_key_model_access(api_key_id, model, created_at) VALUES(?, ?, ?)`,
 				keyID, model, stringDefault(k["createdAt"], nowISO()),
 			); err != nil {
@@ -1291,7 +1445,7 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 		if err != nil || string(rules) == "null" {
 			rules = []byte("[]")
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(ctx,
 			`INSERT OR REPLACE INTO combos(id, name, kind, models, matchRules, createdAt, updatedAt,
 			        budgetLimitMicros, budgetPeriod)
 			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1412,18 +1566,29 @@ func headerLimitWarnings(payload map[string]any) []any {
 func importReport(payload map[string]any) map[string]any {
 	report := map[string]any{}
 	accesses := map[string]int{}
+	sections := map[string]any{}
 	for _, table := range []string{"providerConnections", "providerNodes", "proxyPools", "apiKeys", "combos"} {
 		items, _ := payload[table].([]any)
-		accepted := 0
+		accepted, skipped, duplicates := 0, 0, 0
+		seen := map[string]bool{}
 		for _, item := range items {
 			row, ok := item.(map[string]any)
 			if !ok {
+				skipped++
 				continue
 			}
-			if table == "apiKeys" {
-				if id, _ := row["id"].(string); id == "" {
-					continue
+			id, _ := row["id"].(string)
+			if table == "apiKeys" && id == "" {
+				skipped++
+				continue
+			}
+			if id != "" {
+				if seen[id] {
+					duplicates++
 				}
+				seen[id] = true
+			}
+			if table == "apiKeys" {
 				models := importAllowlist(row)
 				switch {
 				case len(models) == 0:
@@ -1437,9 +1602,114 @@ func importReport(payload map[string]any) map[string]any {
 			accepted++
 		}
 		report[table] = accepted
+		sections[table] = map[string]int{"accepted": accepted, "skipped": skipped, "duplicates": duplicates}
 	}
 	report["apiKeyAccess"] = accesses
+	report["sections"] = sections
 	return report
+}
+
+// validateImportPayload refuses a payload that is not a 9RouterX export before
+// any wipe runs (F-04): `{}` and any JSON that carries none of the known
+// sections is rejected, and a present format/version marker must match what
+// this build reads. Legacy payloads without a marker are accepted when they
+// carry at least one known section.
+func validateImportPayload(payload map[string]any) error {
+	if len(payload) == 0 {
+		return fmt.Errorf("import payload is empty: refusing to wipe the database")
+	}
+	if rawFormat, present := payload["format"]; present {
+		format, _ := rawFormat.(string)
+		if format != "9routerx-export" {
+			return fmt.Errorf("unsupported export format %q", format)
+		}
+		if rawVersion, ok := payload["version"]; ok {
+			n, err := strictImportInt(rawVersion, "version")
+			if err != nil || n > importFormatVersion {
+				return fmt.Errorf("unsupported export version %v (this build reads up to %d)", rawVersion, importFormatVersion)
+			}
+		}
+	}
+	for _, key := range importSectionKeys {
+		if _, ok := payload[key]; ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("payload carries no recognised 9RouterX export section")
+}
+
+// importLimitIntFields lists the limit/quota columns whose value must be a
+// non-negative integer: a malformed value used to coerce to 0, which means
+// unlimited on every limit column (F-07). They are validated before the wipe
+// and rejected as an error instead.
+var importLimitIntFields = map[string][]string{
+	"providerNodes": {"rpmLimit", "tpmLimit", "concurrencyLimit", "tokenQuota", "queueTimeoutMs", "quotaResetId"},
+	"apiKeys": {"rateLimitRPM", "rateLimitTPM", "rateLimitConcurrency", "tokenQuota", "queueTimeoutMs",
+		"limitMicros", "limitTokens", "alertPct", "usedCount", "quotaResetId",
+		"requestLimit", "usedRequests", "requestResetInterval"},
+	"combos": {"budgetLimitMicros"},
+}
+
+func validateImportRows(payload map[string]any) error {
+	for table, fields := range importLimitIntFields {
+		items, _ := payload[table].([]any)
+		for i, item := range items {
+			row, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, field := range fields {
+				if _, err := strictImportInt(row[field], field); err != nil {
+					id, _ := row["id"].(string)
+					return fmt.Errorf("%s[%d] (id %q): %w", table, i, id, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// strictImportInt parses a non-negative integer field for the import; a
+// negative, fractional, string or otherwise malformed value is an error, not
+// a silent 0.
+func strictImportInt(v any, field string) (int, error) {
+	switch t := v.(type) {
+	case nil:
+		return 0, nil
+	case float64:
+		if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t != math.Trunc(t) {
+			return 0, fmt.Errorf("%s must be a non-negative integer, got %v", field, v)
+		}
+		return int(t), nil
+	case int:
+		if t < 0 {
+			return 0, fmt.Errorf("%s must be a non-negative integer, got %d", field, t)
+		}
+		return t, nil
+	case int64:
+		if t < 0 {
+			return 0, fmt.Errorf("%s must be a non-negative integer, got %d", field, t)
+		}
+		return int(t), nil
+	case string:
+		return 0, fmt.Errorf("%s must be a number, got %q", field, t)
+	default:
+		return 0, fmt.Errorf("%s must be a number, got %T", field, v)
+	}
+}
+
+// preImportSnapshot writes a VACUUM INTO copy of the live database next to the
+// backups and returns its path (F-04).
+func (h *DashboardHandler) preImportSnapshot(ctx context.Context) (string, error) {
+	dir := filepath.Join(config.ResolveDataDir(), "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, fmt.Sprintf("pre-import-%s-%d.sqlite", time.Now().UTC().Format("20060102-150405"), time.Now().UTC().Nanosecond()))
+	if err := h.Repo.VacuumInto(ctx, path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // writeKVPayload restores kv rows for one scope. keyed scopes store a map of
@@ -1455,7 +1725,7 @@ func writeKVPayload(tx *sql.Tx, scope string, value any, keyed bool) error {
 			if err != nil {
 				continue
 			}
-			if _, err := tx.Exec(
+			if _, err := tx.ExecContext(context.Background(),
 				`INSERT OR REPLACE INTO kv(scope, key, value) VALUES(?, ?, ?)`, scope, k, string(b),
 			); err != nil {
 				return err
@@ -1479,7 +1749,7 @@ func writeKVPayload(tx *sql.Tx, scope string, value any, keyed bool) error {
 		if err != nil {
 			continue
 		}
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT OR REPLACE INTO kv(scope, key, value) VALUES(?, ?, ?)`, scope, key, string(b),
 		); err != nil {
 			return err
@@ -1494,7 +1764,7 @@ func loadKVScopes(db queryer, out *databaseExport) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var scope, key, value string
@@ -1522,7 +1792,7 @@ func selectRows(db queryer, query string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	columns, err := rows.Columns()
 	if err != nil {
@@ -1940,4 +2210,14 @@ func applyToolLoopWatchUpdate(updates map[string]any) {
 	if mode, ok := c["pii_vault"].(string); ok {
 		piivault.SetMode(mode)
 	}
+}
+
+// applyAdmissionSettings pushes the stored per-account admission bounds onto
+// the live resilience controller. Nil-safe: handlers built outside a boot (and
+// tests) have no controller.
+func (h *DashboardHandler) applyAdmissionSettings() {
+	if h == nil || h.Resilience == nil {
+		return
+	}
+	h.Resilience.SetSemaphoreOptions(chat.AdmissionOptions(h.Repo))
 }

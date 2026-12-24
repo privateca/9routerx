@@ -202,7 +202,7 @@ func (p *codexProxy) start(appPort string, exchangeFn func(context.Context, stri
 	// port 0 asks the OS for an ephemeral port; the process-wide proxy pins
 	// codexProxyPort because that is the only one OpenAI redirects to.
 	port := p.port
-	ln, err := net.Listen("tcp", net.JoinHostPort(codexProxyHost, strconv.Itoa(port)))
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(codexProxyHost, strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -96,7 +97,7 @@ func TestNormalizeImages(t *testing.T) {
 			for {
 				typeOf := z.Next()
 				if typeOf == htmltoken.ErrorToken {
-					if z.Err() != io.EOF {
+					if !errors.Is(z.Err(), io.EOF) {
 						t.Fatal(z.Err())
 					}
 					break

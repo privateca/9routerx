@@ -156,9 +156,10 @@ func extractEventType(payload string) string {
 			continue
 		}
 		if inStr {
-			if c == '\\' {
+			switch c {
+			case '\\':
 				esc = true
-			} else if c == '"' {
+			case '"':
 				inStr = false
 			}
 			continue

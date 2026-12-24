@@ -684,7 +684,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 		// The name field is the API identity (9RouterX rebrand): a client asking
 		// "what am I talking to" reads it without parsing any other payload.
-		w.Write([]byte(`{"status":"ok","name":"9RouterX"}`))
+		_, _ = w.Write([]byte(`{"status":"ok","name":"9RouterX"}`))
 	})
 	// Version info is public (upstream PUBLIC_API_PATHS): the Sidebar polls
 	// /api/version on every dashboard page including /login, before any
@@ -756,7 +756,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	r.HandleFunc("/api/hello", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if r.Method != http.MethodHead {
-			w.Write([]byte(`{"status":"ok","message":"hello"}`))
+			_, _ = w.Write([]byte(`{"status":"ok","message":"hello"}`))
 		}
 	})
 	// Dashboard login session. status/login/logout/require-login are public so
@@ -812,7 +812,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 				return
 			}
 			w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-			json.MarshalWrite(w, map[string]string{"status": "ok"})
+			_ = json.MarshalWrite(w, map[string]string{"status": "ok"})
 		})
 
 		chatH := chat.NewChatHandler(repo, ts)
@@ -879,9 +879,20 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	// a single indexed read on an already-loaded connection, and buys an
 	// operator an off switch that does not require deleting their policies.
 	guardrailSwitch := guardrails.Switch(func() bool { return repo.GetGuardrailsEnabled() })
+	// Watermark footer settings source (5s TTL cache inside the middleware).
+	// Wired here because SetupRoutes owns the repo; SetSource is idempotent
+	// per-process so repeated setup in tests stays safe.
+	middleware.SetWatermarkSource(func() middleware.WatermarkConfig {
+		enabled, text := repo.GetWatermarkConfig()
+		return middleware.WatermarkConfig{Enabled: enabled, Text: text}
+	})
 	var engineChatH *chat.ChatHandler
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireApiKey(repo))
+		// Watermark footer (r1): wraps every api-key response so the last
+		// chat-completion bytes carry the operator's footer. Outermost so it
+		// sees the final body written by everything below it.
+		r.Use(middleware.Watermark)
 		// serenhope per-key budget gates (port(serenhope)): the daily cost
 		// ceiling and the per-interval request cap. They sit before the rate
 		// limiter, in upstream's validateApiKey order — a key over a budget
@@ -962,12 +973,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		// resolves the id out of the path, so the adapter table stays the only
 		// place a client is described.
 		cliH := media.NewCLIToolHandler(engineChatH)
-		for _, id := range clientconfig.IDs() {
-			// pi has its own handler above (it merges over a previously saved
-			// block); skip it so the two cannot disagree about the same file.
-			if id == "pi" {
-				continue
-			}
+		for _, id := range cliToolLoopIDs() {
 			route := "/api/cli-tools/" + id + "-settings"
 			r.Get(route, cliH.HandleCLIToolGet)
 			r.Post(route, cliH.HandleCLIToolPost)
@@ -977,4 +983,21 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 
 	SetupConsoleLogRoutes(r, repo)
 	return engineChatH
+}
+
+// cliToolLoopIDs returns the clientconfig adapters the generic CLI-tool loop
+// registers. pi and hermes have explicit handlers registered earlier (pi merges
+// over a saved block; hermes is per-profile) — registering them again through
+// the loop shadowed those handlers on the same method+path (AZ-08), so the loop
+// skips them.
+func cliToolLoopIDs() []string {
+	ids := clientconfig.IDs()
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "pi" || id == "hermes" {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
 }

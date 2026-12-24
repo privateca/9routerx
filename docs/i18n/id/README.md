@@ -6,7 +6,7 @@
 
 ## Apa itu 9RouterX?
 
-9RouterX adalah gateway LLM open-source (MIT) yang Anda jalankan sendiri, ditulis dalam Go. Satu proses melayani Chat Completions yang kompatibel dengan OpenAI, Anthropic Messages, Responses API, embeddings, katalog model, dan chat yang kompatibel dengan Ollama di port `20128`, ditambah server MCP dan rute A2A opsional. Registri berisi **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> penyedia AI** bawaan, dan katalog gratis memuat **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). Dashboard Svelte 5 dan database SQLite tertanam di binary yang sama.
+9RouterX adalah gateway LLM open-source (MIT) yang Anda jalankan sendiri, ditulis dalam Go. Satu proses melayani Chat Completions yang kompatibel dengan OpenAI, Anthropic Messages, Responses API, embeddings, katalog model, dan chat yang kompatibel dengan Ollama di port `20128`, ditambah server MCP dan rute A2A opsional. Registri berisi **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> penyedia AI** bawaan, dan katalog gratis memuat **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). Dashboard Svelte 5 dan database SQLite tertanam di binary yang sama.
 
 9RouterX melanjutkan port Go dari [9Router](https://github.com/decolua/9router) dan tetap kompatibel dengan direktori data SQLite-nya. Proyek ini independen, **tidak berafiliasi dengan 9Router, OpenRouter, LiteLLM, maupun OmniRoute**. Anda bertanggung jawab atas ketentuan layanan setiap penyedia.
 
@@ -62,7 +62,7 @@ Buka **Providers** di dashboard lalu tambahkan koneksi: kunci API, OAuth/langgan
 
 ## Katalog Penyedia AI Gratis & Model Tanpa Kunci
 
-Katalog bawaan memuat **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). OpenCode dan endpoint Blackbox tidak butuh login; Antigravity butuh satu kali login Google OAuth (gratis). Tabel lengkap per penyedia ada di bagian [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) di README Inggris.
+Katalog bawaan memuat **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> model gratis** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> di antaranya tanpa kunci). OpenCode dan endpoint Blackbox tidak butuh login; Antigravity butuh satu kali login Google OAuth (gratis). Tabel lengkap per penyedia ada di bagian [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) di README Inggris.
 
 Katalog layanan AI gratis di luar LLM (chat, coding, gambar, video, audio, GPU, kredit, dan lainnya) ada di [awesome-free-ai](https://github.com/yanstd888/awesome-free-ai).
 

@@ -2,6 +2,7 @@
 package dashboard
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -158,7 +159,7 @@ func (h *DashboardHandler) HandleGetBurnRate(w http.ResponseWriter, r *http.Requ
 	}
 	// Budget projections for keys with an armed budget.
 	var budgets []map[string]any
-	rows, err := h.Repo.RawDB().Query(
+	rows, err := h.Repo.RawDB().QueryContext(context.Background(),
 		`SELECT id, COALESCE(dailyCostLimit, 0) FROM apiKeys WHERE dailyCostLimit > 0`)
 	if err == nil {
 		defer func() { _ = rows.Close() }()

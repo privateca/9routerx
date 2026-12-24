@@ -48,7 +48,7 @@ func (h *DashboardHandler) HandlePatchAutoBackup(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var patch struct {
 		Enabled       *bool   `json:"enabled"`
@@ -80,7 +80,11 @@ func (h *DashboardHandler) HandlePatchAutoBackup(w http.ResponseWriter, r *http.
 	if patch.Enabled != nil {
 		cfg.Enabled = *patch.Enabled
 	}
-	if patch.IntervalHours != nil && *patch.IntervalHours > 0 {
+	if patch.IntervalHours != nil {
+		if *patch.IntervalHours < 1 {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "intervalHours must be at least 1")
+			return
+		}
 		cfg.IntervalHours = *patch.IntervalHours
 	}
 	if patch.Retention != nil && *patch.Retention > 0 {
@@ -203,7 +207,7 @@ func (h *DashboardHandler) HandlePostAutoBackup(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		Action string `json:"action"` // "backup", "restore", "delete"

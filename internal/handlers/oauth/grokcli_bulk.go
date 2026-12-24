@@ -2,6 +2,7 @@
 package oauth
 
 import (
+	"context"
 	"encoding/base64"
 	json "encoding/json/v2"
 	"fmt"
@@ -167,7 +168,7 @@ func (h *OAuthHandler) HandleOAuthGrokCliBulkImport(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	items, err := parseGrokCliBulkJSON(body)
 	if err != nil || len(items) == 0 {
@@ -263,7 +264,7 @@ func (h *OAuthHandler) HandleOAuthGrokCliBulkImport(w http.ResponseWriter, r *ht
 		}
 
 		now := currentTimestamp()
-		_, err = h.Repo.RawDB().Exec(
+		_, err = h.Repo.RawDB().ExecContext(context.Background(),
 			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'grok-cli', 'oauth', ?, 1, ?, ?, ?)`,
 			connID, name, string(dataJSON), now, now,
 		)

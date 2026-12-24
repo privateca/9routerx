@@ -147,7 +147,7 @@ func CaptureGeminiDOMState(ctx context.Context, wsURL string) (*GeminiDOMState, 
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	// JavaScript expression to extract window.WIZ_global_data and active model element
 	jsExpr := `(() => {

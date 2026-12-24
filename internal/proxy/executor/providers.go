@@ -68,7 +68,7 @@ func ForwardGrokCLI(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardGrokCLI: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return handleCodexStream(w, req, resp.Body)
 }
 
@@ -116,7 +116,7 @@ func ForwardCodex(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return handleCodexStream(w, req, resp.Body)
 }
 
@@ -254,7 +254,7 @@ func ForwardIflow(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardIflow upstream: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if req.IsStream {
 		return execSSEStream(w, resp.Body, req)
@@ -285,7 +285,7 @@ func ForwardKimchi(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardKimchi: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if req.IsStream {
 		return execSSEStream(w, resp.Body, req)
@@ -315,7 +315,7 @@ func ForwardKiro(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardKiro: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if req.IsStream {
 		return handleKiroStream(w, req, resp.Body)
 	}
@@ -439,7 +439,7 @@ func ForwardAzure(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("upstream request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
@@ -730,7 +730,7 @@ func forwardCommandcodeOnce(ctx context.Context, w http.ResponseWriter, req *Req
 	if err != nil {
 		return fmt.Errorf("upstream request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
@@ -809,7 +809,7 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 		if err != nil {
 			return fmt.Errorf("ForwardOpencode (muse-spark responses): %w", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusOK {
 			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
@@ -818,7 +818,7 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 
 		if req.IsStream {
 			stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, cfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "opencode-responses")
-			defer stallReader.Close()
+			defer func() { _ = stallReader.Close() }()
 			return handleCodexStream(w, req, stallReader)
 		}
 		return handleCodexStream(w, req, resp.Body)
@@ -892,7 +892,7 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardOpencode: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
@@ -1831,7 +1831,7 @@ func forwardOpencodeGoFree(w http.ResponseWriter, req *Request, cleanModel strin
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeGo (free lane): %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
@@ -1960,9 +1960,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 		cfg := *req.Config
 		if !strings.HasSuffix(cfg.BaseURL, "/responses") {
 			baseURL := strings.TrimRight(cfg.BaseURL, "/")
-			if strings.HasSuffix(baseURL, "/chat/completions") {
-				baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
-			}
+			baseURL = strings.TrimSuffix(baseURL, "/chat/completions")
 			cfg.BaseURL = baseURL + "/responses"
 		}
 		headers := make(map[string]string)
@@ -1993,7 +1991,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 		if err != nil {
 			return fmt.Errorf("ForwardOpencodeGo (muse-spark responses): %w", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusOK {
 			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
@@ -2002,7 +2000,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 
 		if req.IsStream {
 			stallReader := proxy.NewStallReaderWithContext(ctx, resp.Body, cfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "opencode-go-responses")
-			defer stallReader.Close()
+			defer func() { _ = stallReader.Close() }()
 			return handleCodexStream(w, req, stallReader)
 		}
 		return handleCodexStream(w, req, resp.Body)
@@ -2013,9 +2011,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 		messagesURL := "https://opencode.ai/zen/go/v1/messages"
 		if req.Config != nil && req.Config.BaseURL != "" && !strings.Contains(req.Config.BaseURL, "opencode.ai") {
 			base := strings.TrimRight(req.Config.BaseURL, "/")
-			if strings.HasSuffix(base, "/chat/completions") {
-				base = strings.TrimSuffix(base, "/chat/completions")
-			}
+			base = strings.TrimSuffix(base, "/chat/completions")
 			messagesURL = base + "/messages"
 		}
 		headers := map[string]string{
@@ -2036,7 +2032,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 		if err != nil {
 			return fmt.Errorf("ForwardOpencodeGo (messages route): %w", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if req.IsStream {
 			return handleClaudeMessagesStream(w, req, resp.Body)
@@ -2095,7 +2091,7 @@ func ForwardOpencodeGo(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardOpencodeGo (default route): %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if req.IsStream {
 		return execSSEStream(w, resp.Body, req)

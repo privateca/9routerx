@@ -130,7 +130,7 @@ func (h *ChatHandler) forwardRequest(
 	if model == "" {
 		model = translator.RequestedModelFromContext(ctx)
 	}
-	resp, err := internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
+	resp, err := internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream) //nolint:bodyclose // closed through bodyCloser below: the stall reader may replace it
 	if err != nil {
 		release()
 		// The generic lane wraps every non-200 answer as an upstreamError, so
@@ -164,7 +164,7 @@ func (h *ChatHandler) forwardRequest(
 	var bodyCloser io.Closer = resp.Body
 	defer func() {
 		if bodyCloser != nil {
-			bodyCloser.Close()
+			_ = bodyCloser.Close()
 		}
 	}()
 
@@ -301,7 +301,7 @@ func (h *ChatHandler) handleClaudeUpstreamStream(ctx context.Context, w http.Res
 			if toolLoopCheck(handlerutil.GetSessionID(ctx), toolLoopAcc.Signature()) == "break" {
 				errFrame := append([]byte("data: "), toolLoopBreakJSON()...)
 				errFrame = append(errFrame, '\n', '\n')
-				metrics.ResponseBuf.Write(errFrame)
+				_, _ = metrics.ResponseBuf.Write(errFrame)
 				_, _ = hw.Write(errFrame)
 				if flusher != nil {
 					flusher.Flush()
@@ -374,7 +374,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	upstream = replayed
 
 	hw := internalproxy.NewHeartbeatWriter(ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := internalproxy.WriteSSEHeaders(hw)
 
 	// Tool-loop watchdog (N2): tool-call deltas are scored as they flow.
@@ -405,7 +405,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 				if toolLoopCheck(handlerutil.GetSessionID(ctx), toolLoopAcc.Signature()) == "break" {
 					errFrame := append([]byte("data: "), toolLoopBreakJSON()...)
 					errFrame = append(errFrame, '\n', '\n')
-					metrics.ResponseBuf.Write(errFrame)
+					_, _ = metrics.ResponseBuf.Write(errFrame)
 					_, _ = hw.Write(errFrame)
 					if flusher != nil {
 						flusher.Flush()
@@ -425,7 +425,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 			}
 			frame := append([]byte("data: "), payload...)
 			frame = append(frame, '\n', '\n')
-			metrics.ResponseBuf.Write(frame)
+			_, _ = metrics.ResponseBuf.Write(frame)
 			_, _ = hw.Write(frame)
 			if flusher != nil {
 				flusher.Flush()
@@ -441,7 +441,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 			if tail := piiDetok.Flush(); len(tail) > 0 {
 				frame := append([]byte("data: "), tail...)
 				frame = append(frame, '\n', '\n')
-				metrics.ResponseBuf.Write(frame)
+				_, _ = metrics.ResponseBuf.Write(frame)
 				_, _ = hw.Write(frame)
 				if flusher != nil {
 					flusher.Flush()
@@ -465,7 +465,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	}
 	defer func() {
 		if endChunk := translator.EnsureStreamClosed(sessionKey); len(endChunk) > 0 {
-			hw.Write(endChunk)
+			_, _ = hw.Write(endChunk)
 			if flusher != nil {
 				flusher.Flush()
 			}
@@ -496,16 +496,16 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		if metrics.TTFT == 0 {
 			metrics.TTFT = time.Since(startTime).Milliseconds()
 		}
-		metrics.ResponseBuf.Write(translated)
-		hw.Write(translated)
+		_, _ = metrics.ResponseBuf.Write(translated)
+		_, _ = hw.Write(translated)
 		if flusher != nil {
 			flusher.Flush()
 		}
 	})
 	if piiDetokT != nil {
 		if tail := piiDetokT.Flush(); len(tail) > 0 {
-			metrics.ResponseBuf.Write(tail)
-			hw.Write(tail)
+			_, _ = metrics.ResponseBuf.Write(tail)
+			_, _ = hw.Write(tail)
 			if flusher != nil {
 				flusher.Flush()
 			}
@@ -520,7 +520,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		if endChunk := translator.EnsureStreamClosed(sessionKey); len(endChunk) > 0 {
 			_, _ = hw.Write(endChunk)
 		}
-		hw.Write([]byte("data: [DONE]\n\n"))
+		_, _ = hw.Write([]byte("data: [DONE]\n\n"))
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -717,7 +717,7 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 	}
 
 	if metrics != nil {
-		metrics.ResponseBuf.Write(body)
+		_, _ = metrics.ResponseBuf.Write(body)
 	}
 
 	// JSON guard (port(serenhope) TASK-2.4): repair malformed markdown fences,
@@ -786,7 +786,7 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write(body)
+		_, _ = w.Write(body)
 		return nil
 	}
 
@@ -811,7 +811,7 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(translated)
+	_, _ = w.Write(translated)
 	return nil
 }
 
@@ -839,7 +839,7 @@ func (h *ChatHandler) respondAsResponses(ctx context.Context, w http.ResponseWri
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(body)
+	_, _ = w.Write(body)
 	return nil
 }
 

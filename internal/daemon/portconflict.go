@@ -59,11 +59,11 @@ func DescribePortConflict(url string) PortConflict {
 		return p
 	}
 	p.Port, _ = strconv.Atoi(port)
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), time.Second)
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		return p
 	}
-	conn.Close()
+	_ = conn.Close()
 	p.Busy = true
 	p.Process, err = listenerProcess(p.Port)
 	if err != nil {
@@ -84,12 +84,16 @@ var fingerprintClient = &http.Client{
 
 func fingerprintGateway(url string) GatewayKind {
 	for _, path := range []string{"/", "/health"} {
-		resp, err := fingerprintClient.Get(strings.TrimSuffix(url, "/") + path)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, strings.TrimSuffix(url, "/")+path, nil)
+		if err != nil {
+			continue
+		}
+		resp, err := fingerprintClient.Do(req)
 		if err != nil {
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		text := strings.ToLower(string(body))
 		if strings.Contains(text, "9routerx") {
 			return GatewayX

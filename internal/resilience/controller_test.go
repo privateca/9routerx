@@ -20,7 +20,7 @@ func TestDefaultControllerEnforcesConcurrencyCap(t *testing.T) {
 	c.Semaphore.Timeout = 50 * time.Millisecond
 
 	var releases []func()
-	for i := 0; i < defaultMaxConcurrency; i++ {
+	for i := 0; i < DefaultMaxConcurrency; i++ {
 		release, ok := c.Reserve(context.Background(), "testprov", "acct", "direct")
 		if !ok {
 			t.Fatalf("Reserve(%d) refused below the cap", i)
@@ -109,4 +109,42 @@ func TestControllerModelLockoutPassthrough(t *testing.T) {
 	if locked, _ := c.ModelLocked("openai", "conn-1", "gpt-4o"); locked {
 		t.Error("ModelLocked() = true after a success, want false")
 	}
+}
+
+// TestDefaultControllerAdmissionBounds pins the shipped gate bounds: the
+// controller carries both the concurrency cap and the queue bound, so an
+// install out of the box no longer refuses bursts at three concurrent
+// requests per account.
+func TestDefaultControllerAdmissionBounds(t *testing.T) {
+	opts := DefaultController().SemaphoreOptions()
+	if opts.MaxConcurrency != DefaultMaxConcurrency {
+		t.Fatalf("MaxConcurrency = %d, want %d", opts.MaxConcurrency, DefaultMaxConcurrency)
+	}
+	if opts.MaxQueueSize != DefaultMaxQueueSize {
+		t.Fatalf("MaxQueueSize = %d, want %d", opts.MaxQueueSize, DefaultMaxQueueSize)
+	}
+}
+
+// TestSetSemaphoreOptionsAppliesLive pins the settings hook: raising the cap
+// on a live controller lets the next request through without rebuilding it.
+func TestSetSemaphoreOptionsAppliesLive(t *testing.T) {
+	ResetSemaphores()
+	t.Cleanup(ResetSemaphores)
+
+	c := NewController(BreakerOptions{}, SemaphoreOptions{MaxConcurrency: 1, Timeout: 50 * time.Millisecond, MaxQueueSize: 1})
+	release, ok := c.Reserve(context.Background(), "livecap", "acct", "direct")
+	if !ok {
+		t.Fatal("Reserve below the cap refused")
+	}
+	if _, ok := c.Reserve(context.Background(), "livecap", "acct", "direct"); ok {
+		t.Fatal("cap 1 allowed a second concurrent request")
+	}
+
+	c.SetSemaphoreOptions(SemaphoreOptions{MaxConcurrency: 2, Timeout: 50 * time.Millisecond, MaxQueueSize: 1})
+	second, ok := c.Reserve(context.Background(), "livecap", "acct", "direct")
+	if !ok {
+		t.Fatal("raised cap did not apply to the live controller")
+	}
+	second()
+	release()
 }

@@ -561,7 +561,7 @@ func qoderHTTPDoer(client *http.Client) QoderDoer {
 		if err != nil {
 			return 0, nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		out, readErr := io.ReadAll(io.LimitReader(resp.Body, qoderMaxCatalogBytes))
 		if readErr != nil {
 			return resp.StatusCode, nil, readErr

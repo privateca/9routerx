@@ -245,7 +245,7 @@ func arenaAUUID() (string, error) {
 // strings; bare lines are raw text deltas. The upstream body ends the turn
 // without a [DONE] marker, so the terminator is emitted when the reader ends.
 func streamArenaAIResponse(w http.ResponseWriter, upstream io.Reader, model string, isStream bool) error {
-	scanner := bufio.NewScanner(upstream)
+	scanner := bufio.NewScanner(cappedStream(upstream))
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	flusher, isFlusher := w.(http.Flusher)

@@ -430,10 +430,10 @@ func miniMaxCodePlanWindows(ctx context.Context, site miniMaxCodeSite, access, g
 	status, _, out, err := usageDo(ctx, http.MethodGet,
 		site.platform+"/v1/api/openplatform/coding_plan/remains", headers, nil)
 	if err != nil {
-		return nil, fmt.Errorf("M Plan: %w", err)
+		return nil, fmt.Errorf("m Plan: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("M Plan: HTTP %d", status)
+		return nil, fmt.Errorf("m Plan: HTTP %d", status)
 	}
 	return parseMiniMaxCodePlanWindows(usageJSON(out))
 }

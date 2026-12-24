@@ -43,11 +43,12 @@ func (h *DashboardHandler) HandleGetSecurityLog(w http.ResponseWriter, r *http.R
 	for _, e := range enriched {
 		counts[e.Level]++
 		classifications[e.Classification]++
-		if e.Type == "login_success" {
+		switch e.Type {
+		case "login_success":
 			logins["success"]++
-		} else if e.Type == "login_failed" {
+		case "login_failed":
 			logins["failed"]++
-		} else if e.Type == "apikey_login_success" {
+		case "apikey_login_success":
 			logins["viaApiKey"]++
 		}
 	}

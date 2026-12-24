@@ -165,9 +165,9 @@ func AssertDispatchURLAllowed(rawURL string, allowLocal bool) error {
 			// this branch, so the hint cannot promise something the setting
 			// would not deliver.
 			if strings.Contains(err.Error(), "internal host") {
-				err = fmt.Errorf("%v %s", err, allowPrivateURLsHint)
+				err = fmt.Errorf("%w %s", err, allowPrivateURLsHint)
 			}
-			return fmt.Errorf("%w: %v", ErrDispatchBlocked, err)
+			return fmt.Errorf("%w: %w", ErrDispatchBlocked, err)
 		}
 	}
 	return nil

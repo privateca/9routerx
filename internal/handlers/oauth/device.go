@@ -80,7 +80,7 @@ func postJSON(ctx context.Context, url string, body any, headers map[string]stri
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, resp.StatusCode, err
@@ -106,7 +106,7 @@ func postForm(ctx context.Context, url string, form url.Values, headers map[stri
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, resp.StatusCode, err
@@ -131,7 +131,7 @@ func getJSON(ctx context.Context, url string, headers map[string]string) (map[st
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, resp.StatusCode, err
@@ -292,7 +292,7 @@ func firstN(s string, n int) string {
 func kilocodeStart(ctx context.Context) (map[string]any, error) {
 	data, status, err := postJSON(ctx, "https://api.kilo.ai/api/device-auth/codes", map[string]string{}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("device auth initiation failed: %v", err)
+		return nil, fmt.Errorf("device auth initiation failed: %w", err)
 	}
 	if status == http.StatusTooManyRequests {
 		return nil, fmt.Errorf("too many pending authorization requests, try again later")
@@ -378,7 +378,7 @@ func grokcliStart(ctx context.Context) (map[string]any, error) {
 	}
 	data, status, err := postForm(ctx, "https://auth.x.ai/oauth2/device/code", form, map[string]string{"User-Agent": grokcliUA})
 	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("grok CLI device code request failed: %v status=%d", err, status)
+		return nil, fmt.Errorf("grok CLI device code request failed: %w status=%d", err, status)
 	}
 	data["session"] = map[string]any{}
 	return data, nil
@@ -417,13 +417,13 @@ func kiroStart(ctx context.Context, region, startURL, authMethod string) (map[st
 		"issuerUrl":  "https://identitycenter.amazonaws.com/ssoins-722374e8c3c8e6c6",
 	}, nil)
 	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("client registration failed: %v status=%d", err, status)
+		return nil, fmt.Errorf("client registration failed: %w status=%d", err, status)
 	}
 	dev, status, err := postJSON(ctx, "https://oidc."+region+".amazonaws.com/device_authorization", map[string]any{
 		"clientId": strVal(reg, "clientId"), "clientSecret": strVal(reg, "clientSecret"), "startUrl": startURL,
 	}, nil)
 	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("device authorization failed: %v status=%d", err, status)
+		return nil, fmt.Errorf("device authorization failed: %w status=%d", err, status)
 	}
 	interval := 5
 	if v, ok := dev["interval"].(float64); ok && v > 0 {
@@ -460,7 +460,7 @@ func kimiStart(ctx context.Context) (map[string]any, error) {
 	form := url.Values{"client_id": {"17e5f671-d194-4dfb-9706-5516cb48c098"}}
 	data, status, err := postForm(ctx, "https://auth.kimi.com/api/oauth/device_authorization", form, kimiHeaders(deviceID))
 	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("device code request failed: %v status=%d", err, status)
+		return nil, fmt.Errorf("device code request failed: %w status=%d", err, status)
 	}
 	data["session"] = map[string]any{"deviceId": deviceID}
 	return data, nil
@@ -486,7 +486,7 @@ func codebuddyStart(ctx context.Context, provider string) (map[string]any, error
 	}
 	data, status, err := postJSON(ctx, base+"/v2/plugin/auth/state?platform="+platform, map[string]string{}, headers)
 	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("CodeBuddy state request failed: %v status=%d", err, status)
+		return nil, fmt.Errorf("CodeBuddy state request failed: %w status=%d", err, status)
 	}
 	var code float64
 	if c, ok := data["code"].(float64); ok {
@@ -696,13 +696,13 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 			// The minted Model API key rotates on every login, so without
 			// this each re-login would pile up another active row for the
 			// same account. Keep only the newest connection active.
-			_, _ = h.Repo.RawDB().Exec(
+			_, _ = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET isActive = 0, updatedAt = ? WHERE provider = ? AND id != ? AND isActive = 1",
 				now, provider, id)
 		}
 		raw, _ := json.Marshal(dataMap)
 		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", id).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", id).Scan(&existing)
 		if err == nil && existing != "" {
 			// Sealing writer: the tokens must never sit in `data` in the clear.
 			if err := h.Repo.ReplaceProviderConnectionPayload(id, name, string(raw)); err != nil {
@@ -971,9 +971,9 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 	req.Header.Set("User-Agent", "Go-http-client/2.0")
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %v", err)
+		return t, fmt.Errorf("poll_failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == 202 || resp.StatusCode == 404 {
 		return t, fmt.Errorf("authorization_pending")
 	}
@@ -1040,9 +1040,9 @@ func kilocodePoll(ctx context.Context, code string) (deviceTokens, error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %v", err)
+		return t, fmt.Errorf("poll_failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case 202:
 		return t, fmt.Errorf("authorization_pending")
@@ -1158,7 +1158,7 @@ func grokcliPoll(ctx context.Context, code string) (deviceTokens, error) {
 	}
 	data, _, err := postForm(ctx, "https://auth.x.ai/oauth2/token", form, map[string]string{"User-Agent": grokcliUA})
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %v", err)
+		return t, fmt.Errorf("poll_failed: %w", err)
 	}
 	if e := strVal(data, "error"); e == "authorization_pending" || e == "slow_down" {
 		if inv, ok := data["interval"].(float64); ok && inv > 0 {
@@ -1186,7 +1186,7 @@ func githubPoll(ctx context.Context, code string) (deviceTokens, error) {
 	var t deviceTokens
 	data, _, err := (githubDeviceFlow{"Iv1.b507a08c87ecfe98", "https://github.com/login/device/code", "https://github.com/login/oauth/access_token", postForm}).poll(ctx, code)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %v", err)
+		return t, fmt.Errorf("poll_failed: %w", err)
 	}
 	if e := strVal(data, "error"); e == "authorization_pending" || e == "slow_down" {
 		if inv, ok := data["interval"].(float64); ok && inv > 0 {
@@ -1234,7 +1234,7 @@ func kiroPoll(ctx context.Context, session map[string]any, code string) (deviceT
 		"deviceCode": code, "grantType": "urn:ietf:params:oauth:grant-type:device_code",
 	}, nil)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %v", err)
+		return t, fmt.Errorf("poll_failed: %w", err)
 	}
 	t.access = strVal(data, "accessToken", "access_token")
 	t.refresh = strVal(data, "refreshToken", "refresh_token")
@@ -1268,7 +1268,7 @@ func kiroProfileArn(ctx context.Context, accessToken string) string {
 	if err != nil {
 		return ""
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var data struct {
 		Profiles []struct {
@@ -1296,7 +1296,7 @@ func kimiPoll(ctx context.Context, session map[string]any, code string) (deviceT
 	}
 	data, _, err := postForm(ctx, "https://auth.kimi.com/api/oauth/token", form, kimiHeaders(deviceID))
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %v", err)
+		return t, fmt.Errorf("poll_failed: %w", err)
 	}
 	if e := strVal(data, "error"); e == "authorization_pending" || e == "slow_down" {
 		return t, errors.New(e)
@@ -1330,9 +1330,9 @@ func codebuddyPoll(ctx context.Context, provider, state string) (deviceTokens, e
 	}
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %v", err)
+		return t, fmt.Errorf("poll_failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return t, fmt.Errorf("request_failed")
 	}

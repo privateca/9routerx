@@ -89,7 +89,7 @@ func refreshKiroAWS(ctx context.Context, client *http.Client, refreshToken, acce
 		// healthy credential.
 		return &TokenResult{AccessToken: accessToken}, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -149,7 +149,7 @@ func refreshKiroSocial(ctx context.Context, client *http.Client, refreshToken, a
 		// Same fail-soft as the AWS branch (upstream decolua/9router#df51ed77).
 		return &TokenResult{AccessToken: accessToken}, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

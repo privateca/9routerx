@@ -203,7 +203,8 @@ func TestAutoFamilyComboID_StableAndSafe(t *testing.T) {
 		t.Errorf("autoFamilyComboID(claude-sonnet) = %q, want %q", got, want)
 	}
 	// Same family must always map to the same id so regeneration upserts.
-	if autoFamilyComboID("gpt-mini") != autoFamilyComboID("gpt-mini") {
+	first, second := autoFamilyComboID("gpt-mini"), autoFamilyComboID("gpt-mini")
+	if first != second {
 		t.Error("autoFamilyComboID is not stable")
 	}
 }

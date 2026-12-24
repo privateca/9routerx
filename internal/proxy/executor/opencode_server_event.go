@@ -5,7 +5,6 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -131,7 +130,7 @@ func (b *opencodeServerBus) run() {
 		b.finish(fmt.Errorf("event stream status %d", resp.StatusCode))
 		return
 	}
-	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 1<<30))
+	scanner := bufio.NewScanner(cappedStream(resp.Body))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	name, data := "", ""
 	for scanner.Scan() {

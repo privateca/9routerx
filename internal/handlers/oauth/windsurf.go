@@ -64,7 +64,7 @@ func windsurfSeatPost(ctx context.Context, baseURL, path string, body any) (map[
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
@@ -118,17 +118,17 @@ func parseWindsurfCallback(raw, expectedState string) (string, error) {
 	}
 	if e := pick("error"); e != "" {
 		if d := pick("error_description"); d != "" {
-			return "", fmt.Errorf("Windsurf auth failed: %s (%s)", e, d)
+			return "", fmt.Errorf("windsurf auth failed: %s (%s)", e, d)
 		}
-		return "", fmt.Errorf("Windsurf auth failed: %s", e)
+		return "", fmt.Errorf("windsurf auth failed: %s", e)
 	}
 	token := pick("access_token", "token")
 	if token == "" {
-		return "", fmt.Errorf("Windsurf callback missing access_token")
+		return "", fmt.Errorf("windsurf callback missing access_token")
 	}
 	if expectedState != "" {
 		if st := pick("state"); st != "" && st != expectedState {
-			return "", fmt.Errorf("Windsurf callback state mismatch")
+			return "", fmt.Errorf("windsurf callback state mismatch")
 		}
 	}
 	return token, nil
@@ -224,14 +224,14 @@ func (h *OAuthHandler) HandleWindsurfExchange(w http.ResponseWriter, r *http.Req
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
 		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 				connName, string(dataBytes), now, connID,
 			)
 		} else {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
 				connID, "windsurf", connName, string(dataBytes), now, now,
 			)

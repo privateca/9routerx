@@ -34,7 +34,7 @@ func parseSemver(v string) semver {
 	if idx := strings.IndexByte(v, '-'); idx != -1 {
 		core, parsed.prerelease = v[:idx], strings.Split(v[idx+1:], ".")
 	}
-	fmt.Sscanf(core, "%d.%d.%d", &parsed.core[0], &parsed.core[1], &parsed.core[2])
+	_, _ = fmt.Sscanf(core, "%d.%d.%d", &parsed.core[0], &parsed.core[1], &parsed.core[2])
 	return parsed
 }
 

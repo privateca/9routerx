@@ -2,8 +2,10 @@
 package executor
 
 import (
+	"9routerx/proxy/internal/constants"
 	stdjson "encoding/json"
 	json "encoding/json/v2"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -159,6 +161,11 @@ func pendingKey(choiceIndex, callIndex int) int { return choiceIndex*10000 + cal
 
 func (w *openCodeExecuteBridgeWriter) Write(p []byte) (int, error) {
 	w.lineBuf += string(p)
+	// EX-02: a peer that never sends a newline would grow the pending line
+	// buffer without bound; cap it at the upstream body ceiling.
+	if len(w.lineBuf) > constants.MaxUpstreamBodyBytes {
+		return 0, fmt.Errorf("opencode bridge line buffer exceeds %d bytes", constants.MaxUpstreamBodyBytes)
+	}
 	for {
 		line, rest, found := cutLine(w.lineBuf)
 		w.lineBuf = rest

@@ -414,6 +414,28 @@ var AntigravityModelSynonyms = map[string]string{
 	"gemini-4-argon-high":   "gemini-4-argon-high",
 	"gemini-4-argon-medium": "gemini-4-argon-medium",
 	"gemini-4-argon-low":    "gemini-4-argon-low",
+	// Gemini 4 Hydrogen/Carbon/Neon: the bare catalog id is the high tier.
+	"gemini-4-hydrogen":        "gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-xhigh":  "gemini-4-hydrogen-xhigh",
+	"gemini-4-hydrogen-high":   "gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-medium": "gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-low":    "gemini-4-hydrogen-low",
+	"gemini-4-carbon":          "gemini-4-carbon-high",
+	"gemini-4-carbon-high":     "gemini-4-carbon-high",
+	"gemini-4-carbon-medium":   "gemini-4-carbon-medium",
+	"gemini-4-carbon-low":      "gemini-4-carbon-low",
+	"gemini-4-neon":            "gemini-4-neon-high",
+	"gemini-4-neon-xhigh":      "gemini-4-neon-xhigh",
+	"gemini-4-neon-high":       "gemini-4-neon-high",
+	"gemini-4-neon-medium":     "gemini-4-neon-medium",
+	"gemini-4-neon-low":        "gemini-4-neon-low",
+	// Gemini Helium dropped the version number: the family id is gemini-helium.
+	"gemini-helium":        "gemini-helium-high",
+	"gemini-helium-xhigh":  "gemini-helium-xhigh",
+	"gemini-helium-high":   "gemini-helium-high",
+	"gemini-helium-medium": "gemini-helium-medium",
+	"gemini-helium-low":    "gemini-helium-low",
+	"gemini-4-helium":      "gemini-helium-high",
 	// Upstream decolua/9router#24034f69 retired the gemini-3.5 family and
 	// gemini-3-flash; the default moved to the 3.8 medium tier.
 	"gemini-default":             "gemini-3.8-flash-medium",
@@ -477,14 +499,38 @@ func NormalizeAntigravityModel(model string) string {
 // shared with the lock and quota paths, which key on a bare model family.
 //
 // Port of open-sse/providers/registry/antigravity.js (upstream
-// decolua/9router#a07ed95b, refreshed by #24034f69). Every value was probed
-// live against daily-cloudcode-pa.googleapis.com on 2026-10-09.
+// decolua/9router#a07ed95b, refreshed by #24034f69). The Argon and Gemini 3.x
+// values were probed live against daily-cloudcode-pa.googleapis.com on
+// 2026-10-09. The Gemini 4 Hydrogen/Carbon/Neon rows mirror that registry, and
+// the Gemini Helium rows follow antigravity.google/docs/models (the CLI accepts
+// gemini-helium-xhigh; the family defaults to High).
 var antigravityUpstreamModelIDs = map[string]string{
 	// Gemini 4 Argon serves one backend id per tier; the bare catalog id is medium tier.
 	"gemini-4-argon":        "gemini-4-argon-medium",
 	"gemini-4-argon-high":   "gemini-4-argon-high",
 	"gemini-4-argon-medium": "gemini-4-argon-medium",
 	"gemini-4-argon-low":    "gemini-4-argon-low",
+	// Gemini 4 Hydrogen/Carbon/Neon: the bare catalog id is the high tier.
+	"gemini-4-hydrogen":        "gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-xhigh":  "gemini-4-hydrogen-xhigh",
+	"gemini-4-hydrogen-high":   "gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-medium": "gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-low":    "gemini-4-hydrogen-low",
+	"gemini-4-carbon":          "gemini-4-carbon-high",
+	"gemini-4-carbon-high":     "gemini-4-carbon-high",
+	"gemini-4-carbon-medium":   "gemini-4-carbon-medium",
+	"gemini-4-carbon-low":      "gemini-4-carbon-low",
+	"gemini-4-neon":            "gemini-4-neon-high",
+	"gemini-4-neon-xhigh":      "gemini-4-neon-xhigh",
+	"gemini-4-neon-high":       "gemini-4-neon-high",
+	"gemini-4-neon-medium":     "gemini-4-neon-medium",
+	"gemini-4-neon-low":        "gemini-4-neon-low",
+	// Gemini Helium dropped the version number: the family id is gemini-helium.
+	"gemini-helium":        "gemini-helium-high",
+	"gemini-helium-xhigh":  "gemini-helium-xhigh",
+	"gemini-helium-high":   "gemini-helium-high",
+	"gemini-helium-medium": "gemini-helium-medium",
+	"gemini-helium-low":    "gemini-helium-low",
 	// The 3.8 family serves one backend id per tier. The bare catalog id is
 	// the medium tier.
 	"gemini-3.8-flash":        "gemini-3.8-flash-medium",

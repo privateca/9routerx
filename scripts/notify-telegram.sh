@@ -19,7 +19,7 @@ set -euo pipefail
 TAG=""
 NOTES_FILE=""
 DRY_RUN=0
-ENTRIES=10
+ENTRIES=12
 
 usage() {
   sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
@@ -74,18 +74,108 @@ urlencode() {
 # and leave a dangling link.
 MAX_LEN=4096
 
-# Headings are the entries: `### fix(chat): …`. Bullets under them are the
-# detail, and Telegram readers get that from the release page. Taking headings
-# only is what keeps a 700-line changelog readable on a phone.
+# The message lists the release's real entries, not just its category
+# headings. The notes are walked as blocks: `## Fixed` / `### Performance`
+# set the category for the bullets under them, a fragment's own title heading
+# (`# perf(chat): …`) is an entry itself, `Verification` and `Notes` blocks
+# are dropped (test commands and meta notes are not what users read on a
+# phone), and a bullet's wrapped continuation lines are folded back onto one
+# line. Every entry carries its category as a short prefix (`[Fixed] …`) and
+# is clipped at 240 characters, so one long bullet cannot eat the message.
 #
-# `# Changelog` is the file title and `## [Unreleased]` / `## [v1.9.11]` are
-# section markers, not entries. Matching `#{3,4}` skips the first two levels,
-# which is why a bare `[Unreleased]` cannot reach the message — it was the one
-# line in the sample output that carried no information at all.
+# When the whole CHANGELOG.md is passed (the --dry-run example in the docs),
+# scanning stops at the second release heading (`## [v1.11.0] - …`), so only
+# the newest release is listed instead of every release since v1.0.
 summarize() {
-  grep -E '^#{3,4} ' "$NOTES_FILE" \
-    | sed -E 's/^#{3,4} //' \
-    | head -"$ENTRIES" || true
+  perl - "$NOTES_FILE" "$ENTRIES" <<'PERL'
+use strict;
+use warnings;
+use utf8;
+binmode STDOUT, ':encoding(UTF-8)';
+
+sub clean {
+  my ($text) = @_;
+  $text =~ s/`//g;
+  $text =~ s/\*\*//g;
+  $text =~ s/\s+/ /g;
+  $text =~ s/^\s+|\s+$//g;
+  return $text;
+}
+
+my ($file, $limit) = @ARGV;
+open my $fh, '<:encoding(UTF-8)', $file or exit 0;
+my @lines = <$fh>;
+close $fh;
+s/\r?\n$// for @lines;
+
+my %categories = map { lc($_) => $_ } qw(Added Changed Fixed Removed Performance Security Deprecated);
+my %ignored = map { lc($_) => 1 } qw(Verification Notes);
+
+my @entries;
+my $category = '';
+my $skip = 0;
+my $i = 0;
+while ($i < @lines) {
+  my $line = $lines[$i];
+  if ($line =~ /^#{1,6}\s+(.+?)\s*$/) {
+    my $title = $1;
+    if (exists $categories{lc $title}) {
+      $category = $categories{lc $title};
+      $skip = 0;
+    } elsif (exists $ignored{lc $title}) {
+      $category = '';
+      $skip = 1;
+    } elsif ($title =~ /^(?:Changelog|\[[^\]]+\])/) {
+      # A release heading (`## [v1.12.0] - 2026-12-23`) marks the start of the
+      # section; a second one means the previous release begins — stop there.
+      $skip = 1;
+      last if @entries;
+    } else {
+      # A fragment's own title (`# perf(chat): …`) is the entry.
+      $skip = 0;
+      $category = '';
+      my $text = clean($title);
+      push @entries, $text if length $text;
+    }
+    $i++;
+    next;
+  }
+  if ($line =~ /^\s*[-*]\s+(.*)$/) {
+    my $text = $1;
+    my $j = $i + 1;
+    while ($j < @lines) {
+      my $cont = $lines[$j];
+      last if $cont !~ /^\s+\S/ || $cont =~ /^\s*(?:[-*]|#)/;
+      (my $trimmed = $cont) =~ s/^\s+|\s+$//g;
+      $text .= ' ' . $trimmed;
+      $j++;
+    }
+    $i = $j;
+    next if $skip;
+    $text = clean($text);
+    next unless length $text;
+    $text = "[$category] $text" if $category ne '';
+    push @entries, $text;
+    next;
+  }
+  $i++;
+}
+
+my $more = 0;
+if ($limit > 0 && @entries > $limit) {
+  $more = @entries - $limit;
+  splice @entries, $limit;
+}
+for my $entry (@entries) {
+  if (length($entry) > 240) {
+    $entry = substr($entry, 0, 240);
+    $entry =~ s/\s+\S*$//;
+    $entry .= '…';
+  }
+  print "• $entry\n";
+}
+print "• … and $more more in the release notes\n" if $more > 0;
+PERL
 }
 
 entries="$(summarize)"

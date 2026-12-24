@@ -143,7 +143,7 @@ func forwardKimiChat(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return fmt.Errorf("ForwardKimi: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := upstreamStatusError(resp); err != nil {
 		return err
 	}
@@ -184,13 +184,13 @@ func forwardKimiResponses(w http.ResponseWriter, req *Request, cleanModel string
 	if err != nil {
 		return fmt.Errorf("ForwardKimi (responses): %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := upstreamStatusError(resp); err != nil {
 		return err
 	}
 	if req.IsStream {
 		stallReader := proxy.NewStallReaderWithContext(reqCtx(req), resp.Body, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "kimi-responses")
-		defer stallReader.Close()
+		defer func() { _ = stallReader.Close() }()
 		return handleCodexStream(w, req, stallReader)
 	}
 	return handleCodexStream(w, req, resp.Body)

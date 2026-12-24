@@ -50,13 +50,24 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			// Snapshot before resolving: a revocation that lands while this
 			// request runs must win over the row it is holding.
 			cacheGen := cache.Generation()
-			apiKeyObj, err := resolveApiKey(repo, lookup, apiKeyString)
-			if err != nil {
-				log.Error("auth", "DB lookup error", "error", err)
-				handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Internal server error")
-				return
+			// Skip the argon2 verify when the lookup cache holds this exact
+			// key (lookup = sha256(plaintext); a cache hit already proves the
+			// plaintext produced this row within the 5s TTL).
+			var apiKeyObj *models.APIKey
+			var err error
+			cacheHit := false
+			if cached, ok := cache.Get(lookup); ok {
+				apiKeyObj = cached.(*models.APIKey)
+				cacheHit = true
+			} else {
+				apiKeyObj, err = resolveApiKey(repo, lookup, apiKeyString)
+				if err != nil {
+					log.Error("auth", "DB lookup error", "error", err)
+					handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Internal server error")
+					return
+				}
 			}
-			if apiKeyObj == nil || !verifyApiKey(apiKeyString, apiKeyObj) {
+			if !cacheHit && (apiKeyObj == nil || !verifyApiKeyFn(apiKeyString, apiKeyObj)) {
 				securitylog.Record(securitylog.Entry{
 					Type:      "apikey_auth_failed",
 					Severity:  "warn",
@@ -112,7 +123,7 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			// a bad key, a disabled key, or an expired contract is never counted
 			// as usage.
 			if apiKeyObj.ID != "" {
-				if uErr := repo.UpdateApiKeyUsage(apiKeyObj.ID); uErr != nil {
+				if uErr := repo.RecordApiKeyUsage(apiKeyObj.ID); uErr != nil {
 					log.Warn("auth", "api key usage update failed", "key", apiKeyObj.ID, "error", uErr)
 				}
 			}
@@ -177,10 +188,11 @@ func resolveUncachedApiKey(repo *db.Repo, lookup, plaintext string) (*models.API
 	return apiKey, nil
 }
 
-// verifyApiKey checks the secret against the row. A row written before issue
+// verifyApiKeyFn checks the secret against the row. A row written before issue
 // #199 carries an argon2id verifier and is confirmed with it; every other row
 // was matched on the plaintext column itself, so there is nothing left to check.
-func verifyApiKey(plaintext string, apiKey *models.APIKey) bool {
+// It is a package variable so tests can observe whether a cache hit skips it.
+var verifyApiKeyFn = func(plaintext string, apiKey *models.APIKey) bool {
 	if apiKey == nil || strings.HasPrefix(plaintext, "\x00argon2id:") || strings.HasPrefix(plaintext, "sxb1-masked:") {
 		return false
 	}

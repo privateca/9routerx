@@ -46,7 +46,7 @@ func (h *DashboardHandler) HandleHarvestProxyPool(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		Proxies  []string `json:"proxies"`
@@ -195,6 +195,7 @@ func probeCandidates(ctx context.Context, h *DashboardHandler, candidates []stri
 	for i := 0; i < harvestProbeWorkers; i++ {
 		wg.Add(1)
 		go func() {
+			defer handlerutil.RecoverWorker("proxy-harvest-probe")
 			defer wg.Done()
 			for candidate := range jobs {
 				ok := probeOneCandidate(workerCtx, h, candidate)

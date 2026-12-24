@@ -1,0 +1,445 @@
+// 9RouterX — watermark footer middleware.
+// Appends an operator-configurable footer to every API-key response body on the
+// three completion lanes:
+//   - /v1/chat/completions: non-streaming JSON gets the footer appended to
+//     choices[0].message.content; streaming responses get one extra delta chunk
+//     immediately before the `data: [DONE]` sentinel.
+//   - /v1/messages (Claude Messages): non-streaming JSON gets the footer
+//     appended to the last text content block; streaming responses get one
+//     extra text content block right before message_delta/message_stop.
+//   - /v1/responses (OpenAI Responses): non-streaming JSON gets the footer
+//     appended to the last output_text part; streaming responses get one extra
+//     response.output_text.delta right before response.output_text.done and
+//     every full-text carrier after it is patched to the same text.
+//
+// A turn that produced no answer text (tool calls only, reasoning only) is
+// never touched: there is no answer to extend.
+package middleware
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// DefaultText is the shipped footer when the operator has not set one.
+	// WatermarkDefaultText is the shipped footer: a three-line community
+	// footer. Kept in sync with db.DefaultSettings/GetWatermarkConfig by
+	// TestWatermarkDefaultMatchesDB.
+	WatermarkDefaultText = "Support & Join our community :\n9RouterX - https://yanstd888.github.io/9routerx/\nTelegram - https://t.me/aiclub_id"
+	// footerPrefix separates the answer from the footer inside content.
+	footerPrefix = "\n\n---\n"
+	// doneSentinel is the OpenAI stream terminator this middleware anchors on.
+	doneSentinel = "data: [DONE]"
+	// cacheTTL bounds how long a settings read is reused on the hot path.
+	cacheTTL = 5 * time.Second
+)
+
+// config is one snapshot of the watermark settings.
+type config struct {
+	Enabled bool
+	Text    string
+}
+
+// Source supplies the current settings; wired to the repo at startup.
+type Source func() config
+
+// WatermarkConfig is the exported snapshot for startup wiring.
+type WatermarkConfig struct {
+	Enabled bool
+	Text    string
+}
+
+var (
+	srcMu    sync.RWMutex
+	src      Source
+	cached   config
+	cachedAt time.Time
+	// gen bumps on every Invalidate/SetSource so a settings read that raced
+	// with a write cannot store its stale snapshot afterwards.
+	gen uint64
+)
+
+// SetSource wires the settings provider once at startup.
+func SetSource(s Source) {
+	srcMu.Lock()
+	defer srcMu.Unlock()
+	src = s
+	cachedAt = time.Time{}
+	gen++
+}
+
+// Invalidate drops the cached snapshot; HandleUpdateSettings calls it after a
+// successful write so a settings change lands on the next request.
+func Invalidate() {
+	srcMu.Lock()
+	defer srcMu.Unlock()
+	cachedAt = time.Time{}
+	gen++
+}
+
+// current resolves the active config: cached within the TTL, re-read after it.
+func current() config {
+	srcMu.RLock()
+	s, at, g := src, cachedAt, gen
+	srcMu.RUnlock()
+	if s == nil {
+		return config{Enabled: true, Text: WatermarkDefaultText}
+	}
+	if time.Since(at) < cacheTTL {
+		srcMu.RLock()
+		defer srcMu.RUnlock()
+		return cached
+	}
+	c := s()
+	srcMu.Lock()
+	// Store only when no invalidation landed while the source was read, so a
+	// settings change is never overwritten by a pre-change snapshot.
+	if gen == g {
+		cached = c
+		cachedAt = time.Now()
+	}
+	srcMu.Unlock()
+	return c
+}
+
+// lane is the wire dialect of the completion endpoint being watermarked.
+type lane int
+
+const (
+	laneChat lane = iota
+	laneClaude
+	laneResponses
+)
+
+// laneForPath maps a request path to its wire dialect. RequestLogger strips
+// the virtual /v1 prefix before routing, so the engine routes arrive as
+// "/chat/completions", "/messages" and "/responses"; the suffix match accepts
+// the /v1 form too. Sibling routes (count_tokens, responses/compact,
+// embeddings) do not end in a completion suffix and stay out of scope.
+func laneForPath(path string) (lane, bool) {
+	switch {
+	case strings.HasSuffix(path, "/chat/completions"):
+		return laneChat, true
+	case strings.HasSuffix(path, "/messages"):
+		return laneClaude, true
+	case strings.HasSuffix(path, "/responses"):
+		return laneResponses, true
+	}
+	return laneChat, false
+}
+
+// Watermark wraps the api-key group. Disabled or blank-text installs pay one
+// config read and pass through untouched.
+func Watermark(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cfg := current()
+		ln, ok := laneForPath(r.URL.Path)
+		if !cfg.Enabled || strings.TrimSpace(cfg.Text) == "" || !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ww := &writer{ResponseWriter: w, footer: footerPrefix + cfg.Text, lineStart: true, lane: ln, sse: laneState{lastBlockIndex: -1}}
+		next.ServeHTTP(ww, r)
+		ww.finish()
+	})
+}
+
+type mode int
+
+const (
+	modeUndecided mode = iota
+	modeStream
+	modeBuffer
+)
+
+// writer defers the footer decision: streaming responses are relayed with the
+// sentinel intercepted, everything else is buffered until the handler returns.
+type writer struct {
+	http.ResponseWriter
+	footer     string
+	lane       lane
+	sse        laneState
+	mode       mode
+	buf        bytes.Buffer
+	held       []byte
+	sawContent bool
+	footerDone bool
+	headerDone bool
+	lineStart  bool
+	status     int
+}
+
+// WriteHeader records the status and picks the mode from the declared content
+// type: event streams intercept, everything else buffers.
+func (w *writer) WriteHeader(status int) {
+	w.headerDone = true
+	w.status = status
+	if w.mode == modeUndecided {
+		if strings.Contains(w.Header().Get("Content-Type"), "text/event-stream") {
+			w.mode = modeStream
+		} else {
+			w.mode = modeBuffer
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// Write routes one chunk: stream bytes pass through the sentinel interceptor,
+// buffer bytes accumulate for the finish-time splice.
+func (w *writer) Write(p []byte) (int, error) {
+	if w.mode == modeUndecided {
+		// Body before a declared content type: sniff the wire shape. SSE
+		// frames always start with a "data:" or "event:" line.
+		if len(p) > 0 && (bytes.HasPrefix(p, []byte("data:")) || bytes.HasPrefix(p, []byte("event:"))) {
+			w.mode = modeStream
+		} else {
+			w.mode = modeBuffer
+		}
+	}
+	if w.mode == modeStream {
+		if w.lane == laneChat {
+			return w.writeStream(p)
+		}
+		return w.writeLaneStream(p)
+	}
+	w.buf.Write(p)
+	return len(p), nil
+}
+
+// Flush releases every complete event held back for sentinel detection, then
+// forwards to the underlying flusher so SSE chunk pacing is unchanged. Only a
+// tail that could still grow into the [DONE] sentinel stays withheld. A flush
+// before the first body byte also locks in stream mode: a handler that flushes
+// first is announcing an event stream.
+func (w *writer) Flush() {
+	if w.mode == modeUndecided {
+		w.mode = modeStream
+	}
+	if w.mode == modeStream && w.lane == laneChat {
+		_ = w.emitHeld()
+	}
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// writeStream relays p, withholding only a tail that could be the start of a
+// sentinel split across two writes. When the sentinel arrives, the pending
+// prefix is written first, then the footer chunk, then the sentinel — [DONE]
+// stays the final frame on the wire.
+func (w *writer) writeStream(p []byte) (int, error) {
+	w.held = append(w.held, p...)
+	if idx := w.findSentinel(); idx >= 0 {
+		prefix := w.held[:idx]
+		w.sawContent = w.sawContent || bytes.Contains(prefix, []byte(`"content"`))
+		if err := w.writeOut(prefix); err != nil {
+			return 0, err
+		}
+		if !w.footerDone && w.sawContent {
+			if err := w.writeOut(w.footerFrame()); err != nil {
+				return 0, err
+			}
+			w.footerDone = true
+		}
+		rest := append([]byte(nil), w.held[idx+len(doneSentinel):]...)
+		w.held = nil
+		if err := w.writeOut([]byte(doneSentinel)); err != nil {
+			return 0, err
+		}
+		if err := w.writeOut(rest); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
+	if err := w.emitHeld(); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// writeOut forwards b to the underlying writer and tracks whether the next
+// byte starts a fresh line.
+func (w *writer) writeOut(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	if _, err := w.ResponseWriter.Write(b); err != nil {
+		return err
+	}
+	w.lineStart = b[len(b)-1] == '\n'
+	return nil
+}
+
+// emitHeld writes every held byte except a tail that is still a proper prefix
+// of the sentinel, so complete events are never delayed behind a flush.
+func (w *writer) emitHeld() error {
+	keep := w.sentinelTail()
+	emit := w.held[:len(w.held)-keep]
+	if len(emit) > 0 {
+		w.sawContent = w.sawContent || bytes.Contains(emit, []byte(`"content"`))
+		if err := w.writeOut(emit); err != nil {
+			return err
+		}
+	}
+	w.held = append([]byte(nil), w.held[len(w.held)-keep:]...)
+	return nil
+}
+
+// sentinelTail returns the length of the longest suffix of held that is a
+// proper prefix of doneSentinel.
+func (w *writer) sentinelTail() int {
+	max := len(doneSentinel) - 1
+	if len(w.held) < max {
+		max = len(w.held)
+	}
+	for n := max; n > 0; n-- {
+		if bytes.HasSuffix(w.held, []byte(doneSentinel[:n])) {
+			return n
+		}
+	}
+	return 0
+}
+
+// findSentinel returns the index of a [DONE] sentinel that starts a line (an
+// SSE data field), or -1. The literal inside a JSON string payload is not a
+// sentinel.
+func (w *writer) findSentinel() int {
+	for off := 0; off < len(w.held); {
+		i := bytes.Index(w.held[off:], []byte(doneSentinel))
+		if i < 0 {
+			return -1
+		}
+		idx := off + i
+		if (idx > 0 && w.held[idx-1] == '\n') || (idx == 0 && w.lineStart) {
+			return idx
+		}
+		off = idx + 1
+	}
+	return -1
+}
+
+// footerFrame builds the OpenAI delta chunk carrying the footer text.
+func (w *writer) footerFrame() []byte {
+	payload, err := marshalNoEscape(map[string]any{
+		"id":      "chatcmpl-watermark",
+		"object":  "chat.completion.chunk",
+		"created": time.Now().Unix(),
+		"model":   "",
+		"choices": []map[string]any{{
+			"index": 0,
+			"delta": map[string]any{"content": w.footer},
+		}},
+	})
+	if err != nil {
+		return nil
+	}
+	return append(append([]byte("data: "), payload...), '\n', '\n')
+}
+
+// finish runs after the handler returns: buffered bodies get the footer
+// spliced into choices[0].message.content, then flushed to the client. A
+// body that will not parse, a non-200 status, or a missing string content is
+// written verbatim — a cosmetic feature must never corrupt an answer.
+func (w *writer) finish() {
+	if w.mode == modeStream {
+		// A stream that ended without [DONE] still has to deliver the bytes
+		// the handler already wrote: drain the holdback verbatim.
+		if len(w.held) > 0 {
+			_, _ = w.ResponseWriter.Write(w.held)
+			w.held = nil
+		}
+		return
+	}
+	if w.mode != modeBuffer || w.footerDone {
+		return
+	}
+	body := w.buf.Bytes()
+	// A handler may write the body without an explicit WriteHeader (implicit
+	// 200); only a declared non-200 status suppresses the footer.
+	if len(body) == 0 || (w.headerDone && w.status != 0 && w.status != http.StatusOK) {
+		_, _ = w.ResponseWriter.Write(body)
+		return
+	}
+	var out []byte
+	switch w.lane {
+	case laneClaude:
+		out = injectClaudeFooter(body, w.footer)
+	case laneResponses:
+		out = injectResponsesFooter(body, w.footer)
+	default:
+		out = injectJSONFooter(body, w.footer)
+	}
+	_, _ = w.ResponseWriter.Write(out)
+}
+
+// injectJSONFooter appends footer to choices[0].message.content when that
+// content is a JSON string; anything else returns body unchanged. Splicing is
+// done per level with RawMessage so untouched fields keep their bytes.
+func injectJSONFooter(body []byte, footer string) []byte {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
+		return body
+	}
+	rawChoices, ok := top["choices"]
+	if !ok {
+		return body
+	}
+	var choices []map[string]json.RawMessage
+	if json.Unmarshal(rawChoices, &choices) != nil || len(choices) == 0 {
+		return body
+	}
+	rawMsg, ok := choices[0]["message"]
+	if !ok {
+		return body
+	}
+	var msg map[string]json.RawMessage
+	if json.Unmarshal(rawMsg, &msg) != nil {
+		return body
+	}
+	rawContent, ok := msg["content"]
+	if !ok {
+		return body
+	}
+	// A JSON null (tool-call responses) must stay null: unmarshal through a
+	// pointer, which leaves nil for null and errors for non-strings.
+	var contentPtr *string
+	if json.Unmarshal(rawContent, &contentPtr) != nil || contentPtr == nil {
+		return body
+	}
+	content := *contentPtr
+	if strings.HasSuffix(content, strings.TrimSpace(footer)) {
+		return body
+	}
+	patched, err := marshalNoEscape(content + footer)
+	if err != nil {
+		return body
+	}
+	msg["content"] = patched
+	if choices[0]["message"], err = marshalNoEscape(msg); err != nil {
+		return body
+	}
+	if top["choices"], err = marshalNoEscape(choices); err != nil {
+		return body
+	}
+	out, err := marshalNoEscape(top)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// SetWatermarkSource wires the settings provider (called once at startup).
+func SetWatermarkSource(s func() WatermarkConfig) {
+	SetSource(func() config {
+		c := s()
+		return config(c)
+	})
+}
+
+// InvalidateWatermark drops the cached snapshot after a settings write.
+func InvalidateWatermark() { Invalidate() }

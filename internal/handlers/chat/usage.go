@@ -27,6 +27,7 @@ import (
 	"9routerx/proxy/internal/pricing"
 	"9routerx/proxy/internal/translator"
 	"9routerx/proxy/internal/usagetracker"
+	"database/sql"
 )
 
 // requestDetailSeq disambiguates ids minted within one millisecond.
@@ -63,7 +64,9 @@ var dailyUsageMu sync.Mutex
 const maxPersistedErrorLen = 512
 
 // LogFailure persists a bounded, credential-free diagnostic for a failed or
-// aborted request. It intentionally does not touch usageHistory/daily totals.
+// aborted request, and (F-17) a usageHistory row with status "error" when the
+// attempt had already consumed upstream tokens — cost 0 and no client
+// attribution, so the operator sees the cost while the client is not charged.
 //
 // ctx is the request context, and it is not optional: the abort verdict is
 // taken from it, so a call site that passes a nil context records a client
@@ -86,6 +89,26 @@ func (h *ChatHandler) LogFailure(
 	}
 	now := time.Now().UTC()
 	reqID := requestDetailID(info.Model, now)
+	// F-17: an attempt that failed after the upstream had already generated
+	// tokens is still a generation the operator paid for. Record it as an
+	// error-status ledger row (tokens kept, cost 0, no client attribution) so
+	// it is visible in usage history without charging the client's budget —
+	// the client pays for the attempt that answered.
+	if usage.PromptTokens+usage.CompletionTokens > 0 {
+		failRepo := h.Repo
+		failProvider, failModel := info.Provider, info.Model
+		failConn, failKey, failEndpoint := info.ConnectionID, maskAPIKey(info.APIKey), info.Endpoint
+		failPrompt, failCompletion := usage.PromptTokens, usage.CompletionTokens
+		failTotal := failPrompt + failCompletion
+		failTokensJSON := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"cache_creation_input_tokens":%d,"reasoning_tokens":%d}`,
+			failPrompt, failCompletion, failTotal, usage.GetCachedTokens(), usage.CacheCreationInputTokens, usage.ReasoningTokens())
+		enqueueCriticalUsageWrite(func() {
+			if err := failRepo.InsertUsageHistory(failProvider, failModel, failConn, failKey, failEndpoint,
+				failPrompt, failCompletion, 0, "error", failTotal, "{}", failTokensJSON, "", "", ""); err != nil {
+				log.Error("usage", "insert failed-attempt usage row failed", "error", err)
+			}
+		})
+	}
 	tokens := map[string]int{
 		"prompt_tokens":               usage.PromptTokens,
 		"completion_tokens":           usage.CompletionTokens,
@@ -438,7 +461,11 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	// combo budget's spend read sees it. Read before the enqueue: the
 	// closure must not depend on the request context outliving the response.
 	usageCombo := comboDispatchFrom(ctx)
-	enqueueUsageWrite(func() {
+	// F-18: the usageHistory row is the ledger the periodic budget, combo
+	// budget and lifetime quota read. It goes through the non-droppable enqueue
+	// (inline when the queue is full) — only request-detail and the daily
+	// aggregate stay on the dropping path below.
+	enqueueCriticalUsageWrite(func() {
 		if repo == nil {
 			return
 		}
@@ -684,9 +711,19 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	defer dailyUsageMu.Unlock()
 
 	dateKey := time.Now().UTC().Format("2006-01-02")
-	existing, _ := h.Repo.GetUsageDaily(dateKey)
-
-	data := parseDailyData(existing)
+	// CCE-04: only a missing row is a fresh day. Any other read failure (busy,
+	// closed DB, I/O) must skip the update — writing an aggregate built from an
+	// empty map would overwrite the whole day with one request.
+	existing, err := h.Repo.GetUsageDaily(dateKey)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Warn("usage", "daily usage read failed, skipping aggregate update", "date", dateKey, "error", err)
+		return
+	}
+	data, perr := parseDailyData(existing)
+	if perr != nil {
+		log.Warn("usage", "daily usage aggregate corrupt, skipping update", "date", dateKey, "error", perr)
+		return
+	}
 
 	data["requests"] = getJSONInt(data, "requests") + 1
 	data["promptTokens"] = getJSONInt(data, "promptTokens") + promptTokens
@@ -813,16 +850,22 @@ func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, 
 	}
 }
 
-// parseDailyData parses an existing daily JSON string into a mutable map.
-func parseDailyData(raw string) map[string]any {
+// parseDailyData parses an existing daily JSON string into a mutable map. An
+// empty string is a fresh day; a non-empty value that does not parse as a JSON
+// object is an error (CCE-04) — the old code silently returned an empty map,
+// which turned a corrupt aggregate into a fresh one on the next upsert.
+func parseDailyData(raw string) (map[string]any, error) {
 	if raw == "" {
-		return make(map[string]any)
+		return make(map[string]any), nil
 	}
 	var m map[string]any
-	if err := json.Unmarshal([]byte(raw), &m); err != nil || m == nil {
-		return make(map[string]any)
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil, fmt.Errorf("daily usage aggregate is not valid JSON: %w", err)
 	}
-	return m
+	if m == nil {
+		return nil, fmt.Errorf("daily usage aggregate is JSON null, want an object")
+	}
+	return m, nil
 }
 
 // getJSONInt extracts an int from a JSON map (stored as float64 after unmarshal).
@@ -912,8 +955,16 @@ func (h *ChatHandler) upsertDailyUsageError(provider, model, endpoint, connectio
 	dailyUsageMu.Lock()
 	defer dailyUsageMu.Unlock()
 	dateKey := time.Now().UTC().Format("2006-01-02")
-	existing, _ := h.Repo.GetUsageDaily(dateKey)
-	data := parseDailyData(existing)
+	existing, err := h.Repo.GetUsageDaily(dateKey)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Warn("usage", "daily error aggregate read failed, skipping update", "date", dateKey, "error", err)
+		return
+	}
+	data, perr := parseDailyData(existing)
+	if perr != nil {
+		log.Warn("usage", "daily error aggregate corrupt, skipping update", "date", dateKey, "error", perr)
+		return
+	}
 	data["requests"] = getJSONInt(data, "requests") + 1
 	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
 	data["errors"] = getJSONInt(data, "errors") + 1
@@ -943,5 +994,7 @@ func (h *ChatHandler) upsertDailyUsageError(provider, model, endpoint, connectio
 	if err != nil {
 		return
 	}
-	_ = h.Repo.UpsertUsageDaily(dateKey, string(updatedJSON))
+	if err := h.Repo.UpsertUsageDaily(dateKey, string(updatedJSON)); err != nil {
+		log.Warn("usage", "daily error aggregate upsert failed", "date", dateKey, "error", err)
+	}
 }

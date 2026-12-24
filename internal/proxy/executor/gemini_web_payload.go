@@ -250,7 +250,7 @@ func geminiWebModelMatches(model geminiWebModel, alias string) bool {
 	}
 	for _, candidate := range []string{model.Category, model.DisplayName} {
 		slug := strings.FieldsFunc(strings.ToLower(candidate), func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+			return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 		})
 		for i := range slug {
 			if len(slug[i:]) > 0 && strings.HasSuffix(alias, strings.Join(slug[i:], "-")) {

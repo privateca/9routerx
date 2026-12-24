@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"9routerx/proxy/internal/config"
 	"9routerx/proxy/internal/daemon"
 	"9routerx/proxy/internal/service"
 )
@@ -25,12 +24,6 @@ func Gather(port int) Facts {
 	f.PortBusy, f.ForeignPID = portBusy(port)
 	return f
 }
-
-// daemonPID is the verified daemon PID, or 0. Exposed for the platform files.
-func daemonPID() int { return daemon.RunningPID() }
-
-// portFromConfig is the configured listen port, shared with daemonLocalURL.
-func portFromConfig() int { return config.LoadConfig().Port }
 
 // portBusy reports whether anything is listening, and attributes the listener
 // when the pid file explains it. A busy port with no verified daemon is exactly

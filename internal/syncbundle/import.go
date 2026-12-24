@@ -205,16 +205,28 @@ func importAPIKeys(repo *db.Repo, keys []KeyMeta, count *SectionCount) error {
 // seals on write, so credentials land in the target's sealed columns under
 // its own master key. An existing row gets the payload replaced in place —
 // the dashboard's own overwrite path — keeping its rotation position.
+//
+// Batch-loads ALL connections once via ListProviderConnections so the
+// per-connection loop never hits the DB. Eliminates the O(N) SELECT queries
+// that used to dominate import time for large bundles.
 func importConnections(repo *db.Repo, conns []ConnectionMeta, count *SectionCount) error {
+	all, err := repo.ListProviderConnections(context.Background(), nil, false)
+	if err != nil {
+		return fmt.Errorf("syncbundle.Import: connections: %w", err)
+	}
+	existingByID := make(map[string]*models.ProviderConnection, len(all))
+	for _, c := range all {
+		if c != nil {
+			existingByID[c.ID] = c
+		}
+	}
+
 	for _, c := range conns {
 		if c.ID == "" || c.Provider == "" {
 			count.Skipped++
 			continue
 		}
-		existing, err := repo.GetProviderConnectionByID(c.ID)
-		if err != nil {
-			return fmt.Errorf("syncbundle.Import: connection %s: %w", c.ID, err)
-		}
+		existing := existingByID[c.ID]
 		if existing == nil {
 			if err := repo.CreateProviderConnectionFull(c.ID, c.Provider, c.AuthType, c.Name, &c.Priority, c.Data); err != nil {
 				return fmt.Errorf("syncbundle.Import: connection %s: create: %w", c.ID, err)
@@ -243,15 +255,27 @@ func importConnections(repo *db.Repo, conns []ConnectionMeta, count *SectionCoun
 // before this. Smart match rules travel only when the source combo had them,
 // so a rule-less combo never clears rules the target operator added by hand.
 func importCombos(repo *db.Repo, combos []models.Combo, count *SectionCount) error {
+	// Batch load ALL combos once so the per-combo path never hits the DB.
+	// This eliminates the O(N) SELECT queries that used to dominate import time
+	// for large bundles. A single GetCombos call populates comboMap, and all
+	// subsequent lookups are in-memory, making this O(1) per combo instead of O(N).
+	all, err := repo.GetCombos()
+	if err != nil {
+		return fmt.Errorf("syncbundle.Import: combos: %w", err)
+	}
+	comboMap := make(map[string]*models.Combo, len(all))
+	for _, c := range all {
+		if c != nil {
+			comboMap[c.ID] = c
+		}
+	}
+
 	for _, c := range combos {
 		if c.ID == "" || c.Name == "" {
 			count.Skipped++
 			continue
 		}
-		existing, err := repo.GetComboById(c.ID)
-		if err != nil {
-			return fmt.Errorf("syncbundle.Import: combo %s: %w", c.ID, err)
-		}
+		existing := comboMap[c.ID]
 		if existing == nil {
 			if err := repo.CreateCombo(c.ID, c.Name, derefString(c.Kind), c.Models, c.Strategy); err != nil {
 				return fmt.Errorf("syncbundle.Import: combo %s: create: %w", c.ID, err)
@@ -273,24 +297,33 @@ func importCombos(repo *db.Repo, combos []models.Combo, count *SectionCount) err
 }
 
 // importWebhooks leans on SaveWebhookTarget's native upsert.
+//
+// Batch-loads ALL webhook targets once via ListWebhookTargets so the
+// per-target loop never hits the DB. Eliminates the O(N) SELECT queries
+// that used to dominate import time for large bundles.
 func importWebhooks(repo *db.Repo, targets []db.WebhookTarget, count *SectionCount) error {
 	ctx := context.Background()
+	all, err := repo.ListWebhookTargets(ctx)
+	if err != nil {
+		return fmt.Errorf("syncbundle.Import: webhook targets: %w", err)
+	}
+	existingByID := make(map[string]db.WebhookTarget, len(all))
+	for _, t := range all {
+		existingByID[t.ID] = t
+	}
+
 	for _, t := range targets {
 		if t.ID == "" {
 			count.Skipped++
 			continue
 		}
-		existing, err := repo.GetWebhookTarget(ctx, t.ID)
-		if err != nil {
-			return fmt.Errorf("syncbundle.Import: webhook target %s: %w", t.ID, err)
-		}
-		if err := repo.SaveWebhookTarget(ctx, t); err != nil {
-			return fmt.Errorf("syncbundle.Import: webhook target %s: %w", t.ID, err)
-		}
-		if existing == nil {
+		if _, exists := existingByID[t.ID]; !exists {
 			count.Created++
 		} else {
 			count.Updated++
+		}
+		if err := repo.SaveWebhookTarget(ctx, t); err != nil {
+			return fmt.Errorf("syncbundle.Import: webhook target %s: %w", t.ID, err)
 		}
 	}
 	return nil
@@ -301,7 +334,7 @@ func importWebhooks(repo *db.Repo, targets []db.WebhookTarget, count *SectionCou
 // probe is one indexed point query.
 func apiKeyExists(repo *db.Repo, id string) (bool, error) {
 	var one int
-	err := repo.RawDB().QueryRow(`SELECT 1 FROM apiKeys WHERE id = ? LIMIT 1`, id).Scan(&one)
+	err := repo.RawDB().QueryRowContext(context.Background(), `SELECT 1 FROM apiKeys WHERE id = ? LIMIT 1`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -316,7 +349,7 @@ func apiKeyExists(repo *db.Repo, id string) (bool, error) {
 // no exported active toggle, and adding one to internal/db for a single
 // importer would put a second write path on a hot table.
 func setConnectionInactive(repo *db.Repo, id string) error {
-	_, err := repo.RawDB().Exec(
+	_, err := repo.RawDB().ExecContext(context.Background(),
 		`UPDATE providerConnections SET isActive = 0, updatedAt = ? WHERE id = ?`,
 		nowUTC(), id)
 	if err != nil {

@@ -59,7 +59,7 @@ const qoderDefaultContextLength = 131_072
 func fetchQoderCatalogModels(ctx context.Context, provider, token string, psd map[string]any) ([]QoderModel, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, fmt.Errorf("Qoder credential is empty")
+		return nil, fmt.Errorf("qoder credential is empty")
 	}
 	endpoints := executor.QoderEndpointsFor(provider)
 	userID := psdStr(psd, "userId", "user_id", "id")
@@ -77,7 +77,7 @@ func fetchQoderCatalogModels(ctx context.Context, provider, token string, psd ma
 		}
 	}
 	if userID == "" {
-		return nil, fmt.Errorf("Qoder user id is missing — re-authorize this connection")
+		return nil, fmt.Errorf("qoder user id is missing — re-authorize this connection")
 	}
 
 	modelListURL := endpoints.ModelListURLForToken(token)
@@ -97,14 +97,14 @@ func fetchQoderCatalogModels(ctx context.Context, provider, token string, psd ma
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("Qoder model list returned %d", status)
+		return nil, fmt.Errorf("qoder model list returned %d", status)
 	}
 
 	var parsed struct {
 		Chat []qoderCatalogEntry `json:"chat"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("Qoder model list was not JSON")
+		return nil, fmt.Errorf("qoder model list was not JSON")
 	}
 
 	models := make([]QoderModel, 0, len(parsed.Chat))

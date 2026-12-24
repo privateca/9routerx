@@ -171,7 +171,7 @@ func TestHandleSearch_Antigravity(t *testing.T) {
 	uIdx := strings.Index(rawJSON, `"usage"`)
 	mIdx := strings.Index(rawJSON, `"metrics"`)
 	eIdx := strings.Index(rawJSON, `"errors"`)
-	if !(pIdx < qIdx && qIdx < rIdx && rIdx < aIdx && aIdx < uIdx && uIdx < mIdx && mIdx < eIdx) {
+	if pIdx >= qIdx || qIdx >= rIdx || rIdx >= aIdx || aIdx >= uIdx || uIdx >= mIdx || mIdx >= eIdx {
 		t.Errorf("top-level key order mismatch: expected provider < query < results < answer < usage < metrics < errors in %s", rawJSON)
 	}
 }

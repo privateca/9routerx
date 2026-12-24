@@ -6,7 +6,7 @@
 
 **9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover.**
 
-**<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN -->** provider entries · **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN -->** cataloged free models (**<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** keyless) · **<!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN -->** MCP tools · **<!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN -->** build targets · MIT
+**<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN -->** provider entries · **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN -->** cataloged free models (**<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** keyless) · **<!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN -->** MCP tools · **<!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN -->** build targets · MIT
 
 <a href="https://trendshift.io/repositories/348263?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-348263" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/348263/daily?language=Go" alt="yanstd888%2F9routerx | Trendshift" width="250" height="55"/></a> <br>
 [![CI](https://github.com/yanstd888/9routerx/actions/workflows/ci.yml/badge.svg)](https://github.com/yanstd888/9routerx/actions/workflows/ci.yml)
@@ -27,7 +27,7 @@ This repo is developed with a coding agent driven by SubQ Savant 1.4. Since Dece
 
 ## What is 9RouterX?
 
-9RouterX is an open-source (MIT), self-hosted LLM gateway written in Go. One process serves OpenAI-compatible Chat Completions, Anthropic Messages, the Responses API, embeddings, model catalogs and Ollama-compatible chat on port `20128`, plus an MCP server and opt-in A2A routes. It is built for developers and small teams who run AI coding agents (Claude Code, Codex, Cursor, Cline, OpenCode and others) against more than one provider account. The registry holds <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in provider entries, and the static free catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models. The Svelte 5 dashboard and the SQLite database are embedded in the same binary.
+9RouterX is an open-source (MIT), self-hosted LLM gateway written in Go. One process serves OpenAI-compatible Chat Completions, Anthropic Messages, the Responses API, embeddings, model catalogs and Ollama-compatible chat on port `20128`, plus an MCP server and opt-in A2A routes. It is built for developers and small teams who run AI coding agents (Claude Code, Codex, Cursor, Cline, OpenCode and others) against more than one provider account. The registry holds <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in provider entries, and the static free catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models. The Svelte 5 dashboard and the SQLite database are embedded in the same binary.
 
 <img src="docs/demo/9routerx.gif" alt="9RouterX demo: terminal version and status output, provider list, request-log failover, per-key usage charts." width="760" height="428">
 
@@ -129,11 +129,11 @@ Any OpenAI- or Anthropic-compatible server (vLLM, Ollama, llama.cpp, LM Studio, 
 
 ## Free AI Providers and Keyless Models Catalog
 
-The built-in catalog lists **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers** (source: `internal/providers/freemodels.go`). **<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models** need no user-supplied upstream API key: OpenCode and the cataloged Blackbox endpoint need no login, and Antigravity needs a free Google OAuth login once.
+The built-in catalog lists **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers** (source: `internal/providers/freemodels.go`). **<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models** need no user-supplied upstream API key: OpenCode and the cataloged Blackbox endpoint need no login, and Antigravity needs a free Google OAuth login once.
 
 Quota regimes: **keyless**; **daily**, **monthly** or **recurring credit** allowances that reset; **uncapped** endpoints that are rate-limited without a lifetime cap; and **one-time credit** granted at sign-up. Per-provider quotas, reset windows and sources: [FREE_TIERS.md](docs/reference/FREE_TIERS.md). For free AI services beyond LLM APIs, see [awesome-free-ai](https://github.com/yanstd888/awesome-free-ai).
 
-### Complete Free Provider Directory (<!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> Providers · <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> Free Models)
+### Complete Free Provider Directory (<!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> Providers · <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> Free Models)
 
 <details>
 <summary>Show the per-provider table</summary>
@@ -159,7 +159,7 @@ Quota regimes: **keyless**; **daily**, **monthly** or **recurring credit** allow
 | `groq` | 5 | — | daily |
 | `huggingface` | 6 | — | monthly |
 | `hyperbolic` | 8 | — | one-time credit |
-| `kilo-gateway` | 12 | — | uncapped |
+| `kilo-gateway` | 15 | — | uncapped |
 | `kiro` | 7 | — | monthly |
 | `llm7` | 4 | — | daily |
 | `mistral` | 5 | — | monthly |
@@ -177,7 +177,7 @@ Quota regimes: **keyless**; **daily**, **monthly** or **recurring credit** allow
 | `tencent` | 1 | — | uncapped |
 | `tokenharbor` | 2 | — | uncapped |
 | `tokenrouter` | 2 | — | uncapped |
-| **Total (<!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers)** | **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN -->** | **<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** | Verified in `freemodels.go` |
+| **Total (<!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers)** | **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN -->** | **<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** | Verified in `freemodels.go` |
 
 </details>
 
@@ -260,7 +260,7 @@ Side-by-side matrix: [Comparison](https://9routerx.yanstd.dev/comparison.html).
 
 ### Docker
 
-GHCR is the canonical registry (`ghcr.io/yanstd888/9routerx:latest`, multi-arch); Docker Hub (`yanstd888/9routerx:latest`) mirrors the same manifest when the optional mirror is enabled.
+GHCR is the canonical registry (`ghcr.io/yanstd888/9routerx:latest`, multi-arch); Docker Hub (`yanstd88/9routerx:latest`) mirrors the same manifest when the optional mirror is enabled.
 
 ```bash
 docker run -d --name 9routerx --restart unless-stopped \
@@ -362,7 +362,7 @@ Yes: point Claude Code at 9RouterX with `ANTHROPIC_BASE_URL=http://127.0.0.1:201
 <details>
 <summary><strong>Is 9RouterX free, and how do the keyless models work?</strong></summary>
 
-9RouterX itself is free MIT software with no usage fees; you pay only the providers you connect. Its catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models, and <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models need no upstream API key: OpenCode and Blackbox need no login, while Antigravity needs one free Google OAuth sign-in. Create a local gateway key first; zero keys means `401`.
+9RouterX itself is free MIT software with no usage fees; you pay only the providers you connect. Its catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models, and <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models need no upstream API key: OpenCode and Blackbox need no login, while Antigravity needs one free Google OAuth sign-in. Create a local gateway key first; zero keys means `401`.
 </details>
 
 <details>

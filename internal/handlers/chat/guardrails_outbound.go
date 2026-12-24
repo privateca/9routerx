@@ -22,18 +22,16 @@ import (
 // no policy applies. A nil engine means the response path stays completely
 // untouched, which is what keeps guardrails free when the feature is not
 // configured.
+//
+// The resolution runs through cachedGuardrailEngine: paying three per-scope
+// SELECTs on every request just to find no policy is the overhead the cache
+// exists to remove, and a policy write bumps the repo generation so the cache
+// drops its answer immediately.
 func (h *ChatHandler) resolveGuardrailEngine(keyID, model string) *guardrails.Engine {
 	if h == nil || h.Repo == nil {
 		return nil
 	}
-	engine, err := guardrails.Resolve(
-		guardrails.NewStore(h.Repo.RawDB()),
-		guardrails.Target{APIKeyID: keyID, Model: model},
-	)
-	if err != nil || engine == nil || !engine.Enabled() {
-		return nil
-	}
-	return engine
+	return cachedGuardrailEngine(h.Repo, keyID, model)
 }
 
 // requestKeyID returns the authenticated API key id for this request, or "".

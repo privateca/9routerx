@@ -25,7 +25,7 @@ func (h *DashboardHandler) HandleApplyPlanToKeys(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	applied, err := h.Repo.SetApiKeyPlanBulk(body.KeyIDs, planID)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())

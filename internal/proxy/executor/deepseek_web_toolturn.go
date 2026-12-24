@@ -99,8 +99,6 @@ func deepSeekAccumulate(upstream io.Reader) (*deepSeekStreamAccumulator, error) 
 	return accumulator, nil
 }
 
-
-
 // deepSeekWriteToolCalls answers with an OpenAI tool_calls message.
 func deepSeekWriteToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string) error {
 	return deepSeekWriteJSON(w, req, model, deepSeekToolCallMessage(calls, preamble))
@@ -120,7 +118,7 @@ func deepSeekWritePlainAnswer(w http.ResponseWriter, req *Request, model string,
 func deepSeekWriteJSON(w http.ResponseWriter, req *Request, model string, message map[string]any) error {
 	content, _ := message["content"].(string)
 	if content != "" && req.ResponseBuf != nil {
-		req.ResponseBuf.Write([]byte(content))
+		_, _ = req.ResponseBuf.Write([]byte(content))
 	}
 
 	payload := map[string]any{
@@ -171,7 +169,7 @@ func deepSeekWriteStreamedAnswer(w http.ResponseWriter, req *Request, model stri
 // and was ours.
 func deepSeekWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model string, calls []deepSeekToolRequest, preamble string) error {
 	hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 
 	responseID := deepSeekResponseID()
@@ -199,7 +197,7 @@ func deepSeekWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model s
 		if i == 0 && preamble != "" {
 			delta["content"] = preamble
 			if req.ResponseBuf != nil {
-				req.ResponseBuf.Write([]byte(preamble))
+				_, _ = req.ResponseBuf.Write([]byte(preamble))
 			}
 		}
 		chunk := map[string]any{
@@ -258,7 +256,7 @@ func deepSeekWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model s
 // // to arrive — which is what a hanging request is, from the client's side.
 func deepSeekWriteStreamedMessage(w http.ResponseWriter, req *Request, model string, message map[string]any, reasoning map[string]any) error {
 	hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 
 	responseID := deepSeekResponseID()
@@ -294,7 +292,7 @@ func deepSeekWriteStreamedMessage(w http.ResponseWriter, req *Request, model str
 		delta[key] = value
 	}
 	if content, _ := message["content"].(string); content != "" && req.ResponseBuf != nil {
-		req.ResponseBuf.Write([]byte(content))
+		_, _ = req.ResponseBuf.Write([]byte(content))
 	}
 	if calls, ok := message["tool_calls"]; ok {
 		delta["tool_calls"] = calls
@@ -363,4 +361,3 @@ func deepSeekFinishReason(message map[string]any) string {
 	}
 	return "stop"
 }
-

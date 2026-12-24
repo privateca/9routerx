@@ -27,9 +27,9 @@ const (
 )
 
 const (
-	// RefreshLeadMS is how early a temporary credential stops being trusted, so an
+	// RefreshLead is how early a temporary credential stops being trusted, so an
 	// in-flight request cannot be signed with a key that dies mid-stream.
-	RefreshLeadMS = 5 * time.Minute
+	RefreshLead = 5 * time.Minute
 
 	// NoExpiryTTL bounds how long a credential with no declared expiry is cached.
 	// `fromIni` returns none for a plain aws_access_key_id profile in
@@ -111,11 +111,11 @@ type cacheEntry struct {
 // performs no I/O, and caching it made a rotated secret invisible and let two
 // connections sharing an access key id serve each other's secret.
 type Resolver struct {
-	load   Loader
-	env    func(string) string
-	now    func() time.Time
-	mu     sync.Mutex
-	cache  map[string]*cacheEntry
+	load  Loader
+	env   func(string) string
+	now   func() time.Time
+	mu    sync.Mutex
+	cache map[string]*cacheEntry
 }
 
 // NewResolver builds a Resolver using the AWS SDK's shared-config profile loader.
@@ -327,7 +327,7 @@ func expiresAtFor(expiry *time.Time, now time.Time) time.Time {
 	if expiry == nil {
 		return now.Add(NoExpiryTTL)
 	}
-	return expiry.Add(-RefreshLeadMS)
+	return expiry.Add(-RefreshLead)
 }
 
 func (r *Resolver) loadProfile(ctx context.Context, profile string) (loadedCredentials, error) {

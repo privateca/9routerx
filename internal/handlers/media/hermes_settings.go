@@ -440,12 +440,18 @@ func resolveHermesHomeParam(w http.ResponseWriter, profile string) (hermesHome, 
 // orphan directory behind that Hermes would later treat as a profile.
 func writeHermesConfig(home hermesHome, yaml string) error {
 	if home.IsDefault {
-		if err := os.MkdirAll(home.Dir, 0o755); err != nil {
+		if err := os.MkdirAll(home.Dir, 0o700); err != nil {
 			return fmt.Errorf("writeHermesConfig mkdir: %w", err)
 		}
+		_ = os.Chmod(home.Dir, 0o700)
 	}
-	if err := os.WriteFile(home.ConfigPath, []byte(yaml), 0o644); err != nil {
+	// GS-05: config.yaml is a de-facto credential file (it may carry a literal
+	// api_key); write it 0600 and tighten an existing loose file.
+	if err := os.WriteFile(home.ConfigPath, []byte(yaml), 0o600); err != nil {
 		return fmt.Errorf("writeHermesConfig %s: %w", home.ConfigPath, err)
+	}
+	if err := os.Chmod(home.ConfigPath, 0o600); err != nil {
+		return fmt.Errorf("writeHermesConfig chmod %s: %w", home.ConfigPath, err)
 	}
 	return nil
 }
@@ -457,9 +463,10 @@ func writeHermesEnv(home hermesHome, apiKey string) error {
 		return nil
 	}
 	if home.IsDefault {
-		if err := os.MkdirAll(home.Dir, 0o755); err != nil {
+		if err := os.MkdirAll(home.Dir, 0o700); err != nil {
 			return fmt.Errorf("writeHermesEnv mkdir: %w", err)
 		}
+		_ = os.Chmod(home.Dir, 0o700)
 	}
 	current, err := readHermesText(home.EnvPath)
 	if err != nil {
@@ -468,6 +475,9 @@ func writeHermesEnv(home hermesHome, apiKey string) error {
 	env := upsertEnvVar(current, hermesAPIKeyEnv, apiKey)
 	if err := os.WriteFile(home.EnvPath, []byte(env), 0o600); err != nil {
 		return fmt.Errorf("writeHermesEnv %s: %w", home.EnvPath, err)
+	}
+	if err := os.Chmod(home.EnvPath, 0o600); err != nil {
+		return fmt.Errorf("writeHermesEnv chmod %s: %w", home.EnvPath, err)
 	}
 	return nil
 }

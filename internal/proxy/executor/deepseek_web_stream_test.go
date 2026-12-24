@@ -3,6 +3,7 @@ package executor
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -42,7 +43,7 @@ func readStreamedChunks(t *testing.T, body string) []streamedChunk {
 		}
 		chunks = append(chunks, chunk)
 	}
-	if err := scanner.Err(); err != nil && err != io.EOF {
+	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
 		t.Fatalf("scan: %v", err)
 	}
 	return chunks

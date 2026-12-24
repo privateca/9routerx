@@ -2,7 +2,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
   import { notifications } from '../../lib/notifications'
-  import { Download, Gift, Play, Plus, Search, Server } from 'lucide-svelte'
+  import { Database, Download, Gift, Play, Plus, Search, Server } from 'lucide-svelte'
   import { api, type ProviderConnection, type ProviderNode } from '../../api/client'
   import Button from '../../lib/ui/Button.svelte'
   import { PROVIDER_CATALOG, isChatProvider } from '../../lib/providers'
@@ -37,6 +37,26 @@
   let showAllApikey = $state(false)
   let showAllFree = $state(false)
   let showAllOauth = $state(false)
+  // models.dev catalog sync: manual refresh of the model catalog metadata
+  // (POST /api/models/catalog-sync). The endpoint existed with no UI before.
+  let catalogBusy = $state(false)
+  let catalogNote = $state('')
+
+  async function syncCatalog() {
+    if (catalogBusy) return
+    catalogBusy = true
+    catalogNote = ''
+    try {
+      const res = await api.triggerCatalogSync()
+      catalogNote = `${t('Catalog synced')} · ${res.result?.modelCount ?? 0} ${t('models')}`
+      notifications.success(catalogNote)
+    } catch (err) {
+      catalogNote = err instanceof Error ? err.message : String(err)
+      notifications.error(catalogNote)
+    } finally {
+      catalogBusy = false
+    }
+  }
 
   const APIKEY_INITIAL_VISIBLE = 20
   const CATEGORY_INITIAL_VISIBLE = 20
@@ -182,8 +202,20 @@
           <Button size="sm" variant="secondary" onclick={onBrowseFreeProviders} class="w-full sm:w-auto">
             <Gift class="w-4 h-4 mr-1" />{t('Free providers')}</Button>
         {/if}
+        <Button
+          size="sm"
+          variant="secondary"
+          onclick={syncCatalog}
+          loading={catalogBusy}
+          class="w-full sm:w-auto"
+          title={t('Refresh the model catalog from models.dev')}
+        >
+          <Database class="w-4 h-4 mr-1" />{t('Sync catalog')}</Button>
       </div>
     </div>
+    {#if catalogNote}
+      <p class="text-[11px] text-text-muted" role="status">{catalogNote}</p>
+    {/if}
 
     {#if customNodes.length === 0}
       <div class="flex items-center justify-center gap-2 py-4 border border-dashed border-border rounded-xl text-text-muted text-xs">

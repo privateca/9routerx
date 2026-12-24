@@ -113,7 +113,7 @@ func TestAutoBackupRemoteSanitized(t *testing.T) {
 	h := NewDashboardHandler(repo, nil)
 	ctx := t.Context()
 
-	_ = repo.SetAutoBackupConfig(ctx, db.AutoBackupConfig{
+	_ = repo.SetAutoBackupConfig(ctx, db.AutoBackupConfig{IntervalHours: 24,
 		Remote: db.AutoBackupRemote{
 			Kind: db.RemoteKindTelegram, TelegramToken: "SECRET-TG", TelegramChat: "42",
 		},

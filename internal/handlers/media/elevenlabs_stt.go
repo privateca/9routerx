@@ -315,7 +315,7 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return fmt.Errorf("elevenlabs stt request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsSTTMaxResponseBytes+1))
 	if err != nil {

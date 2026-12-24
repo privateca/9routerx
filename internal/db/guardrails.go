@@ -69,7 +69,7 @@ func scanGuardrailPolicy(s interface{ Scan(...any) error }) (*GuardrailPolicy, e
 // id so the resolver's layering is deterministic. An empty scopeID lists the
 // scope-wide (not single-subject) policies.
 func (r *Repo) ListGuardrailPolicies(scope, scopeID string) ([]*GuardrailPolicy, error) {
-	rows, err := r.db.Query(
+	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT `+guardrailPolicyColumns+` FROM guardrail_policies
 		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND enabled = 1
 		 ORDER BY id`,
@@ -78,7 +78,7 @@ func (r *Repo) ListGuardrailPolicies(scope, scopeID string) ([]*GuardrailPolicy,
 	if err != nil {
 		return nil, fmt.Errorf("list guardrail policies %s/%s: %w", scope, scopeID, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []*GuardrailPolicy
 	for rows.Next() {
@@ -126,7 +126,7 @@ func (r *Repo) ListGuardrailPoliciesForScope(ctx context.Context, scope string) 
 
 // GetGuardrailPolicy fetches one policy by id.
 func (r *Repo) GetGuardrailPolicy(id string) (*GuardrailPolicy, error) {
-	row := r.db.QueryRow(`SELECT `+guardrailPolicyColumns+` FROM guardrail_policies WHERE id = ?`, id)
+	row := r.db.QueryRowContext(context.Background(), `SELECT `+guardrailPolicyColumns+` FROM guardrail_policies WHERE id = ?`, id)
 	p, err := scanGuardrailPolicy(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -155,7 +155,7 @@ func (r *Repo) CreateGuardrailPolicy(p *GuardrailPolicy) error {
 	p.CreatedAt = now
 	p.UpdatedAt = now
 
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`INSERT INTO guardrail_policies
 		 (id, tenant_id, scope, scope_id, name, enabled, config, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -164,7 +164,19 @@ func (r *Repo) CreateGuardrailPolicy(p *GuardrailPolicy) error {
 	if err != nil {
 		return fmt.Errorf("create guardrail policy %s: %w", p.ID, err)
 	}
+	r.guardrailPolicyGen.Add(1)
 	return nil
+}
+
+// GuardrailPolicyGeneration returns a counter that increments on every
+// guardrail policy write (create, update, delete). Caches that resolve
+// policies compare it to the generation they stored with their answer to drop
+// entries a write has outdated.
+func (r *Repo) GuardrailPolicyGeneration() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.guardrailPolicyGen.Load()
 }
 
 // UpdateGuardrailPolicy rewrites the mutable columns of an existing policy.
@@ -178,7 +190,7 @@ func (r *Repo) UpdateGuardrailPolicy(p *GuardrailPolicy) error {
 	}
 	p.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	res, err := r.db.Exec(
+	res, err := r.db.ExecContext(context.Background(),
 		`UPDATE guardrail_policies
 		 SET scope = ?, scope_id = ?, name = ?, enabled = ?, config = ?, updated_at = ?
 		 WHERE id = ? AND tenant_id = ?`,
@@ -194,15 +206,17 @@ func (r *Repo) UpdateGuardrailPolicy(p *GuardrailPolicy) error {
 	if n == 0 {
 		return fmt.Errorf("update guardrail policy %s: not found", p.ID)
 	}
+	r.guardrailPolicyGen.Add(1)
 	return nil
 }
 
 // DeleteGuardrailPolicy removes a policy by id.
 func (r *Repo) DeleteGuardrailPolicy(id string) error {
-	_, err := r.db.Exec(`DELETE FROM guardrail_policies WHERE id = ? AND tenant_id = ?`, id, DefaultGuardrailTenant)
+	_, err := r.db.ExecContext(context.Background(), `DELETE FROM guardrail_policies WHERE id = ? AND tenant_id = ?`, id, DefaultGuardrailTenant)
 	if err != nil {
 		return fmt.Errorf("delete guardrail policy %s: %w", id, err)
 	}
+	r.guardrailPolicyGen.Add(1)
 	return nil
 }
 
@@ -221,7 +235,7 @@ func (r *Repo) InsertGuardrailLog(l *GuardrailLog) error {
 	l.TenantID = DefaultGuardrailTenant
 	l.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`INSERT INTO guardrail_logs
 		 (id, tenant_id, request_id, api_key_id, provider, model, chain_id,
 		  detector, direction, action, severity, reason, findings, created_at)
@@ -240,7 +254,7 @@ func (r *Repo) ListGuardrailLogs(limit int) ([]*GuardrailLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := r.db.Query(
+	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT id, tenant_id, request_id, api_key_id, provider, model, chain_id,
 		        detector, direction, action, severity, reason, findings, created_at
 		 FROM guardrail_logs WHERE tenant_id = ?
@@ -250,7 +264,7 @@ func (r *Repo) ListGuardrailLogs(limit int) ([]*GuardrailLog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list guardrail logs: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []*GuardrailLog
 	for rows.Next() {

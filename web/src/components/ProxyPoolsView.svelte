@@ -60,6 +60,9 @@
 
   let proxyPools = $state<ProxyPool[]>([])
   let loading = $state(true)
+  // Set when the pool list failed to load: the page must not render the
+  // "No proxy pool entries yet" empty state for a failed request.
+  let loadError = $state<string | null>(null)
   let showFormModal = $state(false)
   // Which half of the add dialog is showing. Adding one pool by hand and adding
   // a pasted list were two separate modals opened by two separate buttons; they
@@ -112,8 +115,10 @@
   async function fetchProxyPools() {
     try {
       proxyPools = sortPools(await api.getProxyPools(true))
+      loadError = null
     } catch (err) {
       console.error('Error fetching proxy pools:', err)
+      loadError = err instanceof Error ? err.message : 'Failed to load proxy pools'
     } finally {
       loading = false
     }
@@ -310,7 +315,7 @@
           const data = await res.json().catch(() => ({}))
           if (res.status === 409) {
             notifications.warning(
-              `Cannot delete: ${data.boundConnectionCount || 0} connection(s) are still using this pool.`
+              `Cannot delete: the pool is still in use (${data.boundConnectionCount || 0} active binding(s): a connection, provider strategy or the pool rotation).`
             )
           } else {
             notifications.error(data.error || data?.error?.message || 'Failed to delete proxy pool')
@@ -364,7 +369,11 @@
       )
       await fetchProxyPools()
       if (data.success) {
-        notifications.success('Proxy test passed')
+        notifications.success(
+          typeof data.total === 'number' && data.total > 0
+            ? `Proxy test passed (${data.alive ?? data.total}/${data.total} alive)`
+            : 'Proxy test passed'
+        )
       } else {
         notifications.error(data.error || 'Proxy test failed')
       }
@@ -471,7 +480,7 @@
   // active keeps carrying live traffic, and the user needs to see that.
   function reportBulk(outcome: BulkOutcome, verb: string) {
     const parts = [`${verb} ${outcome.ok}`]
-    if (outcome.blocked > 0) parts.push(`${outcome.blocked} bound to active connections`)
+    if (outcome.blocked > 0) parts.push(`${outcome.blocked} still in use`)
     if (outcome.failed > 0) parts.push(`${outcome.failed} failed`)
     const summary = parts.join(', ')
     if (outcome.blocked === 0 && outcome.failed === 0) notifications.success(summary)
@@ -542,16 +551,16 @@
     if (deadIds.length > 0) {
       const dead = deadIds.length
       confirmState = {
-        title: 'Disable Dead Proxies',
-        message: `Alive: ${alive}, Dead: ${dead}.\n\nDisable ${dead} dead ${dead === 1 ? 'proxy' : 'proxies'}?`,
-        confirmText: 'Disable Dead',
+        title: 'Delete Dead Proxies',
+        message: `Alive: ${alive}, Dead: ${dead}.\n\nDead pools were deactivated by the check. Delete ${dead} dead ${dead === 1 ? 'proxy' : 'proxies'}? Pools still in use (a connection, provider strategy or active rotation) are kept.`,
+        confirmText: 'Delete Dead',
         onConfirm: async () => {
           confirmState = null
           bulkBusy = true
           try {
-            const outcome = await disablePools(deadIds)
+            const outcome = await deletePools(deadIds)
             await fetchProxyPools()
-            reportBulk(outcome, 'Disabled')
+            reportBulk(outcome, 'Deleted')
           } finally {
             bulkBusy = false
           }
@@ -592,6 +601,11 @@
         confirmState = null
         bulkBusy = true
         try {
+          // A failed pool recorded before the health check deactivated on
+          // failure can still be active; an active pool is a rotation member
+          // and the delete guard refuses it. Park them first so a pool nobody
+          // pins is not reported "still in use" purely for being active.
+          await disablePools(failed.map((p) => p.id))
           const outcome = await deletePools(failed.map((p) => p.id))
           await fetchProxyPools()
           reportBulk(outcome, 'Deleted')
@@ -632,8 +646,17 @@
 
     importing = true
     try {
+      // Dedupe on the proxy URL alone, normalised. The old key appended the
+      // existing pool's noProxy list (``url|||noProxy``) but compared against
+      // the imported entry's ``url|||``, so a pool with a noProxy set never
+      // matched and the same URL was imported as a duplicate. Every member of
+      // a multi-URL pool counts as taken.
+      const normalizeImportKey = (raw: string) => (raw || '').trim().replace(/\/+$/, '').toLowerCase()
       const existingKeys = new Set(
-        proxyPools.map((pool) => `${(pool.proxyUrl || '').trim()}|||${(pool.noProxy || '').trim()}`)
+        proxyPools.flatMap((pool) => {
+          const urls = Array.isArray(pool.urls) && pool.urls.length > 0 ? pool.urls : [pool.proxyUrl || '']
+          return urls.map(normalizeImportKey).filter(Boolean)
+        })
       )
 
       let created = 0
@@ -641,8 +664,8 @@
       let failed = 0
 
       for (const entry of parsedEntries) {
-        const dedupeKey = `${entry.proxyUrl}|||`
-        if (existingKeys.has(dedupeKey)) {
+        const dedupeKey = normalizeImportKey(entry.proxyUrl)
+        if (!dedupeKey || existingKeys.has(dedupeKey)) {
           skipped += 1
           continue
         }
@@ -805,6 +828,22 @@
   </div>
 {:else}
   <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
+    {#if loadError}
+      <div
+        class="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-500"
+      >
+        <span>Failed to load proxy pools — {loadError}</span>
+        <button
+          type="button"
+          onclick={() => {
+            loading = true
+            void fetchProxyPools()
+          }}
+          class="rounded-md border border-amber-500/40 px-2 py-0.5 font-semibold transition-colors hover:bg-amber-500/20 cursor-pointer"
+          >{t('Retry')}</button
+        >
+      </div>
+    {/if}
     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div class="min-w-0">
         <h1 class="text-xl font-semibold sm:text-2xl">{t('Proxy Pools')}</h1>
@@ -1011,14 +1050,14 @@
         </div>
       {/if}
 
-      {#if proxyPools.length === 0}
+      {#if proxyPools.length === 0 && !loadError}
         <div class="text-center py-10">
           <p class="text-text-main font-medium mb-1">{t('No proxy pool entries yet')}</p>
           <p class="text-sm text-text-muted mb-4">{t('Create a proxy pool entry, then assign it to connections.')}</p>
           <Button onclick={() => openCreateModal('single')}>
             <span class="material-symbols-outlined text-[18px]">add</span>{t('Add Proxy Pool')}</Button>
         </div>
-      {:else if displayedPools.length === 0}
+      {:else if displayedPools.length === 0 && proxyPools.length > 0}
         <div class="text-center py-10">
           <p class="text-text-main font-medium mb-1">{t('No proxy pools match current filter')}</p>
           <p class="text-sm text-text-muted mb-4">{t('Try selecting a different filter option or reset filters.')}</p>

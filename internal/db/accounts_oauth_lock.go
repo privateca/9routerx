@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -105,7 +106,7 @@ func (r *Repo) connectionOAuthState(connID string) (time.Time, int) {
 		return time.Time{}, 0
 	}
 	var rawData string
-	if err := r.db.QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData); err != nil {
+	if err := r.db.QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData); err != nil {
 		return time.Time{}, 0
 	}
 	raw, ok := parseConnData(rawData)
@@ -157,7 +158,7 @@ func (r *Repo) RecordConnectionOAuthFailure(connID string, status int, errText s
 	if err != nil {
 		return time.Time{}, 0, fmt.Errorf("marshal last error for %s: %w", connID, err)
 	}
-	_, err = r.db.Exec(
+	_, err = r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections
 		 SET data = json_set(data,
 		   '$.oauthLockedUntil', ?,
@@ -183,7 +184,7 @@ func (r *Repo) ClearConnectionOAuthLock(connID string) error {
 		return nil
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections
 		 SET data = json_set(data,
 		   '$.oauthLockedUntil', NULL,

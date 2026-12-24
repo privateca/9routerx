@@ -48,6 +48,10 @@ permissions:
 jobs:
   platforms:
     runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 15
     env:
       # The release tag the binaries come from and the version everything is
@@ -66,7 +70,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           registry-url: https://registry.npmjs.org/
 
       - name: Download release binary for this platform
@@ -185,11 +189,15 @@ jobs:
           fi
           echo "Publishing ${NAME}@${VERSION} (dry-run proof first):"
           npm publish --dry-run
-          npm publish --access public
+          npm publish --access public --provenance
           echo "Published ${NAME}@${VERSION}."
 
   wrapper:
     needs: platforms
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
     # D9-FA-6: only publish the wrapper if ALL platform packages succeeded.
     # Without this gate a partial platforms failure (one arch 403s) still
     # publishes 9routerx@X with optionalDependencies pinning a version that
@@ -203,7 +211,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           registry-url: https://registry.npmjs.org/
 
       - name: Resolve npm identity (whoami) and probe credentials
@@ -313,5 +321,5 @@ jobs:
           fi
           echo "Publishing ${NAME}@${VERSION} (dry-run proof first):"
           npm publish --dry-run
-          npm publish --access public
+          npm publish --access public --provenance
           echo "Published ${NAME}@${VERSION}."

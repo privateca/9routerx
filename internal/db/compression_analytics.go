@@ -322,7 +322,7 @@ GROUP BY mode`, whereClause)
 
 	modeRows, err := r.db.QueryContext(ctx, modeQuery, args...)
 	if err == nil {
-		defer modeRows.Close()
+		defer func() { _ = modeRows.Close() }()
 		for modeRows.Next() {
 			var m string
 			var cnt, saved, skp sql.NullInt64
@@ -363,7 +363,7 @@ LIMIT %d`, provWhere, maxBreakdownGroups)
 
 	provRows, err := r.db.QueryContext(ctx, provQuery, args...)
 	if err == nil {
-		defer provRows.Close()
+		defer func() { _ = provRows.Close() }()
 		for provRows.Next() {
 			var p string
 			var cnt, saved sql.NullInt64
@@ -399,7 +399,7 @@ LIMIT %d`, modelWhere, maxBreakdownGroups)
 
 	modelRows, err := r.db.QueryContext(ctx, modelQuery, args...)
 	if err == nil {
-		defer modelRows.Close()
+		defer func() { _ = modelRows.Close() }()
 		for modelRows.Next() {
 			var m string
 			var cnt, saved sql.NullInt64
@@ -438,7 +438,7 @@ ORDER BY hr ASC`
 	if !win.Unbounded() {
 		trendRows, err := r.db.QueryContext(ctx, trendQuery, args...)
 		if err == nil {
-			defer trendRows.Close()
+			defer func() { _ = trendRows.Close() }()
 			for trendRows.Next() {
 				var hr string
 				var cnt, saved sql.NullInt64
@@ -496,7 +496,7 @@ ORDER BY s DESC
 LIMIT %d`, whereClause, maxBreakdownGroups)
 		pRows, pErr := r.db.QueryContext(ctx, pQuery, args...)
 		if pErr == nil {
-			defer pRows.Close()
+			defer func() { _ = pRows.Close() }()
 			for pRows.Next() {
 				var p, m string
 				var saved int64
@@ -546,7 +546,7 @@ LIMIT 10`, whereClause)
 
 	topRows, err := r.db.QueryContext(ctx, topQuery, args...)
 	if err == nil {
-		defer topRows.Close()
+		defer func() { _ = topRows.Close() }()
 		for topRows.Next() {
 			var saver CompressionTopSaver
 			var pct, usd sql.NullFloat64
@@ -628,7 +628,7 @@ LIMIT %d`, whereClause, maxBreakdownGroups)
 
 	provRows, err := r.db.QueryContext(ctx, provQuery, args...)
 	if err == nil {
-		defer provRows.Close()
+		defer func() { _ = provRows.Close() }()
 		for provRows.Next() {
 			var p string
 			var cnt, saved sql.NullInt64
@@ -660,7 +660,7 @@ ORDER BY hr ASC`, whereClause)
 	if !win.Unbounded() {
 		trendRows, err := r.db.QueryContext(ctx, trendQuery, args...)
 		if err == nil {
-			defer trendRows.Close()
+			defer func() { _ = trendRows.Close() }()
 			for trendRows.Next() {
 				var hr string
 				var cnt, saved sql.NullInt64
@@ -706,7 +706,7 @@ LIMIT 10`, whereClause)
 
 	uhTopRows, err := r.db.QueryContext(ctx, uhTopQuery, args...)
 	if err == nil {
-		defer uhTopRows.Close()
+		defer func() { _ = uhTopRows.Close() }()
 		for uhTopRows.Next() {
 			var saver CompressionTopSaver
 			var pct sql.NullFloat64
@@ -742,14 +742,14 @@ LIMIT 10`, whereClause)
 
 // BackfillCompressionAnalytics migrates historical compression telemetry from requestDetails
 // and usageHistory into compressionAnalytics if not already performed.
-func BackfillCompressionAnalytics(db *sql.DB) error {
+func BackfillCompressionAnalytics(db schemaExec) error {
 	if db == nil {
 		return nil
 	}
 
 	// 1. Check if migration already ran
 	var done string
-	err := db.QueryRow(`SELECT value FROM _meta WHERE key = 'migration_compression_backfill_done'`).Scan(&done)
+	err := db.QueryRowContext(context.Background(), `SELECT value FROM _meta WHERE key = 'migration_compression_backfill_done'`).Scan(&done)
 	if err == nil && done == "true" {
 		return nil
 	}
@@ -774,11 +774,11 @@ FROM requestDetails
 WHERE data IS NOT NULL AND json_valid(data)
   AND CAST(COALESCE(json_extract(data, '$.tokens.saved_tokens'), 0) AS INTEGER) > 0`
 
-	rows, err := db.Query(rdQuery)
+	rows, err := db.QueryContext(context.Background(), rdQuery)
 	if err == nil {
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 
-		insertStmt, prepErr := db.Prepare(`
+		insertStmt, prepErr := db.PrepareContext(context.Background(), `
 INSERT INTO compressionAnalytics (
 	timestamp, provider, model, mode, originalTokens, compressedTokens, tokensSaved,
 	durationMs, requestId, actualPromptTokens, actualCompletionTokens,
@@ -788,7 +788,7 @@ SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ''
 WHERE NOT EXISTS (SELECT 1 FROM compressionAnalytics ca WHERE ca.requestId = ?)`)
 
 		if prepErr == nil {
-			defer insertStmt.Close()
+			defer func() { _ = insertStmt.Close() }()
 			for rows.Next() {
 				var (
 					id, ts, prov, mdl, data                    string
@@ -808,7 +808,7 @@ WHERE NOT EXISTS (SELECT 1 FROM compressionAnalytics ca WHERE ca.requestId = ?)`
 						rate = defaultAvgInputPricePerMillion
 					}
 					estUsd := math.Round((float64(savedTok)/1_000_000.0)*rate*100) / 100
-					_, _ = insertStmt.Exec(
+					_, _ = insertStmt.ExecContext(context.Background(),
 						ts, prov, mdl, mode, origTok, compTok, savedTok,
 						durMs, id, promptTok, compTok2,
 						totalTok, cachedTok, cacheWrTok, estUsd,
@@ -843,11 +843,11 @@ FROM usageHistory
 WHERE tokens IS NOT NULL AND json_valid(tokens)
   AND CAST(COALESCE(json_extract(tokens, '$.saved_tokens'), 0) AS INTEGER) > 0`
 
-	uhRows, err := db.Query(uhQuery)
+	uhRows, err := db.QueryContext(context.Background(), uhQuery)
 	if err == nil {
-		defer uhRows.Close()
+		defer func() { _ = uhRows.Close() }()
 
-		uhInsertStmt, prepErr := db.Prepare(`
+		uhInsertStmt, prepErr := db.PrepareContext(context.Background(), `
 INSERT INTO compressionAnalytics (
 	timestamp, provider, model, mode, originalTokens, compressedTokens, tokensSaved,
 	durationMs, requestId, actualPromptTokens, actualCompletionTokens,
@@ -860,7 +860,7 @@ WHERE NOT EXISTS (
 )`)
 
 		if prepErr == nil {
-			defer uhInsertStmt.Close()
+			defer func() { _ = uhInsertStmt.Close() }()
 			for uhRows.Next() {
 				var (
 					ts, prov, mdl                              string
@@ -879,7 +879,7 @@ WHERE NOT EXISTS (
 						rate = defaultAvgInputPricePerMillion
 					}
 					estUsd := math.Round((float64(savedTok)/1_000_000.0)*rate*100) / 100
-					_, _ = uhInsertStmt.Exec(
+					_, _ = uhInsertStmt.ExecContext(context.Background(),
 						ts, prov, mdl, origTok, compTok, savedTok,
 						promptTok, compTok2, totalTok, cachedTok, cacheWrTok, estUsd,
 						ts, prov, savedTok,
@@ -894,7 +894,7 @@ WHERE NOT EXISTS (
 	}
 
 	// 4. Mark migration done in _meta
-	_, err = db.Exec(`INSERT OR REPLACE INTO _meta (key, value) VALUES ('migration_compression_backfill_done', 'true')`)
+	_, err = db.ExecContext(context.Background(), `INSERT OR REPLACE INTO _meta (key, value) VALUES ('migration_compression_backfill_done', 'true')`)
 	if err != nil {
 		return fmt.Errorf("BackfillCompressionAnalytics mark done: %w", err)
 	}

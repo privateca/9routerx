@@ -1497,6 +1497,101 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "ag": [
     {
+      "id": "gemini-4-hydrogen-xhigh",
+      "name": "Gemini 4 Hydrogen (XHigh)",
+      "upstreamModelId": "gemini-4-hydrogen-xhigh(xhigh)"
+    },
+    {
+      "id": "gemini-4-hydrogen-high",
+      "name": "Gemini 4 Hydrogen (High)",
+      "upstreamModelId": "gemini-4-hydrogen-high(high)"
+    },
+    {
+      "id": "gemini-4-hydrogen-medium",
+      "name": "Gemini 4 Hydrogen (Medium)",
+      "upstreamModelId": "gemini-4-hydrogen-medium(medium)"
+    },
+    {
+      "id": "gemini-4-hydrogen-low",
+      "name": "Gemini 4 Hydrogen (Low)",
+      "upstreamModelId": "gemini-4-hydrogen-low(low)"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "upstreamModelId": "gemini-4-hydrogen-high(high)"
+    },
+    {
+      "id": "gemini-4-carbon-high",
+      "name": "Gemini 4 Carbon (High)",
+      "upstreamModelId": "gemini-4-carbon-high(high)"
+    },
+    {
+      "id": "gemini-4-carbon-medium",
+      "name": "Gemini 4 Carbon (Medium)",
+      "upstreamModelId": "gemini-4-carbon-medium(medium)"
+    },
+    {
+      "id": "gemini-4-carbon-low",
+      "name": "Gemini 4 Carbon (Low)",
+      "upstreamModelId": "gemini-4-carbon-low(low)"
+    },
+    {
+      "id": "gemini-4-carbon",
+      "name": "Gemini 4 Carbon",
+      "upstreamModelId": "gemini-4-carbon-high(high)"
+    },
+    {
+      "id": "gemini-4-neon-xhigh",
+      "name": "Gemini 4 Neon (XHigh)",
+      "upstreamModelId": "gemini-4-neon-xhigh(xhigh)"
+    },
+    {
+      "id": "gemini-4-neon-high",
+      "name": "Gemini 4 Neon (High)",
+      "upstreamModelId": "gemini-4-neon-high(high)"
+    },
+    {
+      "id": "gemini-4-neon-medium",
+      "name": "Gemini 4 Neon (Medium)",
+      "upstreamModelId": "gemini-4-neon-medium(medium)"
+    },
+    {
+      "id": "gemini-4-neon-low",
+      "name": "Gemini 4 Neon (Low)",
+      "upstreamModelId": "gemini-4-neon-low(low)"
+    },
+    {
+      "id": "gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "upstreamModelId": "gemini-4-neon-high(high)"
+    },
+    {
+      "id": "gemini-helium-xhigh",
+      "name": "Gemini Helium (XHigh)",
+      "upstreamModelId": "gemini-helium-xhigh(xhigh)"
+    },
+    {
+      "id": "gemini-helium-high",
+      "name": "Gemini Helium (High)",
+      "upstreamModelId": "gemini-helium-high(high)"
+    },
+    {
+      "id": "gemini-helium-medium",
+      "name": "Gemini Helium (Medium)",
+      "upstreamModelId": "gemini-helium-medium(medium)"
+    },
+    {
+      "id": "gemini-helium-low",
+      "name": "Gemini Helium (Low)",
+      "upstreamModelId": "gemini-helium-low(low)"
+    },
+    {
+      "id": "gemini-helium",
+      "name": "Gemini Helium",
+      "upstreamModelId": "gemini-helium-high(high)"
+    },
+    {
       "id": "gemini-2.5-flash",
       "name": "Gemini 2.5 Flash"
     },
@@ -12944,19 +13039,29 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "contextLength": 256000
     },
     {
-      "id": "nvidia/nemotron-3-super-120b-a12b:free",
-      "name": "Nemotron 3 Super 120B (Free)",
+      "id": "upstage/solar-mini-4-5-free",
+      "name": "Solar Mini 4.5 (Free)",
+      "contextLength": 524288
+    },
+    {
+      "id": "recursive/flint-v1.1:free",
+      "name": "Flint 1.1 (Free)",
       "contextLength": 262144
+    },
+    {
+      "id": "scaledown/toolcall:free",
+      "name": "Toolcall (Free)",
+      "contextLength": 1000000
+    },
+    {
+      "id": "nvidia/nemotron-3.5-super-vl:free",
+      "name": "Nemotron 3.5 Super VL (Free)",
+      "contextLength": 1000000
     },
     {
       "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
       "name": "Nemotron 3 Ultra 550B (Free)",
       "contextLength": 1000000
-    },
-    {
-      "id": "kwaipilot/kat-coder-pro-v2.5:free",
-      "name": "Kat Coder Pro v2.5 (Free)",
-      "contextLength": 256000
     },
     {
       "id": "kilo-auto/frontier",

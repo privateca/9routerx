@@ -172,7 +172,7 @@ func ForwardDeepSeekWeb(w http.ResponseWriter, req *Request) error {
 		deepSeekAbandonSession(session, ctx, turn, userToken, accessToken)
 		return deepSeekAuthFailure(err, userToken)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 
 	// An enforcement body is not a turn. The account mute and the application
 	// errors arrive as HTTP 200 with a JSON payload, and a reader that treated
@@ -380,7 +380,7 @@ func deepSeekHistoryWindow(connData map[string]any) int {
 // the status rather than on what the client saw.
 func deepSeekStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader, model string, accumulator *deepSeekStreamAccumulator) error {
 	hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 
 	responseID := deepSeekResponseID()

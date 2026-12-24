@@ -3,6 +3,7 @@ package batches
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -144,7 +145,7 @@ func (h *BatchHandler) HandleCancelBatch(w http.ResponseWriter, r *http.Request)
 
 	err := h.repo.CancelBatch(ctx, batchID, requestKeyID(r))
 	if err != nil {
-		if err.Error() == "CancelBatch: batch not found or not cancellable" {
+		if errors.Is(err, db.ErrBatchNotCancellable) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "Batch not found or not cancellable")
 			return
 		}

@@ -100,7 +100,7 @@ func (r *Repo) GetSecurityLogs(ctx context.Context, limit int, severity string) 
 	if err != nil {
 		return nil, fmt.Errorf("query security log: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	entries := make([]SecurityLogEntry, 0)
 	for rows.Next() {

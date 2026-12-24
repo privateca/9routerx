@@ -80,7 +80,7 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read request body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var reqBody struct {
 		Model string `json:"model"`
@@ -175,11 +175,11 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
 		_ = h.Repo.RecordConnectionSuccess(conn)
@@ -308,7 +308,7 @@ func (h *MediaHandler) HandleImages(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	h.forwardMediaRequest(w, r, body, "dall-e-3", "/v1/images/generations")
 }
 
@@ -319,7 +319,7 @@ func (h *MediaHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request)
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	// Xiaomi MiMo TTS uses a chat-completions contract, not the OpenAI
 	// /audio/speech shape (port of open-sse/handlers/ttsProviders/xiaomi-mimo.js).
 	// It leaves forwardTTSRequest behind, so it needs the same access gate and
@@ -346,7 +346,7 @@ func (h *MediaHandler) HandleSystemone(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	var reqBody struct {
 		Model string `json:"model"`
 	}
@@ -491,7 +491,7 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 			resp2, err3 := directHTTPClient.Do(directReq)
 			if err3 == nil {
 				if resp != nil {
-					resp.Body.Close()
+					_ = resp.Body.Close()
 				}
 				resp = resp2
 				err = nil
@@ -529,10 +529,10 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "upstream request failed: "+err.Error())
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	copyUpstreamHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 	if resp.StatusCode == http.StatusOK && conn != nil {
 		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
@@ -666,7 +666,7 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
@@ -754,7 +754,7 @@ func (h *MediaHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	h.forwardMediaRequest(w, r, body, "whisper-1", "/v1/audio/transcriptions")
 }
 
@@ -765,7 +765,7 @@ func (h *MediaHandler) HandleVideoGenerations(w http.ResponseWriter, r *http.Req
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	var requested struct {
 		Model string `json:"model"`
 	}
@@ -800,7 +800,7 @@ func (h *MediaHandler) HandleVideoEdits(w http.ResponseWriter, r *http.Request) 
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	h.forwardMediaRequest(w, r, body, "sora", "/v1/videos/edits")
 }
 
@@ -811,7 +811,7 @@ func (h *MediaHandler) HandleVideoExtensions(w http.ResponseWriter, r *http.Requ
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	h.forwardMediaRequest(w, r, body, "sora", "/v1/videos/extensions")
 }
 
@@ -835,7 +835,7 @@ func (h *MediaHandler) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	h.forwardMediaRequest(w, r, body, "gpt-4o", "/v1/search")
 }
 
@@ -846,7 +846,7 @@ func (h *MediaHandler) HandleScrape(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	h.forwardMediaRequest(w, r, body, "gpt-4o", "/v1/scrape")
 }
 
@@ -857,7 +857,7 @@ func (h *MediaHandler) HandleWebFetch(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		URL      string `json:"url"`
@@ -1216,7 +1216,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			}
 			if resp.StatusCode >= 400 {
 				errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024))
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				errText := strings.TrimSpace(string(errBody))
 				if errText == "" {
 					errText = resp.Status
@@ -1234,10 +1234,10 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				lastStatus = resp.StatusCode
 				continue
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			copyUpstreamHeaders(w.Header(), resp.Header)
 			w.WriteHeader(resp.StatusCode)
-			io.Copy(w, resp.Body)
+			_, _ = io.Copy(w, resp.Body)
 			_ = h.Repo.RecordConnectionSuccess(conn)
 			return
 		}
@@ -1638,7 +1638,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "upstream request failed")
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024))
@@ -1649,7 +1649,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 
 	copyUpstreamHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK && conn != nil {
 		_ = h.Repo.RecordConnectionSuccess(conn)
@@ -1682,7 +1682,7 @@ func rewriteMultipartModelPart(body []byte, contentType, oldModel, newModel stri
 	}
 	for {
 		part, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -1721,11 +1721,6 @@ func isVideoCreateEndpoint(endpoint string) bool {
 		return true
 	}
 	return false
-}
-
-// BuildEmbeddingsURL converts a chat completions URL to an embeddings URL.
-func BuildEmbeddingsURL(baseURL string) string {
-	return buildEmbeddingsURL(baseURL)
 }
 
 func resolveTTSURL(providerCfg *providers.ProviderConfig, baseURL string, hasCustomBaseURL bool) string {

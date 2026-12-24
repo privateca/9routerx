@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	json "encoding/json/v2"
 	"errors"
@@ -46,7 +47,7 @@ func (r *Repo) RecordModelDeprecation(dep providers.ModelDeprecation) error {
 // GetModelDeprecation returns what is recorded for one provider/model pair.
 func (r *Repo) GetModelDeprecation(provider, model string) (*providers.ModelDeprecation, error) {
 	var raw string
-	err := r.db.QueryRow(
+	err := r.db.QueryRowContext(context.Background(),
 		"SELECT value FROM kv WHERE scope = ? AND key = ? LIMIT 1",
 		deprecationScope, providers.DeprecationKey(provider, model),
 	).Scan(&raw)
@@ -70,13 +71,13 @@ func (r *Repo) GetModelDeprecation(provider, model string) (*providers.ModelDepr
 // "<provider>/<model>" key so the dashboard can look up a whole model list in
 // one pass.
 func (r *Repo) ListModelDeprecations(provider string) (map[string]providers.ModelDeprecation, error) {
-	rows, err := r.db.Query(
+	rows, err := r.db.QueryContext(context.Background(),
 		"SELECT key, value FROM kv WHERE scope = ? ORDER BY key", deprecationScope,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list model deprecations: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	out := make(map[string]providers.ModelDeprecation)
 	for rows.Next() {

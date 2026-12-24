@@ -168,24 +168,24 @@ func NewStallReaderWithContext(ctx context.Context, rc io.ReadCloser, timeout ti
 	s.timer = time.AfterFunc(timeout, func() {
 		log.Warn("stream", "stall detected", "label", label, "timeout", timeout)
 		s.stalled.Store(true)
-		s.Close()
+		_ = s.Close()
 	})
 	go func() {
 		if ctx != nil && ctx.Done() != nil {
 			select {
 			case <-shutdown.Done():
 				log.Info("stream", "shutdown, closing stream", "label", label)
-				s.Close()
+				_ = s.Close()
 			case <-ctx.Done():
 				log.Info("stream", "client context canceled, closing stream", "label", label)
-				s.Close()
+				_ = s.Close()
 			case <-s.done:
 			}
 		} else {
 			select {
 			case <-shutdown.Done():
 				log.Info("stream", "shutdown, closing stream", "label", label)
-				s.Close()
+				_ = s.Close()
 			case <-s.done:
 			}
 		}

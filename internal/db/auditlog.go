@@ -89,7 +89,7 @@ func (r *Repo) ListAuditLogs(ctx context.Context, limit int, actor, action strin
 	if err != nil {
 		return nil, fmt.Errorf("list audit logs: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	entries := make([]AuditLogEntry, 0)
 	for rows.Next() {

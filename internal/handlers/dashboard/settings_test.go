@@ -342,19 +342,23 @@ func TestHandleExportImportDatabase_RoundTrip(t *testing.T) {
 	}
 
 	var conns []string
-	rows, err := repo.RawDB().Query(`SELECT data FROM providerConnections`)
-	if err != nil {
-		t.Fatalf("query restored connections: %v", err)
-	}
-	for rows.Next() {
-		var data string
-		if err := rows.Scan(&data); err != nil {
-			rows.Close()
-			t.Fatalf("scan: %v", err)
+	func() {
+		rows, err := repo.RawDB().Query(`SELECT data FROM providerConnections`)
+		if err != nil {
+			t.Fatalf("query restored connections: %v", err)
 		}
-		conns = append(conns, data)
-	}
-	rows.Close()
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var data string
+			if err := rows.Scan(&data); err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			conns = append(conns, data)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("iterate restored connections: %v", err)
+		}
+	}()
 	if len(conns) != 1 {
 		t.Fatalf("expected 1 restored connection, got %d", len(conns))
 	}

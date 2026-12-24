@@ -360,7 +360,7 @@ func traeCreateSession(ctx context.Context, client *http.Client, baseURL string,
 	if err != nil {
 		return "", "", &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: traeJSONError(err.Error())}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", "", err
@@ -401,13 +401,13 @@ func traeStreamUpstream(ctx context.Context, client *http.Client, baseURL string
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: body}
 	}
 
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(cappedStream(resp.Body))
 	scanner.Buffer(make([]byte, maxTraeLineBytes), maxTraeLineBytes)
 	ev := ""
 	for scanner.Scan() {

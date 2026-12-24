@@ -143,11 +143,11 @@ func HandleKiro(w http.ResponseWriter, r *http.Request, body []byte) {
 		SendError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	defer upstream.Body.Close()
+	defer func() { _ = upstream.Body.Close() }()
 
 	if upstream.Header.Get("Content-Type") == "text/event-stream" {
-		PipeSSE(upstream, w)
+		_ = PipeSSE(upstream, w)
 	} else {
-		PipeJSON(upstream, w)
+		_ = PipeJSON(upstream, w)
 	}
 }

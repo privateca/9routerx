@@ -2,6 +2,7 @@
 package dbtest
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 
@@ -100,7 +101,7 @@ func SchemaStatements() []string {
 // ledger carryover tables fail in tests while working in production.
 func CreateTables(database *sql.DB) error {
 	for _, stmt := range SchemaStatements() {
-		if _, err := database.Exec(stmt); err != nil {
+		if _, err := database.ExecContext(context.Background(), stmt); err != nil {
 			return fmt.Errorf("create table: %w\nSQL: %s", err, stmt)
 		}
 	}

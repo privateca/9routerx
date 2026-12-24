@@ -397,7 +397,7 @@ func TestGetProviderNodeByPrefix(t *testing.T) {
 	}
 
 	// Match by prefix "cf"
-	node, data, err = repo.GetProviderNodeByPrefix("cf")
+	node, _, err = repo.GetProviderNodeByPrefix("cf")
 	if err != nil {
 		t.Fatalf("GetProviderNodeByPrefix returned error: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestGetProviderNodeByPrefix(t *testing.T) {
 	}
 
 	// Non-existent prefix
-	node, data, err = repo.GetProviderNodeByPrefix("zz")
+	node, _, err = repo.GetProviderNodeByPrefix("zz")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

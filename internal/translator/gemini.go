@@ -957,7 +957,7 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 		if err != nil {
 			continue
 		}
-		buf.WriteString(fmt.Sprintf("data: %s\n\n", string(payload)))
+		fmt.Fprintf(&buf, "data: %s\n\n", string(payload))
 	}
 	return buf.Bytes(), nil
 }
@@ -1028,9 +1028,10 @@ func convertContentToGeminiParts(content any) []GeminiPart {
 					if data, ok := audio["data"].(string); ok && data != "" {
 						format, _ := audio["format"].(string)
 						mimeType := "audio/" + format
-						if format == "mp3" {
+						switch format {
+						case "mp3":
 							mimeType = "audio/mpeg"
-						} else if format == "" {
+						case "":
 							mimeType = "audio/wav"
 						}
 						parts = append(parts, GeminiPart{

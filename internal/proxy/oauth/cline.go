@@ -77,7 +77,7 @@ func RefreshCline(ctx context.Context, p *Params) (*TokenResult, error) {
 		}
 		if (errStr != "" && (strings.Contains(errStr, "forbidden") || strings.Contains(errStr, "proxy") || strings.Contains(errStr, "connect tunnel failed") || strings.Contains(errStr, "blocked-by-allowlist"))) || (resp != nil && resp.StatusCode == http.StatusForbidden) {
 			if resp != nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 			}
 			reqClone, _ := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, bytes.NewReader(reqBody))
 			reqClone.Header = req.Header.Clone()
@@ -90,7 +90,7 @@ func RefreshCline(ctx context.Context, p *Params) (*TokenResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: request failed: %w", prov, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -98,7 +99,7 @@ func bindFailureSeen(start int64) bool {
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	size, err := logSize()
 	if err != nil {
@@ -132,10 +133,14 @@ func bindFailureSeen(start int64) bool {
 
 // probeHealthy reports whether /health answers 200.
 func probeHealthy(url string) bool {
-	resp, err := healthClient.Get(url)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 	if err != nil {
 		return false
 	}
-	defer resp.Body.Close()
+	resp, err := healthClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode == http.StatusOK
 }

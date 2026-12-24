@@ -62,6 +62,9 @@ func getRealUserDB(t *testing.T) (*db.Repo, func()) {
 				)
 			}
 		}
+		if rerr := rows.Err(); rerr != nil {
+			t.Fatalf("read providerConnections from real db: %v", rerr)
+		}
 	}
 	// Seed writable DB with real combos
 	cRows, err := roDB.Query("SELECT id, name, kind, models, createdAt, updatedAt FROM combos")
@@ -76,6 +79,9 @@ func getRealUserDB(t *testing.T) (*db.Repo, func()) {
 					id, name, kind, models, createdAt, updatedAt,
 				)
 			}
+		}
+		if rerr := cRows.Err(); rerr != nil {
+			t.Fatalf("read combos from real db: %v", rerr)
 		}
 	}
 

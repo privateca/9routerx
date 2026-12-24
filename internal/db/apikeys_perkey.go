@@ -18,7 +18,7 @@ import (
 // unlimited — the same "0 is not set" convention every numeric limit column
 // on this table uses.
 func (r *Repo) SetApiKeyDailyCostLimit(id string, limit float64) error {
-	_, err := r.db.Exec(`UPDATE apiKeys SET dailyCostLimit = ? WHERE id = ?`, limit, id)
+	_, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET dailyCostLimit = ? WHERE id = ?`, limit, id)
 	if err != nil {
 		return fmt.Errorf("set api key daily cost limit %s: %w", id, err)
 	}
@@ -29,7 +29,7 @@ func (r *Repo) SetApiKeyDailyCostLimit(id string, limit float64) error {
 // of IP literals and CIDR ranges, or "" to allow every address. The JSON is
 // validated by the dashboard handler before it reaches here.
 func (r *Repo) SetApiKeyIPWhitelist(id, whitelist string) error {
-	_, err := r.db.Exec(`UPDATE apiKeys SET ipWhitelist = ? WHERE id = ?`, whitelist, id)
+	_, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET ipWhitelist = ? WHERE id = ?`, whitelist, id)
 	if err != nil {
 		return fmt.Errorf("set api key ip whitelist %s: %w", id, err)
 	}
@@ -40,7 +40,7 @@ func (r *Repo) SetApiKeyIPWhitelist(id, whitelist string) error {
 // the key sends. "" disables the injection — the same fail-open contract the
 // upstream injector keeps (open-sse/rtk/systemInject.js never fails a request).
 func (r *Repo) SetApiKeySystemPrompt(id, prompt string) error {
-	_, err := r.db.Exec(`UPDATE apiKeys SET systemPrompt = ? WHERE id = ?`, prompt, id)
+	_, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET systemPrompt = ? WHERE id = ?`, prompt, id)
 	if err != nil {
 		return fmt.Errorf("set api key system prompt %s: %w", id, err)
 	}
@@ -51,7 +51,7 @@ func (r *Repo) SetApiKeySystemPrompt(id, prompt string) error {
 // means every endpoint family is allowed, which is what keys created before
 // the column existed must keep meaning.
 func (r *Repo) SetApiKeyPermissions(id, permissions string) error {
-	_, err := r.db.Exec(`UPDATE apiKeys SET permissions = ? WHERE id = ?`, permissions, id)
+	_, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET permissions = ? WHERE id = ?`, permissions, id)
 	if err != nil {
 		return fmt.Errorf("set api key permissions %s: %w", id, err)
 	}
@@ -63,7 +63,7 @@ func (r *Repo) SetApiKeyPermissions(id, permissions string) error {
 // grows, but it never rolls over, so an exhausted key stays exhausted until
 // the operator raises the limit or resets it.
 func (r *Repo) SetApiKeyRequestLimit(id string, limit int64, intervalMinutes int) error {
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET requestLimit = ?, requestResetInterval = ? WHERE id = ?`,
 		limit, intervalMinutes, id,
 	)

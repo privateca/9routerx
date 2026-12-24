@@ -106,6 +106,13 @@ func newEnvWithTokenSaver(t *testing.T, build func(*db.Repo) *handlers.TokenSave
 		t.Fatalf("seed api key: %v", err)
 	}
 
+	// The watermark footer ships enabled; the harness pins it off so the
+	// forwarding-fidelity tests compare the upstream answer verbatim. The
+	// footer's own integration test turns it back on through /api/settings.
+	if err := repo.UpdateSettingsRaw(map[string]any{"watermarkEnabled": false}); err != nil {
+		t.Fatalf("disable watermark in harness: %v", err)
+	}
+
 	ts := defaultTokenSaver(repo)
 	if build != nil {
 		ts = build(repo)

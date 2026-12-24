@@ -55,12 +55,12 @@ func openBundleRepo() (*db.Repo, func(), error) {
 		return nil, nil, fmt.Errorf("open database: %w", err)
 	}
 	if err := db.EnsureCoreSchema(conn); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, nil, fmt.Errorf("ensure schema: %w", err)
 	}
 	repo := db.NewRepo(conn)
 	repo.SetVault(vault.NewFromEnv())
-	return repo, func() { conn.Close() }, nil
+	return repo, func() { _ = conn.Close() }, nil
 }
 
 // writeBundleFile lands the bundle with owner-only permissions. On Windows

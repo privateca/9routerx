@@ -305,7 +305,6 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		if ineligible {
 			log.Warn("connections", "pinned connection ineligible, falling back to strategy",
 				"provider", provider, "conn", conn.ID, "reason", reason)
-			connectionID = ""
 			conn = nil
 		}
 	}
@@ -1322,7 +1321,7 @@ func isClineWorkOSJWT(token string) bool {
 	}
 	for i := 0; i < dot; i++ {
 		c := token[i]
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
 			return false
 		}
 	}
@@ -1509,7 +1508,6 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 			}
 			if c.LastUsedAt == nil {
 				winner = i
-				oldest = nil
 				break
 			}
 			if oldest == nil || *c.LastUsedAt < *oldest {

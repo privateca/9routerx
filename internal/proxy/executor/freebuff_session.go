@@ -228,7 +228,7 @@ func releaseFreebuffSession(ctx context.Context, client *http.Client, baseURL, t
 	if err != nil {
 		return 0, fmt.Errorf("freebuff session release failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	if err != nil {
@@ -443,7 +443,7 @@ func postFreebuffSession(ctx context.Context, client *http.Client, baseURL, toke
 	if err != nil {
 		return nil, fmt.Errorf("freebuff session request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	if err != nil {

@@ -33,7 +33,7 @@ const maxEventBytes = maxScanBody
 // BlockedMessage is what the client is told when a response is cut by a
 // policy. It names no detector and no matched value: a message that said what
 // was found would confirm to a prober exactly which patterns this install runs.
-const BlockedMessage = "Response blocked by a configured guardrail policy"
+const BlockedMessage = "response blocked by a configured guardrail policy"
 
 // sseDoneFrame closes every event stream the gateway writes. A stream cut by a
 // policy must end the way any other completed stream does, or strict clients
@@ -201,7 +201,7 @@ func (o *Outbound) Close() {
 			return
 		}
 	}
-	o.writeTerminalFrames()
+	_ = o.writeTerminalFrames()
 	if f, ok := o.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}

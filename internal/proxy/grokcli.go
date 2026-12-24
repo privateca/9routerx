@@ -191,7 +191,7 @@ func ForwardKiro(ctx context.Context, client *http.Client, cfg *providers.Provid
 		}
 		// Surface rejected the credential or retired the path: drain and try the
 		// next gateway rather than reporting a dead account.
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("kiro: no endpoint available")
@@ -327,25 +327,4 @@ func cleanKiroBody(body []byte) []byte {
 		return out
 	}
 	return body
-}
-
-// ForwardAzure forwards to Azure OpenAI with api-key header.
-// URL (endpoint) is constructed by the caller from env config.
-func ForwardAzure(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey string, body []byte, isStream bool, endpoint string) (*http.Response, error) {
-	headers := map[string]string{"Content-Type": "application/json", "api-key": apiKey}
-	streamHeaders(headers, isStream)
-	return DoRequest(ctx, client, "POST", endpoint, headers, body)
-}
-
-// ForwardCommandcode forwards to CommandCode with custom headers and forced streaming.
-// Body transformation (force stream=true) is done by the caller.
-func ForwardCommandcode(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey string, body []byte) (*http.Response, error) {
-	headers := map[string]string{
-		"Content-Type":           "application/json",
-		"Authorization":          "Bearer " + apiKey,
-		"x-command-code-version": providers.CommandCodeCLIVersion(),
-		"x-cli-environment":      "production",
-		"Accept":                 "text/event-stream",
-	}
-	return DoRequest(ctx, client, "POST", cfg.BaseURL, headers, body)
 }

@@ -199,7 +199,7 @@ func debugStep(msg string, kv ...any) {
 		for i := 0; i+1 < len(kv); i += 2 {
 			fmt.Fprintf(&b, " %v=%v", kv[i], kv[i+1])
 		}
-		fmt.Fprintln(debugOut, b.String())
+		_, _ = fmt.Fprintln(debugOut, b.String())
 	}
 }
 

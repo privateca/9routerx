@@ -238,10 +238,14 @@ func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Req
 	if body != nil {
 		req.ContentLength = r.ContentLength
 	}
-	// Forward headers minus hop-by-hop + host.
+	// Forward headers minus hop-by-hop + host, and never the gateway's own
+	// credential headers (AZ-07): x-9r-access-token / x-9r-cli-token /
+	// x-9r-password were forwarded to a Headroom URL from settings, which a
+	// write token can point at any host. They are stripped for every target,
+	// loopback included.
 	for k, vv := range r.Header {
 		lk := strings.ToLower(k)
-		if hopByHopHeaders[lk] || lk == "host" {
+		if hopByHopHeaders[lk] || lk == "host" || strings.HasPrefix(lk, "x-9r-") {
 			continue
 		}
 		for _, v := range vv {
@@ -259,7 +263,7 @@ func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Req
 		writeHeadroomError(w, http.StatusBadGateway, err.Error(), "")
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if sub == "dashboard" && strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 		html, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
@@ -279,13 +283,13 @@ func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Req
 		// is exactly the same-origin execution this branch must not permit.
 		w.Header().Set("Content-Security-Policy", headroomDashboardCSP)
 		w.WriteHeader(resp.StatusCode)
-		w.Write([]byte(headroom.RewriteDashboardHTML(string(html))))
+		_, _ = w.Write([]byte(headroom.RewriteDashboardHTML(string(html))))
 		return
 	}
 
 	copyProxyResponseHeaders(w, resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, resp.Body)
 }
 
 func copyProxyResponseHeaders(w http.ResponseWriter, hdr http.Header) {

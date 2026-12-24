@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -33,13 +34,23 @@ func MigrateLegacyProviderIDs(db *sql.DB) error {
 	if db == nil {
 		return fmt.Errorf("migrate legacy provider ids: nil db")
 	}
+	// F-03: the rewrite runs in one transaction so a crash between two legacy
+	// ids cannot leave half the connections on the legacy spelling.
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return fmt.Errorf("migrate legacy provider ids: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	for legacy, canonical := range legacyProviderIDs {
-		if _, err := db.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`UPDATE providerConnections SET provider = ? WHERE provider = ?`,
 			canonical, legacy,
 		); err != nil {
 			return fmt.Errorf("migrate legacy provider id %q -> %q: %w", legacy, canonical, err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migrate legacy provider ids: commit: %w", err)
 	}
 	return nil
 }

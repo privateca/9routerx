@@ -5,7 +5,6 @@
   import { Loader2 } from 'lucide-svelte'
   import {
     api,
-    getStoredAPIKey,
     onUnauthorized,
     type APIKey,
     type Combo,
@@ -188,8 +187,9 @@
       settings = settingsRes
       // Every cost surface reads the display currency from the store, so it is
       // pushed in wherever the settings land.
-      setDisplayCurrency(settingsRes.displayCurrency)
-      setBackgroundAnimation(settingsRes.backgroundAnimation)
+      const settingsObj = settingsRes as Settings
+      setDisplayCurrency(settingsObj.displayCurrency ?? null)
+      setBackgroundAnimation(settingsObj.backgroundAnimation ?? true)
     } finally {
       settingsLoaded = true
       isLoading = false
@@ -361,6 +361,8 @@
     endpoint: { title: 'Endpoint & Key', description: 'API endpoint and key configuration' },
     connections: { title: 'Providers & Endpoints', description: 'Manage your AI provider connections' },
     combos: { title: 'Combo & Routing', description: 'Model combos and failover strategies' },
+    'media-video': { title: 'Media · Video', description: 'Video generation providers' },
+    keys: { title: 'API Keys', description: 'API keys and access policies' },
     // The two moved tabs are sections of the Usage page, so the TopBar keeps
     // the Usage title and the section's own header below it names the section.
     'usage-cache': { title: 'Usage & Analytics', description: 'Monitor your API usage, token consumption, and request logs' },
@@ -412,10 +414,6 @@
     },
   }
 
-  function handleOpenNewCombo() {
-    navigate('combos')
-    isCreateComboOpen = true
-  }
   let isUpdateModalOpen = $state(false)
   let systemUpdateInfo = $state<SystemVersionInfo | null>(null)
   let systemVersion = $state(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '')

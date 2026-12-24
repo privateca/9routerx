@@ -2,9 +2,14 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -842,7 +847,7 @@ var usageLedgerTables = []tableDef{
 // EnsureLedgerTables creates the Go-only tables the ledger retention needs.
 // Exported for the same reason as EnsureKeiRouterTables: a test fixture that
 // builds only the upstream core schema still gets the shape the runtime queries.
-func EnsureLedgerTables(db *sql.DB) error {
+func EnsureLedgerTables(db schemaExec) error {
 	if db == nil {
 		return fmt.Errorf("usage ledger tables: nil db")
 	}
@@ -912,6 +917,153 @@ var deferredIndexes = []string{
 	"CREATE INDEX IF NOT EXISTS idx_pc_last_used ON providerConnections(lastUsedAt)",
 }
 
+// schemaExec is the statement surface the bootstrap helpers need. *sql.DB,
+// *sql.Conn and *sql.Tx all satisfy it, so EnsureCoreSchema can run the whole
+// bootstrap on one connection inside BEGIN IMMEDIATE (F-01/F-03) while the
+// exported helpers keep accepting a *sql.DB.
+type schemaExec interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	PrepareContext(ctx context.Context, query string) (*sql.Stmt, error)
+}
+
+// maxSchemaVersion is the newest schemaVersion this binary understands. A
+// database stamped higher was written by a newer build; bootstrap refuses it
+// instead of half-reading a schema it does not know (F-01).
+const maxSchemaVersion = 1
+
+// schemaQuoteIdent quotes a SQLite identifier for the DDL built here.
+func schemaQuoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// checkSchemaVersion refuses a database stamped with a schemaVersion newer
+// than this binary supports. A missing or unparseable stamp is treated as a
+// legacy database (bootstrap writes the current version).
+func checkSchemaVersion(ctx context.Context, db *sql.DB) error {
+	var exists int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='_meta'`).Scan(&exists); err != nil || exists == 0 {
+		return nil
+	}
+	var raw string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM _meta WHERE key='schemaVersion'`).Scan(&raw); err != nil {
+		return nil
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return nil
+	}
+	if v > maxSchemaVersion {
+		return fmt.Errorf("core schema: database schemaVersion %d is newer than this binary supports (%d); refusing to open a database from a newer build", v, maxSchemaVersion)
+	}
+	return nil
+}
+
+// schemaChangePending reports whether the bootstrap would create a table or
+// add a column to the existing database.
+func schemaChangePending(ctx context.Context, db *sql.DB) bool {
+	for _, t := range coreSchema() {
+		var exists int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name=?`, t.name).Scan(&exists); err != nil {
+			return false
+		}
+		if exists == 0 {
+			return true
+		}
+		have, err := schemaTableColumns(ctx, db, t.name)
+		if err != nil {
+			return false
+		}
+		for _, c := range t.columns {
+			if !have[c[0]] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// snapshotFileName returns a unique snapshot filename in the backups dir: the
+// timestamp plus nanoseconds and a process-local sequence, so two snapshots in
+// the same second (or a frozen test clock) never collide on VACUUM INTO, which
+// refuses an existing target.
+var snapshotSeq atomic.Uint64
+
+func snapshotFileName(prefix string) string {
+	return fmt.Sprintf("%s-%s-%09d-%d.sqlite", prefix, time.Now().UTC().Format("20060102-150405"), time.Now().UTC().Nanosecond(), snapshotSeq.Add(1))
+}
+
+// mainDatabaseFilePath returns the on-disk path of the main database, or "".
+func mainDatabaseFilePath(ctx context.Context, db *sql.DB) string {
+	rows, err := db.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = rows.Close() }()
+	path := ""
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if err := rows.Scan(&seq, &name, &file); err == nil && name == "main" {
+			path = file
+		}
+	}
+	if rows.Err() != nil {
+		return ""
+	}
+	return path
+}
+
+// schemaTableColumns returns the column-name set of one table.
+func schemaTableColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	have := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err == nil {
+			have[name] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return have, nil
+}
+
+// snapshotBeforeMigration takes a VACUUM INTO copy of an existing on-disk
+// database before a bootstrap that will change its schema (F-01), so a crash
+// or a bad migration leaves a recoverable file next to the database.
+func snapshotBeforeMigration(ctx context.Context, db *sql.DB) error {
+	path := mainDatabaseFilePath(ctx, db)
+	if path == "" || strings.HasPrefix(path, ":") || strings.HasPrefix(path, "file::memory:") {
+		return nil
+	}
+	var tables int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil || tables == 0 {
+		return nil
+	}
+	if !schemaChangePending(ctx, db) {
+		return nil
+	}
+	dir := filepath.Join(filepath.Dir(path), "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("core schema: create pre-migration backup dir: %w", err)
+	}
+	snap := filepath.Join(dir, snapshotFileName("pre-migrate"))
+	escaped := strings.ReplaceAll(snap, "'", "''")
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s'", escaped)); err != nil {
+		return fmt.Errorf("core schema: pre-migration snapshot: %w", err)
+	}
+	return nil
+}
+
 // EnsureCoreSchema creates the upstream core tables/indexes when absent,
 // backfills missing columns on existing databases, and seeds the minimal
 // rows a fresh dashboard needs. Safe to call on every startup: every
@@ -921,8 +1073,40 @@ func EnsureCoreSchema(db *sql.DB) error {
 	if db == nil {
 		return fmt.Errorf("core schema: nil db")
 	}
+	ctx := context.Background()
+
+	// F-01: a database stamped by a newer binary is refused before any DDL.
+	if err := checkSchemaVersion(ctx, db); err != nil {
+		return err
+	}
+	// F-01: snapshot an existing database before a bootstrap that changes it.
+	if err := snapshotBeforeMigration(ctx, db); err != nil {
+		return err
+	}
+
+	// F-01 / F-03: the whole bootstrap runs on ONE connection inside BEGIN
+	// IMMEDIATE. A crash mid-bootstrap rolls back instead of leaving a partial
+	// schema, and two processes booting against the same database serialise
+	// instead of racing ALTER TABLE (the loser no longer dies on a duplicate
+	// column).
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("core schema: reserve connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("core schema: begin bootstrap transaction: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+	var tx schemaExec = conn
+
 	for _, t := range coreSchema() {
-		if err := ensureTable(db, t); err != nil {
+		if err := ensureTable(tx, t); err != nil {
 			return err
 		}
 	}
@@ -937,23 +1121,23 @@ func EnsureCoreSchema(db *sql.DB) error {
 	// more. A user's rows, columns and every other index are untouched — this
 	// is a schema object, not data.
 	for _, superseded := range supersededIndexes {
-		if _, err := db.Exec(superseded); err != nil {
+		if _, err := tx.ExecContext(ctx, superseded); err != nil {
 			return fmt.Errorf("core schema: drop superseded index: %w", err)
 		}
 	}
-	if err := EnsureKeiRouterTables(db); err != nil {
+	if err := EnsureKeiRouterTables(tx); err != nil {
 		return err
 	}
-	if err := EnsureLedgerTables(db); err != nil {
+	if err := EnsureLedgerTables(tx); err != nil {
 		return err
 	}
-	if err := EnsureThoughtSignatureTables(db); err != nil {
+	if err := EnsureThoughtSignatureTables(tx); err != nil {
 		return err
 	}
-	if err := EnsureAdditiveColumns(db); err != nil {
+	if err := EnsureAdditiveColumns(tx); err != nil {
 		return err
 	}
-	if err := EnsureAuditChainColumns(db); err != nil {
+	if err := EnsureAuditChainColumns(tx); err != nil {
 		return err
 	}
 	// Only now does every go-only column exist, so the indexes that name one
@@ -961,23 +1145,27 @@ func EnsureCoreSchema(db *sql.DB) error {
 	// TeamSpendInWindow falling back to a ledger scan would put a multi-second
 	// read on the dashboard's poll path.
 	for _, idx := range deferredIndexes {
-		if _, err := db.Exec(idx); err != nil {
+		if _, err := tx.ExecContext(ctx, idx); err != nil {
 			return fmt.Errorf("core schema: create deferred index: %w", err)
 		}
 	}
-	if _, err := db.Exec(
+	if _, err := tx.ExecContext(ctx,
 		`INSERT OR IGNORE INTO _meta(key, value) VALUES('schemaVersion', '1')`,
 	); err != nil {
 		return fmt.Errorf("core schema: seed _meta: %w", err)
 	}
-	if _, err := db.Exec(
+	if _, err := tx.ExecContext(ctx,
 		`INSERT OR IGNORE INTO settings(id, data) VALUES(1, '{}')`,
 	); err != nil {
 		return fmt.Errorf("core schema: seed settings: %w", err)
 	}
-	if err := BackfillCompressionAnalytics(db); err != nil {
+	if err := BackfillCompressionAnalytics(tx); err != nil {
 		return err
 	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("core schema: commit bootstrap transaction: %w", err)
+	}
+	committed = true
 	return nil
 }
 
@@ -992,7 +1180,7 @@ func EnsureCoreSchema(db *sql.DB) error {
 // builds only the tables it exercises has no use for the other columns, and
 // failing the whole pass over them would break fixtures testing unrelated
 // behaviour.
-func EnsureAdditiveColumns(db *sql.DB) error {
+func EnsureAdditiveColumns(db schemaExec) error {
 	for _, c := range goOnlyColumns {
 		exists, err := tableExistsOnDB(db, c[0])
 		if err != nil {
@@ -1010,9 +1198,9 @@ func EnsureAdditiveColumns(db *sql.DB) error {
 
 // tableExistsOnDB reports whether a table is present, probed through sqlite_master
 // so the answer does not depend on rewordable driver error strings.
-func tableExistsOnDB(db *sql.DB, table string) (bool, error) {
+func tableExistsOnDB(db schemaExec, table string) (bool, error) {
 	var count int
-	err := db.QueryRow(
+	err := db.QueryRowContext(context.Background(),
 		`SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = ?`, table,
 	).Scan(&count)
 	if err != nil {
@@ -1025,7 +1213,7 @@ func tableExistsOnDB(db *sql.DB, table string) (bool, error) {
 // (per-key model access, guardrail policies, guardrail audit logs). Exported so
 // a test fixture that only builds the upstream core tables still gets the full
 // runtime shape instead of failing on a missing table at the first query.
-func EnsureKeiRouterTables(db *sql.DB) error {
+func EnsureKeiRouterTables(db schemaExec) error {
 	if db == nil {
 		return fmt.Errorf("keirouter tables: nil db")
 	}
@@ -1041,7 +1229,7 @@ func EnsureKeiRouterTables(db *sql.DB) error {
 	// path that creates the plans table also guarantees the row exists, so a
 	// key assigned to "default" always resolves to a plan instead of silently
 	// reading as unplanned. INSERT OR IGNORE keeps it stable across boots.
-	if _, err := db.Exec( //nolint:noctx
+	if _, err := db.ExecContext(context.Background(),
 		`INSERT OR IGNORE INTO plans (id, tenant_id, name, description, limit_micros, limit_tokens, rpm_limit, tpm_limit, concurrency_limit, period, alert_pct, hard_cutoff, allowed_models, created_at, updated_at)
 		 VALUES ('default', 'default', 'Default', 'Default plan for existing keys', 0, 0, 0, 0, 0, 'monthly', 80, 0, '', ?, ?)`,
 		time.Now().UTC().Format(time.RFC3339),
@@ -1052,7 +1240,7 @@ func EnsureKeiRouterTables(db *sql.DB) error {
 	return nil
 }
 
-func ensureTable(db *sql.DB, t tableDef) error {
+func ensureTable(db schemaExec, t tableDef) error {
 	defs := make([]string, 0, len(t.columns)+1)
 	for _, c := range t.columns {
 		defs = append(defs, c[0]+" "+c[1])
@@ -1060,7 +1248,7 @@ func ensureTable(db *sql.DB, t tableDef) error {
 	if t.primaryKey != "" {
 		defs = append(defs, t.primaryKey)
 	}
-	if _, err := db.Exec(
+	if _, err := db.ExecContext(context.Background(),
 		fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", t.name, strings.Join(defs, ", ")),
 	); err != nil {
 		return fmt.Errorf("core schema: create table %s: %w", t.name, err)
@@ -1071,7 +1259,7 @@ func ensureTable(db *sql.DB, t tableDef) error {
 		}
 	}
 	for _, idx := range t.indexes {
-		if _, err := db.Exec(idx); err != nil {
+		if _, err := db.ExecContext(context.Background(), idx); err != nil {
 			return fmt.Errorf("core schema: create index on %s: %w", t.name, err)
 		}
 	}
@@ -1081,12 +1269,12 @@ func ensureTable(db *sql.DB, t tableDef) error {
 // addColumnIfMissing ports the upstream sync guard: SQLite forbids PRIMARY
 // KEY / UNIQUE inside ADD COLUMN, so those fragments are stripped — they
 // only take effect at CREATE TABLE time on fresh databases.
-func addColumnIfMissing(db *sql.DB, table, column, definition string) error {
-	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+func addColumnIfMissing(db schemaExec, table, column, definition string) error {
+	rows, err := db.QueryContext(context.Background(), fmt.Sprintf("PRAGMA table_info(%s)", table))
 	if err != nil {
 		return fmt.Errorf("core schema: inspect %s: %w", table, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var (
 		cid, notNull, pk int
 		name, colType    string
@@ -1103,16 +1291,30 @@ func addColumnIfMissing(db *sql.DB, table, column, definition string) error {
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("core schema: read %s columns: %w", table, err)
 	}
+	upperDef := strings.ToUpper(definition)
+	needsUnique := strings.Contains(upperDef, "UNIQUE") || strings.Contains(upperDef, "PRIMARY KEY")
 	safe := definition
 	for _, frag := range []string{"PRIMARY KEY AUTOINCREMENT", "PRIMARY KEY", "UNIQUE"} {
 		safe = strings.ReplaceAll(safe, frag, "")
 	}
 	safe = strings.TrimSpace(safe)
 	safe = strings.Join(strings.Fields(safe), " ")
-	if _, err := db.Exec(
+	if _, err := db.ExecContext(context.Background(),
 		fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, safe),
 	); err != nil {
 		return fmt.Errorf("core schema: add column %s.%s: %w", table, column, err)
+	}
+	// F-02: SQLite forbids UNIQUE / PRIMARY KEY inside ADD COLUMN, so the
+	// fragment is stripped above — but the constraint must not silently
+	// vanish on an upgraded database. A unique index restores the same
+	// guarantee for the added column (multiple NULLs stay allowed, exactly
+	// like a UNIQUE column).
+	if needsUnique {
+		idx := fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s ON %s (%s)",
+			schemaQuoteIdent("ux_"+table+"_"+column), schemaQuoteIdent(table), schemaQuoteIdent(column))
+		if _, err := db.ExecContext(context.Background(), idx); err != nil {
+			return fmt.Errorf("core schema: unique index for %s.%s: %w", table, column, err)
+		}
 	}
 	return nil
 }

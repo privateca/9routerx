@@ -40,7 +40,7 @@ var ErrProviderNodeIDTaken = errors.New("provider node id already in use")
 // does not depend on a message string the driver is free to reword.
 func tableExists(tx *sql.Tx, name string) bool {
 	var count int
-	if err := tx.QueryRow(
+	if err := tx.QueryRowContext(context.Background(),
 		`SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = ?`, name,
 	).Scan(&count); err != nil {
 		return false
@@ -63,14 +63,14 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 		return node, nil
 	}
 
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("rename provider node %s: begin transaction: %w", oldID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	var taken int
-	if err := tx.QueryRow(`SELECT COUNT(1) FROM providerNodes WHERE id = ?`, newID).Scan(&taken); err != nil {
+	if err := tx.QueryRowContext(context.Background(), `SELECT COUNT(1) FROM providerNodes WHERE id = ?`, newID).Scan(&taken); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: check target id: %w", oldID, err)
 	}
 	if taken > 0 {
@@ -80,13 +80,13 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 	// connection-shaped reason, and an untouched connection column would leave
 	// the node with no reachable credentials.
 	var source int
-	if err := tx.QueryRow(`SELECT COUNT(1) FROM providerNodes WHERE id = ?`, oldID).Scan(&source); err != nil {
+	if err := tx.QueryRowContext(context.Background(), `SELECT COUNT(1) FROM providerNodes WHERE id = ?`, oldID).Scan(&source); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: count source row: %w", oldID, err)
 	}
 	if source == 0 {
 		return nil, ErrProviderNodeNotFound
 	}
-	if _, err := tx.Exec(`UPDATE providerConnections SET provider = ? WHERE provider = ?`, newID, oldID); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `UPDATE providerConnections SET provider = ? WHERE provider = ?`, newID, oldID); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: move connections: %w", oldID, err)
 	}
 
@@ -112,7 +112,7 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 		if !tableExists(tx, table) {
 			continue
 		}
-		if _, err := tx.Exec(`UPDATE `+table+` SET provider = ? WHERE provider = ?`, newID, oldID); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `UPDATE `+table+` SET provider = ? WHERE provider = ?`, newID, oldID); err != nil {
 			return nil, fmt.Errorf("rename provider node %s: move %s: %w", oldID, table, err)
 		}
 	}
@@ -121,12 +121,16 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 		return nil, fmt.Errorf("rename provider node %s: move settings: %w", oldID, err)
 	}
 
-	if _, err := tx.Exec(`UPDATE providerNodes SET id = ? WHERE id = ?`, newID, oldID); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `UPDATE providerNodes SET id = ? WHERE id = ?`, newID, oldID); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: move node row: %w", oldID, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("rename provider node %s: commit: %w", oldID, err)
 	}
+	// The rename rewrote provider-keyed maps inside the settings blob outside
+	// updateSettings; drop the cached per-request settings reads so they do not
+	// keep serving the pre-rename answer until the TTL expires.
+	r.InvalidateSettingsReadCache()
 
 	node, _, err := r.GetProviderNodeByID(newID)
 	if err != nil {
@@ -146,7 +150,7 @@ func (r *Repo) RenameProviderNode(oldID, newID string) (*models.ProviderNode, er
 // and whose value stays is indistinguishable from one that was never touched
 // once the old key is gone.
 func renameCustomModels(tx *sql.Tx, oldID, newID string) error {
-	rows, err := tx.Query(`SELECT key, value FROM kv WHERE scope = 'customModels'`)
+	rows, err := tx.QueryContext(context.Background(), `SELECT key, value FROM kv WHERE scope = 'customModels'`)
 	if err != nil {
 		return err
 	}
@@ -177,15 +181,15 @@ func renameCustomModels(tx *sql.Tx, oldID, newID string) error {
 		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	for _, d := range deletes {
-		if _, err := tx.Exec(`DELETE FROM kv WHERE scope = 'customModels' AND key = ?`, d.key); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = 'customModels' AND key = ?`, d.key); err != nil {
 			return err
 		}
 	}
 	for _, ins := range inserts {
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT INTO kv (scope, key, value) VALUES ('customModels', ?, ?)`,
 			ins.key, ins.value,
 		); err != nil {
@@ -232,17 +236,17 @@ func rewriteCustomModelValue(value, oldID, newID string) (string, bool) {
 // provider alias the dashboard toggled models under.
 func renameDisabledModels(tx *sql.Tx, oldID, newID string) error {
 	var raw string
-	err := tx.QueryRow(`SELECT value FROM kv WHERE scope = 'disabledModels' AND key = ?`, oldID).Scan(&raw)
+	err := tx.QueryRowContext(context.Background(), `SELECT value FROM kv WHERE scope = 'disabledModels' AND key = ?`, oldID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM kv WHERE scope = 'disabledModels' AND key = ?`, oldID); err != nil {
+	if _, err := tx.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = 'disabledModels' AND key = ?`, oldID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(
+	_, err = tx.ExecContext(context.Background(),
 		`INSERT INTO kv (scope, key, value) VALUES ('disabledModels', ?, ?)`,
 		newID, raw,
 	)
@@ -255,7 +259,7 @@ func renameDisabledModels(tx *sql.Tx, oldID, newID string) error {
 // node id would otherwise keep an alias resolving to a provider that no longer
 // exists.
 func renameModelAliases(tx *sql.Tx, oldID, newID string) error {
-	rows, err := tx.Query(`SELECT key, value FROM kv WHERE scope = 'modelAliases'`)
+	rows, err := tx.QueryContext(context.Background(), `SELECT key, value FROM kv WHERE scope = 'modelAliases'`)
 	if err != nil {
 		return err
 	}
@@ -287,15 +291,15 @@ func renameModelAliases(tx *sql.Tx, oldID, newID string) error {
 		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	for _, d := range deletes {
-		if _, err := tx.Exec(`DELETE FROM kv WHERE scope = 'modelAliases' AND key = ?`, d.key); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = 'modelAliases' AND key = ?`, d.key); err != nil {
 			return err
 		}
 	}
 	for _, ins := range inserts {
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
 			ins.key, ins.value,
 		); err != nil {
@@ -369,7 +373,7 @@ func renameComboMembers(tx *sql.Tx, oldID, newID string) error {
 	}
 
 	for _, u := range updates {
-		if _, err := tx.Exec(`UPDATE combos SET models = ? WHERE id = ?`, u.models, u.id); err != nil {
+		if _, err := tx.ExecContext(context.Background(), `UPDATE combos SET models = ? WHERE id = ?`, u.models, u.id); err != nil {
 			return err
 		}
 	}
@@ -382,7 +386,7 @@ func renameComboMembers(tx *sql.Tx, oldID, newID string) error {
 // id the rename just retired would silently drop all three.
 func renameSettingsProviderKeys(tx *sql.Tx, oldID, newID string) error {
 	var rawData string
-	err := tx.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
+	err := tx.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -416,7 +420,7 @@ func renameSettingsProviderKeys(tx *sql.Tx, oldID, newID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(
+	_, err = tx.ExecContext(context.Background(),
 		`INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
 		string(b),
 	)

@@ -504,19 +504,20 @@ func TranslateClaudeToOpenAI(claudeBody []byte) ([]byte, error) {
 
 	// Claude thinking config → OpenAI reasoning_effort (unified maps).
 	if creq.Thinking != nil {
-		if creq.Thinking.Type == "enabled" {
+		switch creq.Thinking.Type {
+		case "enabled":
 			if lvl := thinking.BudgetToLevel(creq.Thinking.Budget); lvl != "" {
 				oreq.ReasoningEffort = lvl
 			} else {
 				oreq.ReasoningEffort = "medium"
 			}
-		} else if creq.Thinking.Type == "disabled" {
+		case "disabled":
 			// "none" is the OpenAI dialect the thinking pipeline reads. A
 			// provider that forbids disabling clamps it to minimal; one that
 			// allows it forwards the disable. Dropping it here would leave the
 			// client asking for no reasoning with the provider default.
 			oreq.ReasoningEffort = "none"
-		} else if creq.Thinking.Type == "adaptive" {
+		case "adaptive":
 			effort := "high"
 			if creq.OutputConfig != nil && creq.OutputConfig.Effort != "" {
 				eff := strings.ToLower(creq.OutputConfig.Effort)
@@ -900,7 +901,7 @@ func AnchorClaudeCache(body []byte) []byte {
 					if cur, ok := m["cache_control"].(map[string]any); !ok || cur["type"] != "ephemeral" || cur["ttl"] != "1h" {
 						m["cache_control"] = want
 					}
-				} else if _, had := m["cache_control"]; had {
+				} else {
 					delete(m, "cache_control")
 				}
 			}

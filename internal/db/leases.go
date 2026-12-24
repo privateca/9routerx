@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -31,7 +32,7 @@ func EnsureUpstreamLeases(db *sql.DB) error {
 	if db == nil {
 		return fmt.Errorf("upstream_leases: nil db")
 	}
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS upstream_leases (
+	_, err := db.ExecContext(context.Background(), `CREATE TABLE IF NOT EXISTS upstream_leases (
 		scope      TEXT NOT NULL,
 		key        TEXT NOT NULL,
 		value      TEXT NOT NULL,
@@ -58,11 +59,11 @@ type Lease struct {
 // Expired rows are treated as absent (a later Acquire overwrites them).
 func (r *Repo) ReadLease(scope, key string) (*Lease, error) {
 	var value, expiresAt, updatedAt string
-	err := r.db.QueryRow(
+	err := r.db.QueryRowContext(context.Background(),
 		`SELECT value, expires_at, updated_at FROM upstream_leases
 		 WHERE scope = ? AND key = ? LIMIT 1`, scope, key,
 	).Scan(&value, &expiresAt, &updatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -89,7 +90,7 @@ func (r *Repo) AcquireLease(scope, key, value string, ttl time.Duration) (bool, 
 	expStr := exp.Format(time.RFC3339)
 	// Take over an expired row first (a dead holder's row must never block).
 	// The expires_at guard keeps this atomic: two racers cannot both match.
-	res, err := r.db.Exec(
+	res, err := r.db.ExecContext(context.Background(),
 		`UPDATE upstream_leases SET value = ?, expires_at = ?, updated_at = ?
 		 WHERE scope = ? AND key = ? AND expires_at <= ?`,
 		value, expStr, nowStr, scope, key, nowStr,
@@ -104,7 +105,7 @@ func (r *Repo) AcquireLease(scope, key, value string, ttl time.Duration) (bool, 
 	}
 	// No row at all: insert, but only when no live holder appeared meanwhile.
 	// A concurrent winner's row makes the SELECT guard miss, so we lose.
-	res, err = r.db.Exec(
+	res, err = r.db.ExecContext(context.Background(),
 		`INSERT INTO upstream_leases (scope, key, value, expires_at, updated_at)
 		 SELECT ?, ?, ?, ?, ?
 		 WHERE NOT EXISTS (
@@ -143,7 +144,7 @@ func isLeaseConflict(err error) bool {
 func (r *Repo) RefreshLease(scope, key, value string, ttl time.Duration) (bool, error) {
 	now := time.Now().UTC()
 	exp := now.Add(ttl)
-	res, err := r.db.Exec(
+	res, err := r.db.ExecContext(context.Background(),
 		`UPDATE upstream_leases SET expires_at = ?, updated_at = ?
 		 WHERE scope = ? AND key = ? AND value = ? AND expires_at > ?`,
 		exp.Format(time.RFC3339), now.Format(time.RFC3339),
@@ -163,7 +164,7 @@ func (r *Repo) RefreshLease(scope, key, value string, ttl time.Duration) (bool, 
 // A holder releasing a stale instanceId must never delete a fresh row stored
 // by another process that re-claimed meanwhile.
 func (r *Repo) ReleaseLease(scope, key, value string) error {
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`DELETE FROM upstream_leases WHERE scope = ? AND key = ? AND value = ?`,
 		scope, key, value,
 	)
@@ -206,7 +207,7 @@ func (r *Repo) UpsertLease(scope, key, value string, ttl time.Duration) error {
 	}
 	now := time.Now().UTC()
 	exp := now.Add(ttl)
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`INSERT INTO upstream_leases (scope, key, value, expires_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, updated_at = excluded.updated_at`,

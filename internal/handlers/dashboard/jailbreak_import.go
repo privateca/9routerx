@@ -501,6 +501,7 @@ func (imp *jailbreakImporter) importSource(ctx context.Context, repo *db.Repo, s
 	for _, f := range files {
 		wg.Add(1)
 		go func(f githubFile) {
+			defer handlerutil.RecoverWorker("jailbreak-import")
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()

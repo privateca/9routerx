@@ -148,7 +148,7 @@ func main() {
 							if err != nil {
 								return fmt.Errorf("open database: %w", err)
 							}
-							defer conn.Close()
+							defer func() { _ = conn.Close() }()
 							repo := db.NewRepo(conn)
 							dashH := dashboard.NewDashboardHandler(repo)
 							if err := backup.RestoreDatabase(cCtx.Context, repo, filePath, dashH.ImportDatabaseJSON); err != nil {
@@ -167,7 +167,7 @@ func main() {
 							if err != nil {
 								return fmt.Errorf("open database: %w", err)
 							}
-							defer conn.Close()
+							defer func() { _ = conn.Close() }()
 							repo := db.NewRepo(conn)
 							dashH := dashboard.NewDashboardHandler(repo)
 							bm := backup.NewManager(repo)
@@ -324,7 +324,7 @@ func runServer(cCtx *cli.Context) error {
 		logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 		if err == nil {
 			log.SetOutput(logFile)
-			defer logFile.Close()
+			defer func() { _ = logFile.Close() }()
 		} else {
 			log.Printf("[config] warning: cannot open LOG_FILE=%s, using stderr: %v", logPath, err)
 		}
@@ -406,7 +406,7 @@ func runServer(cCtx *cli.Context) error {
 	// A second signal force-quits immediately (e.g. a stream stuck mid-drain).
 	go func() {
 		<-signals
-		fmt.Fprintln(os.Stdout, "\n  Force quitting...")
+		_, _ = fmt.Fprintln(os.Stdout, "\n  Force quitting...")
 		os.Exit(1)
 	}()
 

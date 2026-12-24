@@ -217,7 +217,7 @@ func RefreshToken(cfg OAuthClientConfig, refreshToken string) (*OAuthTokenRespon
 	if err != nil {
 		return nil, fmt.Errorf("OAuth refresh POST: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, oauthTokenBodyLimit))
 	if err != nil {
@@ -275,16 +275,6 @@ func (o *OAuthConnectionData) IsExpired() bool {
 		return true
 	}
 	return time.Now().After(exp.Add(-60 * time.Second))
-}
-
-// BuildRefreshPayload builds the URL-encoded form body for a token refresh request.
-func (c *OAuthClientConfig) BuildRefreshPayload(refreshToken string) string {
-	return url.Values{
-		"client_id":     {c.ClientID},
-		"client_secret": {c.ClientSecret},
-		"refresh_token": {refreshToken},
-		"grant_type":    {"refresh_token"},
-	}.Encode()
 }
 
 // ParseRefreshResponse parses the JSON response from a token refresh endpoint.

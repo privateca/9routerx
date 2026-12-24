@@ -49,7 +49,7 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 		writePlainError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var payload struct {
 		Password    string `json:"password"`
@@ -62,6 +62,15 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 	}
 
 	raw := settingsOrEmpty(h)
+
+	// H-04: a request whose Host is not a loopback/IP/config host or a
+	// configured tunnel hostname is a DNS-rebinding attempt; refuse before any
+	// credential is checked and before any cookie could be issued for that
+	// origin. The /v1/api alias reaches this same handler with the same Host.
+	if !auth.TrustedDashboardHost(r, raw) {
+		writePlainError(w, http.StatusForbidden, "Host not allowed")
+		return
+	}
 
 	if auth.TunnelLoginBlocked(r, raw) {
 		writePlainError(w, http.StatusForbidden, "Dashboard access via tunnel is disabled")
@@ -267,7 +276,7 @@ func (h *DashboardHandler) HandleAuthLogout(w http.ResponseWriter, r *http.Reque
 			log.Warn("auth", "logout could not persist the session revocation floor", "error", err)
 		}
 	}
-	auth.ClearCookie(w)
+	auth.ClearCookie(w, r)
 	noStore(w)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true})
 }

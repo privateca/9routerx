@@ -3,6 +3,7 @@ package executor
 
 import (
 	json "encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,8 +69,8 @@ func TestClaudeWebDisabledByDefault(t *testing.T) {
 	if err == nil {
 		t.Fatal("disabled lane accepted a request")
 	}
-	ue, ok := err.(*proxy.UpstreamError)
-	if !ok {
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
 		t.Fatalf("error = %T, want *proxy.UpstreamError", err)
 	}
 	if ue.StatusCode != http.StatusForbidden {
@@ -179,8 +180,8 @@ func TestForwardClaudeWebMissingCookie(t *testing.T) {
 	if err == nil {
 		t.Fatal("missing cookie accepted")
 	}
-	ue, ok := err.(*proxy.UpstreamError)
-	if !ok || ue.StatusCode != http.StatusUnauthorized {
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("err = %v, want 401 UpstreamError", err)
 	}
 	if !strings.Contains(string(ue.Body), "missing_session") {
@@ -211,8 +212,8 @@ func TestForwardClaudeWebRefusals(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%s: turn accepted a refusal", tt.name)
 			}
-			ue, ok := err.(*proxy.UpstreamError)
-			if !ok {
+			var ue *proxy.UpstreamError
+			if !errors.As(err, &ue) {
 				t.Fatalf("%s: err = %T, want UpstreamError", tt.name, err)
 			}
 			if !strings.Contains(string(ue.Body), tt.wantSub) {

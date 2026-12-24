@@ -48,20 +48,13 @@ if [ "$IS_PRERELEASE" = true ]; then
   STABLE="$(grep -o '"latestVersion": *"[^"]*"' version.json | cut -d'"' -f4)"
   echo "  → version.json untouched (experimental build; manifest still advertises $STABLE)"
 else
-  # sed, not python3. `command -v python3` succeeds on Windows for the
-  # Microsoft Store app-execution stub, which then exits non-zero without
-  # running anything — and under `set -e` that aborted the bump after VERSION
-  # had already been rewritten, leaving the manifest on the old version and the
-  # release gate rejecting the tag. This path also has to work under BSD sed
-  # (macOS), which rejects `sed -i` without an argument, hence the .bak dance.
-  sed -i.bak "s/\"latestVersion\": *\"[^\"]*\"/\"latestVersion\": \"$NEW_VER\"/" version.json
-  rm -f version.json.bak
-  if ! grep -q "\"latestVersion\": *\"$NEW_VER\"" version.json; then
-    echo "ERROR: version.json still does not advertise $NEW_VER:" >&2
-    cat version.json >&2
-    exit 1
-  fi
-  echo "  → version.json"
+  # SC-02: version.json is NOT bumped here. It is the manifest every install
+  # polls, and a latestVersion that moves before the release assets exist
+  # advertises the new version with the previous release's URLs and digests.
+  # The release workflow writes the whole manifest atomically (URLs, sha256s,
+  # notes) after the binaries are uploaded, and the channel gate accepts a
+  # manifest that still names the previous stable release.
+  echo "  → version.json untouched (written by the release workflow after assets are final)"
 fi
 
 # 3. internal/updater/updater.go fallback

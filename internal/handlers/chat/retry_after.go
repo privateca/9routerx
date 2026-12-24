@@ -244,14 +244,14 @@ func (p *passRetry) writeError(cw *committedResponseWriter, lastErr *upstreamErr
 					errObj["retry_after"] = sec
 					updated, _ := json.Marshal(errBody)
 					cw.WriteHeader(lastErr.StatusCode)
-					cw.Write(updated)
+					_, _ = cw.Write(updated)
 					return
 				}
 			}
 		}
 	}
 	cw.WriteHeader(lastErr.StatusCode)
-	cw.Write(lastErr.Body)
+	_, _ = cw.Write(lastErr.Body)
 }
 
 // retryAfterWait reports how long the upstream asked the client to wait before

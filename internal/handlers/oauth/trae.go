@@ -57,7 +57,7 @@ func traePostJSON(ctx context.Context, url string, body any, headers map[string]
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return out, resp.StatusCode, err
 }
@@ -186,17 +186,17 @@ func parseTraeCallback(raw string) (refresh, loginHost, cloudTok string, err err
 	if e := pick("error", "error_code", "errorCode"); e != "" {
 		d := pick("error_description", "error_desc", "message")
 		if d != "" {
-			return "", "", "", fmt.Errorf("Trae auth failed: %s (%s)", e, d)
+			return "", "", "", fmt.Errorf("trae auth failed: %s (%s)", e, d)
 		}
-		return "", "", "", fmt.Errorf("Trae auth failed: %s", e)
+		return "", "", "", fmt.Errorf("trae auth failed: %s", e)
 	}
 	refresh = pick("refreshToken", "refresh_token", "RefreshToken")
 	if refresh == "" {
-		return "", "", "", fmt.Errorf("Trae callback missing refreshToken")
+		return "", "", "", fmt.Errorf("trae callback missing refreshToken")
 	}
 	loginHost = pick("loginHost", "login_host", "LoginHost", "host", "consoleHost")
 	if loginHost == "" {
-		return "", "", "", fmt.Errorf("Trae callback missing loginHost")
+		return "", "", "", fmt.Errorf("trae callback missing loginHost")
 	}
 	cloudTok = pick("x-cloudide-token", "xCloudideToken", "accessToken", "access_token", "token")
 	return refresh, loginHost, cloudTok, nil
@@ -335,14 +335,14 @@ func (h *OAuthHandler) HandleTraeExchange(w http.ResponseWriter, r *http.Request
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
 		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 				connName, string(dataBytes), now, connID,
 			)
 		} else {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
 				connID, "trae", connName, string(dataBytes), now, now,
 			)

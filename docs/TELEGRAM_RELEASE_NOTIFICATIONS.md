@@ -75,22 +75,35 @@ TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
 ## What the message looks like
 
 ```
-🚀 9RouterX v1.9.11
+🚀 9routerx v1.12.0
 ✅ Stable release
 
 What's new:
 
-✨ feat(dashboard): satukan enam baris kontrol menjadi satu menu
-🐛 fix(chat): error model-gated tidak mengunci seluruh akun
-… up to 10 entries
+• [Fixed] GET /api/keys now returns each key's planId (#443), so the Edit key & policy modal shows the assigned plan instead of "default" and a Save no longer…
+• [Fixed] kilo-gateway now carries the NoAuth registry flag, so the dashboard renders it as a keyless provider card with the proxy-pool selector…
+• [Performance] Per-key usage counters are batched: one UPDATE per key per second instead of one SQLite write per request on the auth hot path.
+• [Added] Per-account provider admission bounds are now operator settings: providerMaxConcurrency (default 16) and providerMaxQueue (default 128)…
+… up to 12 entries
 
-Release notes: https://github.com/yanstd888/9routerx/releases/tag/v1.9.11
-    docker pull ghcr.io/yanstd888/9routerx:1.9.11
+Release notes: https://github.com/yanstd888/9routerx/releases/tag/v1.12.0
+    docker pull ghcr.io/yanstd888/9routerx:1.12.0
 ```
 
-Only headings are listed, not their bullets: the full notes live on the
-release page, and a 700-line changelog is unreadable on a phone. A prerelease
-tag gets an experimental banner instead, because it is absent from `latest`.
+Each entry is the release's real detail, not a bare category heading: the
+script walks the notes as blocks, prefixes every bullet with its `## Fixed` /
+`### Performance` / … category, folds a bullet's wrapped continuation lines
+onto one line, treats a fragment's own title heading (`# perf(chat): …`) as an
+entry, and drops `Verification` and `Notes` blocks (test commands are not what
+readers want on a phone). Backticks and `**` are stripped because the message
+is sent as plain text. Each entry is clipped at 240 characters, and the whole
+message is kept under Telegram's 4096-character limit. When the whole
+`CHANGELOG.md` is passed (as in the `--dry-run` check above), scanning stops at
+the previous release heading so only the newest release is listed.
+
+A prerelease tag gets an experimental banner instead, because it is absent from
+`latest`. `scripts/notify-telegram-test.sh` (run by the Lint CI job) pins the
+format against a fixture.
 
 ## Why it lives in `release.yml`
 

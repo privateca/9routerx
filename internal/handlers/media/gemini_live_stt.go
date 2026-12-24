@@ -149,7 +149,7 @@ func (s *liveSTTSession) run(ctx context.Context) (*liveSTTResult, error) {
 		socket.SetReadLimit(geminiLiveMaxFrameBytes)
 
 		done, err := s.converse(ctx, socket, result)
-		socket.Close()
+		_ = socket.Close()
 		if done || err != nil {
 			return result, err
 		}

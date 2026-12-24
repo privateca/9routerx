@@ -33,7 +33,7 @@ func modelLockDataKey(model string) string {
 func (r *Repo) LockConnectionModel(connID, model string, durationSec int, backoffLevel int) error {
 	lockedUntil := time.Now().UTC().Add(time.Duration(durationSec) * time.Second).Format(time.RFC3339)
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections SET data = json_set(data, ?, ?, '$.backoffLevel', ?), updatedAt = ? WHERE id = ?`,
 		modelLockDataKey(model), lockedUntil, backoffLevel, now, connID,
 	)
@@ -90,7 +90,7 @@ func (r *Repo) RecordConnectionScopedError(connID, model, source string, status 
 	if err != nil {
 		return fmt.Errorf("marshal last error for %s: %w", connID, err)
 	}
-	_, err = r.db.Exec(
+	_, err = r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections
 		 SET data = json_set(data,
 		   '$.backoffLevel', ?,
@@ -123,7 +123,7 @@ func (r *Repo) LockConnectionRateLimit(connID string, until time.Time, backoffLe
 	if err != nil {
 		return fmt.Errorf("marshal last error for %s: %w", connID, err)
 	}
-	_, err = r.db.Exec(
+	_, err = r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections
 		 SET data = json_set(data,
 		   '$.rateLimitedUntil', ?,
@@ -148,7 +148,7 @@ func (r *Repo) LockConnectionRateLimit(connID string, until time.Time, backoffLe
 // model that is still in cooldown.
 func (r *Repo) ClearConnectionRateLimit(connID string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections
 		 SET data = json_set(data,
 		   '$.rateLimitedUntil', NULL,
@@ -200,7 +200,7 @@ func (r *Repo) ClearConnectionModelLocks(ctx context.Context, connID string) err
 // timestamp is in the future.
 func (r *Repo) IsConnectionModelLocked(connID, model string) (bool, error) {
 	var rawData string
-	err := r.db.QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
+	err := r.db.QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -216,7 +216,7 @@ func (r *Repo) IsConnectionModelLocked(connID, model string) (bool, error) {
 // Matches Next.js clearAccountError behavior.
 func (r *Repo) UnlockConnectionModel(connID, model string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections SET data = json_set(data, ?, json('null'), '$.backoffLevel', 0), updatedAt = ? WHERE id = ?`,
 		modelLockDataKey(model), now, connID,
 	)
@@ -230,7 +230,7 @@ func (r *Repo) UnlockConnectionModel(connID, model string) error {
 // on a connection when activated or re-validated (parity with #3830 / #7fee56ba).
 func (r *Repo) ResetConnectionHealthState(connID string) error {
 	var rawData string
-	err := r.db.QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
+	err := r.db.QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
 	if err != nil {
 		return err
 	}
@@ -263,7 +263,7 @@ func (r *Repo) ResetConnectionHealthState(connID string) error {
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = r.db.Exec("UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?", string(newBytes), now, connID)
+	_, err = r.db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?", string(newBytes), now, connID)
 	return err
 }
 
@@ -271,7 +271,7 @@ func (r *Repo) ResetConnectionHealthState(connID string) error {
 // Returns 0 when not set or on error.
 func (r *Repo) GetConnectionBackoffLevel(connID string) int {
 	var rawData string
-	err := r.db.QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
+	err := r.db.QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
 	if err != nil {
 		return 0
 	}
@@ -333,7 +333,7 @@ func (r *Repo) listConnectionData(query string, args ...any) ([]struct{ id, data
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []struct{ id, data string }
 	for rows.Next() {
 		var row struct{ id, data string }
@@ -388,7 +388,7 @@ func (r *Repo) clearSpecificModelLock(provider, model string) error {
 		if !locked {
 			continue
 		}
-		if _, err := r.db.Exec(
+		if _, err := r.db.ExecContext(context.Background(),
 			`UPDATE providerConnections SET data = json_set(data, ?, json('null'), '$.backoffLevel', 0), updatedAt = datetime('now') WHERE id = ?`,
 			key, p.id,
 		); err != nil {
@@ -414,7 +414,7 @@ func (r *Repo) clearConnectionModelLocks(id, data string) error {
 	}
 	q += ", '$.backoffLevel', 0), updatedAt = datetime('now') WHERE id = ?"
 	args = append(args, id)
-	_, err := r.db.Exec(q, args...)
+	_, err := r.db.ExecContext(context.Background(), q, args...)
 	return err
 }
 

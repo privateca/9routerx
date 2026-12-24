@@ -417,11 +417,11 @@ func TestCheckReturnsRefusedScope(t *testing.T) {
 	rl := NewRateLimiter(time.Minute)
 
 	// RPM: a one-request window refuses the second.
-	allowed, _, scope := rl.Check("c1", 1, 0, 0, 0)
+	allowed, _, _ := rl.Check("c1", 1, 0, 0, 0)
 	if !allowed {
 		t.Fatal("first request should be allowed")
 	}
-	allowed, _, scope = rl.Check("c1", 1, 0, 0, 0)
+	allowed, _, scope := rl.Check("c1", 1, 0, 0, 0)
 	if allowed {
 		t.Fatal("second request should be refused by RPM")
 	}

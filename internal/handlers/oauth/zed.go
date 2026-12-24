@@ -2,6 +2,7 @@
 package oauth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -104,7 +105,7 @@ func parseZedCallback(raw string) (userID, encrypted string, err error) {
 			}
 		}
 	} else {
-		q := text
+		var q string
 		if i := strings.Index(text, "?"); i >= 0 {
 			q = text[i+1:]
 		} else {
@@ -118,7 +119,7 @@ func parseZedCallback(raw string) (userID, encrypted string, err error) {
 	userID = firstNonEmpty(data["user_id"], data["userId"])
 	encrypted = firstNonEmpty(data["access_token"], data["accessToken"], data["token"])
 	if userID == "" || encrypted == "" {
-		return "", "", fmt.Errorf("Zed callback must include user_id and access_token")
+		return "", "", fmt.Errorf("zed callback must include user_id and access_token")
 	}
 	return userID, encrypted, nil
 }
@@ -134,11 +135,11 @@ func decryptZedToken(encrypted, verifier string) (string, error) {
 	}
 	priv, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
-		return "", fmt.Errorf("parse Zed private key failed: %v", err)
+		return "", fmt.Errorf("parse Zed private key failed: %w", err)
 	}
 	cipher, err := decodeZedBase64(encrypted)
 	if err != nil {
-		return "", fmt.Errorf("decode Zed token failed: %v", err)
+		return "", fmt.Errorf("decode Zed token failed: %w", err)
 	}
 	oaepErr := error(nil)
 	if plain, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, priv, cipher, nil); err == nil {
@@ -146,15 +147,17 @@ func decryptZedToken(encrypted, verifier string) (string, error) {
 	} else {
 		oaepErr = err
 	}
+	//nolint:staticcheck // zed-fallback-guard: OAEP is tried first; PKCS1v15 is the legacy fallback, guarded by the replacement-rune check below
+	//lint:ignore SA1019 zed-fallback-guard: OAEP is tried first; PKCS1v15 is the legacy fallback, guarded by the replacement-rune check below
 	if plain, err := rsa.DecryptPKCS1v15(rand.Reader, priv, cipher); err == nil {
 		// PKCS#1 v1.5 unpadding is not integrity-checked: replacement chars
 		// prove garbage output — fail loudly instead of storing it.
 		if strings.ContainsRune(string(plain), '�') {
-			return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
+			return "", fmt.Errorf("failed to decrypt Zed access token: %w", oaepErr)
 		}
 		return string(plain), nil
 	}
-	return "", fmt.Errorf("failed to decrypt Zed access token: %v", oaepErr)
+	return "", fmt.Errorf("failed to decrypt Zed access token: %w", oaepErr)
 }
 
 // HandleZedExchange decrypts the callback token and stores the connection.
@@ -190,7 +193,7 @@ func (h *OAuthHandler) HandleZedExchange(w http.ResponseWriter, r *http.Request)
 		ureq.Header.Set(zedSystemHeader, systemID)
 	}
 	if client, derr := (&http.Client{Timeout: 10 * time.Second}).Do(ureq); derr == nil {
-		defer client.Body.Close()
+		defer func() { _ = client.Body.Close() }()
 		if raw, rerr := io.ReadAll(io.LimitReader(client.Body, 1<<20)); rerr == nil && client.StatusCode == http.StatusOK {
 			var u map[string]any
 			if json.Unmarshal(raw, &u) == nil {
@@ -229,14 +232,14 @@ func (h *OAuthHandler) HandleZedExchange(w http.ResponseWriter, r *http.Request)
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
 		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 				connName, string(dataBytes), now, connID,
 			)
 		} else {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
 				connID, "zed", connName, string(dataBytes), now, now,
 			)

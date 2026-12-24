@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -18,7 +19,7 @@ import (
 // feature holds, so the zero value keeps the old behaviour. The JSON is
 // validated by the dashboard handler before it reaches here.
 func (r *Repo) SetApiKeyHiddenModels(id, models string) error {
-	_, err := r.db.Exec(`UPDATE apiKeys SET hiddenModels = ? WHERE id = ?`, models, id)
+	_, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET hiddenModels = ? WHERE id = ?`, models, id)
 	if err != nil {
 		return fmt.Errorf("set api key hidden models %s: %w", id, err)
 	}
@@ -35,7 +36,7 @@ func (r *Repo) GetApiKeyHiddenModels(id string) (string, error) {
 		return "", nil
 	}
 	var raw sql.NullString
-	err := r.db.QueryRow(`SELECT hiddenModels FROM apiKeys WHERE id = ? LIMIT 1`, id).Scan(&raw)
+	err := r.db.QueryRowContext(context.Background(), `SELECT hiddenModels FROM apiKeys WHERE id = ? LIMIT 1`, id).Scan(&raw)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}

@@ -3,6 +3,7 @@ package oauth
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -110,7 +111,7 @@ func (h *OAuthHandler) HandleFreebuffInitiate(w http.ResponseWriter, r *http.Req
 			upReq.Header.Set("User-Agent", "codebuff-cli/0.0.138")
 			resp, doErr := executor.DoFreebuffHTTP(r.Context(), nil, upReq)
 			if doErr == nil {
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				if resp.StatusCode == http.StatusOK {
 					respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
 					if readErr != nil || len(respBytes) > constants.MaxUpstreamBodyBytes {
@@ -176,7 +177,7 @@ func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		FingerprintID        string `json:"fingerprintId"`
@@ -244,7 +245,7 @@ func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("freebuff status failed: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
@@ -418,7 +419,7 @@ func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request
 
 		if h.Repo != nil && h.Repo.RawDB() != nil {
 			var exists int
-			_ = h.Repo.RawDB().QueryRow("SELECT COUNT(*) FROM providerConnections WHERE id = ?", connID).Scan(&exists)
+			_ = h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT COUNT(*) FROM providerConnections WHERE id = ?", connID).Scan(&exists)
 			if exists > 0 {
 				// Sealing writer: the tokens must never sit in `data` in the clear.
 				err = h.Repo.ReplaceProviderConnectionPayload(connID, connName, string(dataBytes))

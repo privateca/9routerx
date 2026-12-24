@@ -128,7 +128,7 @@ func (h *DashboardHandler) HandleCreateProviderNode(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		Name      string `json:"name"`
@@ -263,7 +263,7 @@ func (h *DashboardHandler) HandleUpdateProviderNode(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	var req struct {
 		Name      string `json:"name"`
 		Prefix    string `json:"prefix"`
@@ -466,7 +466,7 @@ func (h *DashboardHandler) HandleValidateProviderNode(w http.ResponseWriter, r *
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		BaseURL string `json:"baseUrl"`
@@ -599,9 +599,7 @@ func validateOpenAICompatibleNode(w http.ResponseWriter, ctx context.Context, ba
 // falling back to a chat request when the model endpoint is absent.
 func validateAnthropicCompatibleNode(w http.ResponseWriter, ctx context.Context, baseURL, apiKey, modelID string) {
 	base := strings.TrimSpace(baseURL)
-	if strings.HasSuffix(base, "/messages") {
-		base = base[:len(base)-len("/messages")]
-	}
+	base = strings.TrimSuffix(base, "/messages")
 	headers := map[string]string{
 		"x-api-key":         apiKey,
 		"anthropic-version": "2023-06-01",

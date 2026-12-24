@@ -27,8 +27,7 @@
     activeRequests = [],
     pulseProvider = '',
     lastProvider = '',
-    errorProvider = '',
-    onRefresh
+    errorProvider = ''
   }: Props = $props()
 
   // Upstream parity (#4615): an empty list renders an empty state, it does not

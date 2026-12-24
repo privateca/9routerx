@@ -447,10 +447,12 @@ func TestFingerprintToolKey(t *testing.T) {
 
 func TestToolNameMapContext(t *testing.T) {
 	nameMap := map[string]string{"bash": "Bash"}
+	//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 	ctx := WithToolNameMap(nil, nameMap)
 	if got := ToolNameMapFromContext(ctx); got["bash"] != "Bash" {
 		t.Errorf("map was not stored on the context: %v", got)
 	}
+	//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 	if got := ToolNameMapFromContext(nil); got != nil {
 		t.Errorf("a nil context must yield a nil map, got %v", got)
 	}

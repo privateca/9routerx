@@ -83,7 +83,7 @@ var freeTierCatalogSeed = []FreeTierBudget{
 // the reset loop: an install that never opens the dashboard still books usage.
 func (r *Repo) SeedFreeTierCatalogBudgets() error {
 	for _, b := range freeTierCatalogSeed {
-		if _, err := r.db.Exec(
+		if _, err := r.db.ExecContext(context.Background(),
 			`INSERT OR IGNORE INTO freeTierBudget (provider, monthlyQuota, resetDay, usedThisPeriod, lastUpdated)
 			 VALUES (?, ?, ?, 0, '')`,
 			b.Provider, b.MonthlyQuota, b.ResetDay,
@@ -101,7 +101,7 @@ func (r *Repo) SetFreeTierBudget(provider string, quota int64, resetDay int) err
 	if provider == "" {
 		return fmt.Errorf("set free tier budget: empty provider")
 	}
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`INSERT INTO freeTierBudget (provider, monthlyQuota, resetDay, usedThisPeriod, lastUpdated)
 		 VALUES (?, ?, ?, 0, '')
 		 ON CONFLICT(provider) DO UPDATE SET monthlyQuota = excluded.monthlyQuota, resetDay = excluded.resetDay`,
@@ -115,13 +115,13 @@ func (r *Repo) SetFreeTierBudget(provider string, quota int64, resetDay int) err
 
 // GetFreeTierBudgets returns every tracked provider's live counter.
 func (r *Repo) GetFreeTierBudgets() ([]FreeTierBudget, error) {
-	rows, err := r.db.Query(
+	rows, err := r.db.QueryContext(context.Background(),
 		`SELECT provider, monthlyQuota, resetDay, usedThisPeriod, lastUpdated FROM freeTierBudget ORDER BY provider`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get free tier budgets: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make([]FreeTierBudget, 0, 16)
 	for rows.Next() {
 		var b FreeTierBudget
@@ -144,7 +144,7 @@ func (r *Repo) IncrementFreeTierUsage(provider string, tokens int64) error {
 	if provider == "" || tokens <= 0 {
 		return nil
 	}
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE freeTierBudget
 		    SET usedThisPeriod = usedThisPeriod + ?, lastUpdated = ?
 		  WHERE provider = ?`,
@@ -158,7 +158,7 @@ func (r *Repo) IncrementFreeTierUsage(provider string, tokens int64) error {
 
 // ResetFreeTierPeriod zeroes one provider's counter and stamps the new period.
 func (r *Repo) ResetFreeTierPeriod(provider string) error {
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE freeTierBudget SET usedThisPeriod = 0, lastUpdated = ? WHERE provider = ?`,
 		time.Now().UTC().Format(time.RFC3339), provider,
 	)
@@ -215,7 +215,7 @@ func (r *Repo) ResetFreeTierPeriodsDue(now time.Time) ([]string, error) {
 // so a backdated or test-driven pass leaves a stamp that agrees with the
 // period it opened.
 func (r *Repo) resetFreeTierPeriodAt(provider string, now time.Time) error {
-	_, err := r.db.Exec(
+	_, err := r.db.ExecContext(context.Background(),
 		`UPDATE freeTierBudget SET usedThisPeriod = 0, lastUpdated = ? WHERE provider = ?`,
 		now.UTC().Format(time.RFC3339), provider,
 	)

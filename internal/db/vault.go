@@ -117,7 +117,7 @@ func (r *Repo) GetConnectionSealed(id, field string) (wrappedDEK, ciphertext str
 	if !known {
 		return "", "", false, fmt.Errorf("get connection sealed %s: unknown slot %q", id, field)
 	}
-	row := r.db.QueryRow(
+	row := r.db.QueryRowContext(context.Background(),
 		`SELECT `+cols[0]+`, `+cols[1]+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
 	if err = row.Scan(&wrappedDEK, &ciphertext); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -180,7 +180,7 @@ func (r *Repo) ListConnectionsNeedingSeal(ctx context.Context) ([]ConnectionSeal
 	if err != nil {
 		return nil, fmt.Errorf("list connections needing seal: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []ConnectionSealCandidate
 	for rows.Next() {
@@ -202,7 +202,7 @@ func (r *Repo) VaultCounts(ctx context.Context) (sealed, plaintext int, err erro
 	if err != nil {
 		return 0, 0, fmt.Errorf("vault counts: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var data, secretCt, tokenCt, refreshCt string
@@ -508,7 +508,7 @@ func (r *Repo) hydrate(conn *models.ProviderConnection) {
 
 // sealedPairFor reads all three sealed column pairs for one row.
 func (r *Repo) sealedPairFor(id string) (sealed [6]string) {
-	row := r.db.QueryRow(`SELECT `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
+	row := r.db.QueryRowContext(context.Background(), `SELECT `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
 	if err := row.Scan(&sealed[0], &sealed[1], &sealed[2], &sealed[3], &sealed[4], &sealed[5]); err != nil {
 		return [6]string{}
 	}

@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"9routerx/proxy/internal/config"
+	"9routerx/proxy/internal/daemon"
 )
 
 // init installs the Linux L2 lookup: the only platform in x/sys where "which
@@ -122,3 +125,9 @@ func pidHoldingSocket(inode string) (int, bool) {
 	}
 	return 0, false
 }
+
+// daemonPID is the verified daemon PID, or 0. Exposed for the platform files.
+func daemonPID() int { return daemon.RunningPID() }
+
+// portFromConfig is the configured listen port, shared with daemonLocalURL.
+func portFromConfig() int { return config.LoadConfig().Port }

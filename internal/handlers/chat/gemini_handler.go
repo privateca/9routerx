@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -125,7 +126,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 	}
 
 	upstreamStarted := time.Now()
-	resp, err := proxy.ForwardGemini(ctx, httpClient, cfg, apiKey, string(body), isStream, projectID, modelName)
+	resp, err := proxy.ForwardGemini(ctx, httpClient, cfg, apiKey, string(body), isStream, projectID, modelName) //nolint:bodyclose // closed through bodyCloser below: the stall reader may replace it
 	// The one number that separates "the model was thinking" from "the
 	// gateway was slow": everything this handler does before dialing is
 	// milliseconds, so a large value here is the upstream's first-token
@@ -133,7 +134,8 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 	log.Info("gemini", "upstream response headers",
 		"ms", time.Since(upstreamStarted).Milliseconds(), "provider", provider, "model", modelName)
 	if err != nil {
-		if uErr, ok := err.(*proxy.UpstreamError); ok {
+		var uErr *proxy.UpstreamError
+		if errors.As(err, &uErr) {
 			if uErr.StatusCode == http.StatusConflict || uErr.StatusCode == http.StatusTooManyRequests {
 				if dur, ok := extractResetDuration(uErr.Body); ok {
 					BlockAntigravityModelUntil(connectionID, modelName, time.Now().UTC().Add(dur))
@@ -151,7 +153,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 	var bodyCloser io.Closer = resp.Body
 	defer func() {
 		if bodyCloser != nil {
-			bodyCloser.Close()
+			_ = bodyCloser.Close()
 		}
 	}()
 
@@ -199,7 +201,7 @@ func (h *ChatHandler) storeAntigravityProjectID(connectionID, pid string) {
 		if h.Repo == nil || h.Repo.RawDB() == nil {
 			return
 		}
-		if _, err := h.Repo.RawDB().Exec("UPDATE providerConnections SET data = json_set(data, '$.projectId', ?) WHERE id = ?", pid, connectionID); err != nil {
+		if _, err := h.Repo.RawDB().ExecContext(context.Background(), "UPDATE providerConnections SET data = json_set(data, '$.projectId', ?) WHERE id = ?", pid, connectionID); err != nil {
 			log.Warn("gemini", "update projectId failed", "conn", connectionID, "error", err)
 		}
 	}()
@@ -567,7 +569,7 @@ func (h *ChatHandler) forceRefreshLocked(connectionID string) (oauthTokenResult,
 // The stream drops the first SSE line (model metadata), then translates each content block SSE.
 func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translateResponse bool, metrics *streamMetrics) error {
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 	geminiState := &translator.GeminiStreamState{SessionID: handlerutil.GetSessionID(ctx)}
 	start := time.Now()
@@ -584,7 +586,7 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 	defer func() {
 		if translateResponse {
 			if endChunk := translator.EnsureStreamClosed(sessionKey); len(endChunk) > 0 {
-				hw.Write(endChunk)
+				_, _ = hw.Write(endChunk)
 				if flusher != nil {
 					flusher.Flush()
 				}
@@ -618,7 +620,7 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 		if metrics.TTFT == 0 {
 			metrics.TTFT = time.Since(start).Milliseconds()
 		}
-		metrics.ResponseBuf.Write(openaiChunk)
+		_, _ = metrics.ResponseBuf.Write(openaiChunk)
 
 		if bridge != nil {
 			bridge.FeedFrames(openaiChunk)
@@ -687,7 +689,7 @@ func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.Response
 	}
 
 	if metrics != nil {
-		metrics.ResponseBuf.Write(body)
+		_, _ = metrics.ResponseBuf.Write(body)
 	}
 
 	// Use the full translator which handles tool calls, thinking, etc.

@@ -451,9 +451,10 @@ func cleanCorpus(src string) string {
 		trimmed := strings.TrimSpace(line)
 		if !inComment && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
 			mark := trimmed[:3]
-			if fence == "" {
+			switch fence {
+			case "":
 				fence = mark
-			} else if fence == mark {
+			case mark:
 				fence = ""
 			}
 			lines = append(lines, line)

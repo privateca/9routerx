@@ -23,7 +23,7 @@ func createWindowsTaskXML(exe string, args []string) error {
 		return err
 	}
 	path := file.Name()
-	defer os.Remove(path)
+	defer func() { _ = os.Remove(path) }()
 	units := utf16.Encode([]rune(doc))
 	encoded := make([]byte, 2+2*len(units))
 	encoded[0], encoded[1] = 0xff, 0xfe
@@ -31,7 +31,7 @@ func createWindowsTaskXML(exe string, args []string) error {
 		binary.LittleEndian.PutUint16(encoded[2+2*i:], unit)
 	}
 	if _, err := file.Write(encoded); err != nil {
-		file.Close()
+		_ = file.Close()
 		return err
 	}
 	if err := file.Close(); err != nil {

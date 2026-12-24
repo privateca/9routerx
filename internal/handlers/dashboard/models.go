@@ -47,7 +47,7 @@ func (h *DashboardHandler) HandleSaveCustomModel(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var data map[string]any
 	if err := json.Unmarshal(body, &data); err != nil {
@@ -311,7 +311,7 @@ func (h *DashboardHandler) HandleSaveDisabledModels(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var raw any
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -469,7 +469,7 @@ func (h *DashboardHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Re
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		Model string `json:"model"`

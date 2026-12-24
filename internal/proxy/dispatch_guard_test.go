@@ -207,8 +207,8 @@ func TestApplyDispatchGuardBlocksByDefault(t *testing.T) {
 	if err == nil {
 		t.Fatal("applyDispatchGuard allowed a private URL with the setting off")
 	}
-	up, ok := err.(*UpstreamError)
-	if !ok {
+	var up *UpstreamError
+	if !errors.As(err, &up) {
 		t.Fatalf("error is %T, want *UpstreamError", err)
 	}
 	if up.StatusCode != 403 {

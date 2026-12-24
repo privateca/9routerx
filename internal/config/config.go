@@ -289,7 +289,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("invalid DATA_DIR %q: the path exists as a file — set DATA_DIR to a directory path", c.dataDir)
 	}
 	if err := os.MkdirAll(c.dataDir, constants.FilePermDir); err != nil {
-		return fmt.Errorf("invalid DATA_DIR %q: cannot create the directory (%v) — set DATA_DIR to a writable directory path", c.dataDir, err)
+		return fmt.Errorf("invalid DATA_DIR %q: cannot create the directory (%w) — set DATA_DIR to a writable directory path", c.dataDir, err)
 	}
 	return nil
 }
@@ -310,7 +310,7 @@ func ValidateEnvFile(path string) error {
 	v.SetConfigFile(path)
 	v.SetConfigType("env")
 	if err := v.ReadInConfig(); err != nil {
-		return fmt.Errorf("invalid config file %s: %v — fix or remove the file; while it cannot be parsed, none of its settings apply", path, err)
+		return fmt.Errorf("invalid config file %s: %w — fix or remove the file; while it cannot be parsed, none of its settings apply", path, err)
 	}
 	return nil
 }

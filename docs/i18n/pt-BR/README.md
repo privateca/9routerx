@@ -6,11 +6,11 @@
 
 ## Resumo
 
-9RouterX é a alternativa **auto-hospedada** ao 9Router e ao LiteLLM — um único binário Go nativo que pertence a você: governança financeira por chave, cache semântico e <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> modelos gratuitos (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> sem chave) rodando localmente na porta `20128`.
+9RouterX é a alternativa **auto-hospedada** ao 9Router e ao LiteLLM — um único binário Go nativo que pertence a você: governança financeira por chave, cache semântico e <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> modelos gratuitos (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> sem chave) rodando localmente na porta `20128`.
 
 - Reduza o consumo de tokens da saída de ferramentas em **20–40%**.
 - Automatize o failover em camadas (**Assinatura → Barato → Gratuito**).
-- Roteie para **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> provedores de IA** e **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> modelos gratuitos** sem overhead de runtime Node.js.
+- Roteie para **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> provedores de IA** e **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> modelos gratuitos** sem overhead de runtime Node.js.
 
 ## Início Rápido
 
@@ -91,7 +91,7 @@ Crie um combo no painel (**Combos → Create**), selecione os modelos e aponte s
 
 ## Catálogo de Provedores de IA Gratuitos e Modelos Sem Chave
 
-O 9RouterX suporta **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> provedores de IA** e **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> modelos gratuitos** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> deles sem chave). Modelos gratuitos podem ser usados sem uma chave de API paga — útil para testar o gateway sem custo.
+O 9RouterX suporta **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> provedores de IA** e **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> modelos gratuitos** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> deles sem chave). Modelos gratuitos podem ser usados sem uma chave de API paga — útil para testar o gateway sem custo.
 
 Abra **Free Providers** no painel para ver o catálogo completo ou consulte a seção [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) no README em inglês.
 

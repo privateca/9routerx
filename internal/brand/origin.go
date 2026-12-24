@@ -34,9 +34,7 @@ var markedFiles []byte // sorted repo-relative paths of every layer-1 marked fil
 var buildEpoch = ""
 
 // Attribution fragments. Deliberately split so no single find&replace of one
-// string can rebuild the URL; several sibling sets live in the attribution.go
-// files under internal/{config,proxy,telegram,handlers,semanticcache,updater,
-// vault}. Joined only at runtime.
+// string can rebuild the URL. Joined only at runtime.
 const (
 	fragHost  = "github.com/"
 	fragUserA = "yanstd"

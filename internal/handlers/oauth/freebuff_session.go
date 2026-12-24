@@ -164,7 +164,7 @@ func (h *OAuthHandler) HandleFreebuffSessionStatus(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("freebuff session request failed: %v", err))
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// A refused credential is not one condition. `banned` comes back as
 	// 403 {"status":"banned"}, and it means add another account rather than run

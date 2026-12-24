@@ -143,6 +143,12 @@ jobs:
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
+      # The Telegram notice is built by scripts/notify-telegram.sh from the
+      # release notes; a regression in the summary shows up only on the next
+      # tag. Exercise --dry-run against a fixture of the same shape.
+      - name: notify-telegram format self-test
+        run: bash scripts/notify-telegram-test.sh
+
   # The fragment rule in §7.6 and .changes/README.md was enforced by review
   # alone, and review missed: of the last forty merged PRs, five carry no
   # fragment and only three of those are the `chore: bump` and `[ImgBot]`

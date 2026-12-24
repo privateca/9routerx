@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -190,7 +191,7 @@ func (r *Repo) SetApiKeyPlanBulk(keyIDs []string, planID string) (int, error) {
 	if len(keyIDs) == 0 {
 		return 0, fmt.Errorf("plans: bulk apply: no keys given")
 	}
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return 0, fmt.Errorf("plans: bulk apply begin: %w", err)
 	}

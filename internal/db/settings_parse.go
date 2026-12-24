@@ -34,8 +34,25 @@ func parseSettings(rawData string) (*SettingsData, bool) {
 	applyDispatchGuardSettings(s, raw)
 	applyWebExecSettings(s, raw)
 	applyProxyHarvestSettings(s, raw)
+	applyUptimeKumaSettings(s, raw)
 	applyHiddenModelsSettings(s, raw)
 	return s, true
+}
+
+// applyUptimeKumaSettings reads the push-heartbeat switches. The heartbeat
+// loop reads these fields back off SettingsData, so a key that is not parsed
+// here could never switch the heartbeat on however it was stored; absent or
+// wrongly typed keeps the shipped OFF default and the 60 s loop interval.
+func applyUptimeKumaSettings(s *SettingsData, raw map[string]any) {
+	if v, ok := raw["uptimeKumaEnabled"].(bool); ok {
+		s.UptimeKumaEnabled = v
+	}
+	if v, ok := raw["uptimeKumaPushUrl"].(string); ok {
+		s.UptimeKumaPushURL = v
+	}
+	if v, ok := raw["uptimeKumaInterval"].(float64); ok && v > 0 {
+		s.UptimeKumaInterval = int(v)
+	}
 }
 
 // applyHiddenModelsSettings reads the FASE 10.3 global model hide list. The
@@ -220,6 +237,20 @@ func applyHeadroomSettings(s *SettingsData, raw map[string]any) {
 func applyCacheSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["semanticCacheEnabled"].(bool); ok {
 		s.SemanticCacheEnabled = v
+	}
+	// Provider admission gate bounds: a positive value wins, anything else
+	// (absent, zero, wrong type) leaves the shipped default in place.
+	if v := settingsInt(raw["providerMaxConcurrency"]); v > 0 {
+		s.ProviderMaxConcurrency = v
+	}
+	if v := settingsInt(raw["providerMaxQueue"]); v > 0 {
+		s.ProviderMaxQueue = v
+	}
+	if v, ok := raw["watermarkEnabled"].(bool); ok {
+		s.WatermarkEnabled = v
+	}
+	if v, ok := raw["watermarkText"].(string); ok {
+		s.WatermarkText = v
 	}
 	if v, ok := raw["semanticCacheTTL"].(float64); ok && v > 0 {
 		s.SemanticCacheTTL = int(v)

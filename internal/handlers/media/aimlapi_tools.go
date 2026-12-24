@@ -200,7 +200,7 @@ func (h *MediaHandler) runAimlapiTool(r *http.Request, tool string, input map[st
 		}
 		return nil, &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("AI/ML API upstream request failed: %v", err), Retryable: true}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return nil, searchError(http.StatusBadGateway, fmt.Sprintf("AI/ML API Toolbox answered an unexpected redirect (status %d)", resp.StatusCode))

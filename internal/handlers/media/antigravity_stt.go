@@ -243,7 +243,7 @@ func (h *MediaHandler) tryAntigravitySTTConn(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return fmt.Errorf("antigravity stt request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, antigravityMaxResponseBytes+1))
 	if err != nil {

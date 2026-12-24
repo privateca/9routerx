@@ -60,14 +60,14 @@ var secretSettingKeys = []string{
 // a bundle and a target install at different feature levels merge instead of
 // one wiping the other.
 type Bundle struct {
-	Version   int               `json:"version"`
-	CreatedAt string            `json:"createdAt"`
-	Gateway   string            `json:"gateway"`
-	Settings  map[string]any    `json:"settings,omitempty"`
-	APIKeys   []KeyMeta         `json:"apiKeys,omitempty"`
-	Conns     []ConnectionMeta  `json:"connections,omitempty"`
-	Combos    []models.Combo    `json:"combos,omitempty"`
-	Teams     []db.Team         `json:"teams,omitempty"`
+	Version   int                `json:"version"`
+	CreatedAt string             `json:"createdAt"`
+	Gateway   string             `json:"gateway"`
+	Settings  map[string]any     `json:"settings,omitempty"`
+	APIKeys   []KeyMeta          `json:"apiKeys,omitempty"`
+	Conns     []ConnectionMeta   `json:"connections,omitempty"`
+	Combos    []models.Combo     `json:"combos,omitempty"`
+	Teams     []db.Team          `json:"teams,omitempty"`
 	Webhooks  []db.WebhookTarget `json:"webhookTargets,omitempty"`
 }
 
@@ -243,7 +243,7 @@ func exportAPIKeys(repo *db.Repo) ([]KeyMeta, error) {
 			continue
 		}
 		meta := KeyMeta{
-			ID:    k.ID,
+			ID: k.ID,
 			// A hash-only row's key column holds a sentinel derived from its
 			// lookup hash, so masking that column would ship a fragment of the
 			// index. The stored mask is what identifies the row to an operator.
@@ -310,7 +310,7 @@ func queryColumn(q interface {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []string{}
 	for rows.Next() {
 		var v string

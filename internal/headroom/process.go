@@ -2,6 +2,7 @@
 package headroom
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -20,12 +21,12 @@ import (
 const StartupTimeout = 8 * time.Second
 
 var (
-	ErrNotInstalled    = errors.New("Headroom CLI not installed")
-	ErrNoPython        = errors.New("Python >= 3.10 not found")
-	ErrInvalidExtras   = errors.New("No valid extras to remove")
+	ErrNotInstalled    = errors.New("headroom CLI not installed")
+	ErrNoPython        = errors.New("python >= 3.10 not found")
+	ErrInvalidExtras   = errors.New("no valid extras to remove")
 	ErrInstallFailed   = errors.New("pip install exited with an error")
 	ErrUninstallFailed = errors.New("pip uninstall exited with an error")
-	ErrStopFailed      = errors.New("Failed to stop headroom proxy")
+	ErrStopFailed      = errors.New("failed to stop headroom proxy")
 	ErrEarlyExit       = errors.New("headroom proxy exited during startup")
 )
 
@@ -78,7 +79,7 @@ func writePid(dataDir string, pid int) error {
 }
 
 func clearPid(dataDir string) {
-	os.Remove(pidFile(dataDir))
+	_ = os.Remove(pidFile(dataDir))
 }
 
 // GetManagedPid returns the PID from the pid file if it is still alive.
@@ -133,21 +134,21 @@ func StartHeadroomProxy(dataDir string, port int, codeAware, kompress bool) (Sta
 		args = append(args, "--disable-kompress")
 	}
 
-	cmd := exec.Command(binary, args...)
+	cmd := exec.CommandContext(context.Background(), binary, args...)
 	cmd.Stdout = f
 	cmd.Stderr = f
 	cmd.SysProcAttr = proc.Detached() // detached: survives server restart
 
 	if err := cmd.Start(); err != nil {
-		f.Close()
+		_ = f.Close()
 		return StartResult{}, fmt.Errorf("spawn headroom proxy: %w", err)
 	}
-	f.Close() // parent's copy; child holds its own fd after spawn
+	_ = f.Close() // parent's copy; child holds its own fd after spawn
 	pid := cmd.Process.Pid
 
 	if err := writePid(dataDir, pid); err != nil {
-		cmd.Process.Kill()
-		cmd.Wait()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return StartResult{}, fmt.Errorf("write pid file: %w", err)
 	}
 
@@ -159,7 +160,8 @@ func StartHeadroomProxy(dataDir string, port int, codeAware, kompress bool) (Sta
 		clearPid(dataDir)
 		code := "0"
 		if err != nil {
-			if ee, ok := err.(*exec.ExitError); ok {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
 				code = strconv.Itoa(ee.ExitCode())
 			} else {
 				code = "unknown"
@@ -215,11 +217,6 @@ func logTail(path string, maxLines int) string {
 	return strings.Join(lines, "\n")
 }
 
-// GetHeadroomLogTail returns the last lines of the proxy log.
-func GetHeadroomLogTail(dataDir string, maxLines int) string {
-	return logTail(filepath.Join(headroomDir(dataDir), "proxy.log"), maxLines)
-}
-
 // GetInstallLogTail returns the last lines of the install/uninstall log.
 func GetInstallLogTail(dataDir string, maxLines int) string {
 	return logTail(filepath.Join(headroomDir(dataDir), "install.log"), maxLines)
@@ -249,8 +246,8 @@ func runPip(dataDir, python string, args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	defer f.Close()
-	cmd := exec.Command(python, args...)
+	defer func() { _ = f.Close() }()
+	cmd := exec.CommandContext(context.Background(), python, args...)
 	cmd.Stdout = f
 	cmd.Stderr = f
 	if err := cmd.Start(); err != nil {

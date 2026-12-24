@@ -10,7 +10,7 @@ func TestGenerateMimoFingerprint(t *testing.T) {
 	}
 	// Verify hex
 	for _, c := range fp1 {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			t.Errorf("non-hex character: %c", c)
 		}
 	}

@@ -133,7 +133,8 @@ func TestBuildCacheKey_SeparatesResponseShapingParameters(t *testing.T) {
 
 	// A request that changes nothing must keep producing the same key, or the
 	// cache would never hit.
-	if BuildCacheKey("", base()) != BuildCacheKey("", base()) {
+	first, second := BuildCacheKey("", base()), BuildCacheKey("", base())
+	if first != second {
 		t.Error("cache key is not stable for identical requests")
 	}
 }
@@ -228,7 +229,7 @@ func TestStoredAtFormat_SecondPrecisionWouldNeverExpire(t *testing.T) {
 	// The shipped format must separate them.
 	stored := formatStoredAt(old)
 	cutoff := formatStoredAt(time.Now().Add(-ttl))
-	if !(stored < cutoff) {
+	if stored >= cutoff {
 		t.Fatalf("expired entry not pruned: storedAt=%q cutoff=%q", stored, cutoff)
 	}
 }

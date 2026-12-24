@@ -149,7 +149,7 @@ func (h *DashboardHandler) guardrailPolicyFromBody(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return nil, false
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		Name           string                     `json:"name"`

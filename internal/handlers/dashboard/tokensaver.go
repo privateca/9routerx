@@ -25,7 +25,7 @@ func (h *DashboardHandler) HandleTestRTK(w http.ResponseWriter, r *http.Request)
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req TestRTKRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -108,7 +108,7 @@ func (h *DashboardHandler) HandleTestCaveman(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req TestCavemanRequest
 	if err := json.Unmarshal(body, &req); err != nil {

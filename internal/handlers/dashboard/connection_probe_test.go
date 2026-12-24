@@ -441,7 +441,7 @@ func TestTestConnection_ProxyPrecheckFailure(t *testing.T) {
 	if probed {
 		t.Error("provider must not be probed when the proxy pre-check fails")
 	}
-	if msg, _ := body["error"].(string); !strings.HasPrefix(msg, "Proxy test failed") {
+	if msg, _ := body["error"].(string); !strings.HasPrefix(msg, "proxy test failed") {
 		t.Errorf("error = %v", body["error"])
 	}
 	if data := readConnectionData(t, repo, "conn-proxy"); data["testStatus"] != "error" {

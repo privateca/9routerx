@@ -4,6 +4,7 @@ package mitm
 import (
 	"9routerx/proxy/internal/log"
 	"bufio"
+	"context"
 	"crypto"
 	"crypto/tls"
 	"crypto/x509"
@@ -174,7 +175,7 @@ func (s *Server) isRunning() bool {
 }
 
 func (s *Server) handleConn(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	tlsConn, ok := conn.(*tls.Conn)
 	if !ok {
@@ -183,7 +184,7 @@ func (s *Server) handleConn(conn net.Conn) {
 	// The handshake is bounded too: a peer that connects and sends nothing
 	// must not pin this goroutine and socket forever.
 	_ = conn.SetDeadline(time.Now().Add(tlsHandshakeTimeout))
-	if err := tlsConn.Handshake(); err != nil {
+	if err := tlsConn.HandshakeContext(context.Background()); err != nil {
 		return
 	}
 	// Only reads are bounded from here: a handler may stream its response.
@@ -230,10 +231,10 @@ func (s *Server) Stop() {
 	s.mu.Lock()
 	s.running = false
 	if s.listener != nil {
-		s.listener.Close()
+		_ = s.listener.Close()
 	}
 	for conn := range s.active {
-		conn.Close()
+		_ = conn.Close()
 	}
 	s.mu.Unlock()
 
@@ -276,13 +277,13 @@ func (w *responseWriter) WriteHeader(code int) {
 	}
 	w.wroteHeader = true
 	status := http.StatusText(code)
-	fmt.Fprintf(w.conn, "HTTP/1.1 %d %s\r\n", code, status)
+	_, _ = fmt.Fprintf(w.conn, "HTTP/1.1 %d %s\r\n", code, status)
 	for k, vs := range w.header {
 		for _, v := range vs {
-			fmt.Fprintf(w.conn, "%s: %s\r\n", k, v)
+			_, _ = fmt.Fprintf(w.conn, "%s: %s\r\n", k, v)
 		}
 	}
-	fmt.Fprint(w.conn, "\r\n")
+	_, _ = fmt.Fprint(w.conn, "\r\n")
 }
 
 // certToPEM returns the PEM-encoded bytes of an x509 certificate.

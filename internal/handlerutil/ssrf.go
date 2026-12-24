@@ -96,7 +96,7 @@ func parseHextets(s string) ([]int, bool) {
 			return nil, false
 		}
 		for _, c := range seg {
-			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 				return nil, false
 			}
 		}
@@ -437,12 +437,6 @@ func AssertPublicURL(rawURL string) error {
 		}
 	}
 	return nil
-}
-
-// AssertPublicURLResolved is like AssertPublicURL but explicitly async DNS-resolved variant.
-// In Go it is identical (DNS is already done) — kept for parity with Next.js assertPublicUrlResolved.
-func AssertPublicURLResolved(rawURL string) error {
-	return AssertPublicURL(rawURL)
 }
 
 func ip4ToUint32(ip net.IP) uint32 {

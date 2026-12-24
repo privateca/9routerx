@@ -148,9 +148,9 @@ func handleBypassRequest(w http.ResponseWriter, body []byte, model string, isStr
 			},
 		}
 		fc, _ := json.Marshal(firstChunk)
-		w.Write([]byte("data: "))
-		w.Write(fc)
-		w.Write([]byte("\n\n"))
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(fc)
+		_, _ = w.Write([]byte("\n\n"))
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -175,10 +175,10 @@ func handleBypassRequest(w http.ResponseWriter, body []byte, model string, isStr
 			},
 		}
 		final, _ := json.Marshal(finalChunk)
-		w.Write([]byte("data: "))
-		w.Write(final)
-		w.Write([]byte("\n\n"))
-		w.Write([]byte("data: [DONE]\n\n"))
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(final)
+		_, _ = w.Write([]byte("\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -207,7 +207,7 @@ func handleBypassRequest(w http.ResponseWriter, body []byte, model string, isStr
 		respBytes, _ := json.Marshal(resp)
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 		w.WriteHeader(http.StatusOK)
-		w.Write(respBytes)
+		_, _ = w.Write(respBytes)
 	}
 	return true
 }

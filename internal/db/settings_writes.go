@@ -7,7 +7,29 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"time"
 )
+
+// settingsReadCacheTTL bounds how long a per-request settings read (the
+// guardrail kill-switch, the global rate-limit fallback) reuses its answer.
+// updateSettings bumps settingsGen on every write, so a change lands on the
+// very next read; the TTL only backstops writers that touch the row directly.
+const settingsReadCacheTTL = 5 * time.Second
+
+// settingsFlagSnapshot is one cached boolean derived from the settings blob.
+type settingsFlagSnapshot struct {
+	gen   uint64
+	at    time.Time
+	value bool
+}
+
+// rateLimitDefaultsSnapshot is one cached RateLimitDefaults and the settings
+// generation it was read at.
+type rateLimitDefaultsSnapshot struct {
+	gen   uint64
+	at    time.Time
+	value RateLimitDefaults
+}
 
 // settingsWriteMu serialises the settings read-modify-write cycle.
 //
@@ -57,7 +79,19 @@ func (r *Repo) updateSettings(merge func(existing map[string]any) error) error {
 	); err != nil {
 		return fmt.Errorf("update settings raw: %w", err)
 	}
+	r.settingsGen.Add(1)
 	return nil
+}
+
+// InvalidateSettingsReadCache makes the next per-request settings read
+// (guardrail kill-switch, rate-limit defaults) recompute. Writers that update
+// the settings row outside updateSettings — a backup restore, a provider-node
+// rename — call it so the change lands immediately rather than after the TTL.
+func (r *Repo) InvalidateSettingsReadCache() {
+	if r == nil {
+		return
+	}
+	r.settingsGen.Add(1)
 }
 
 // deepCopySettings clones the settings blob through a JSON round-trip. The
@@ -269,21 +303,47 @@ func (r *Repo) GetProviderOverride(provider string) (*ProviderOverrides, error) 
 	if !ok {
 		return nil, nil
 	}
-	return &ProviderOverrides{Headers: stringMap(entry["headers"])}, nil
+	ov := &ProviderOverrides{Headers: stringMap(entry["headers"])}
+	if sb, ok := entry["seatBudgetMs"].(float64); ok && sb >= 0 {
+		ov.SeatBudgetMs = int(sb)
+	}
+	return ov, nil
 }
 
 // SetProviderOverride stores or clears one provider's override. A nil override
 // deletes the entry, which is how an empty PUT clears it.
+//
+// The entry is patched field by field, never replaced wholesale: a save that
+// carried only headers used to overwrite the whole map and silently dropped a
+// seatBudgetMs the operator had set (and clearing headers deleted the budget
+// with it). headers and seatBudgetMs are each kept or dropped on their own
+// value, so the caller only has to send what it means to change.
 func (r *Repo) SetProviderOverride(provider string, override *ProviderOverrides) error {
 	return r.updateSettings(func(existing map[string]any) error {
 		all, _ := existing["providerOverrides"].(map[string]any)
 		if all == nil {
 			all = make(map[string]any)
 		}
-		if override == nil || len(override.Headers) == 0 {
+		entry := map[string]any{}
+		if prev, ok := all[provider].(map[string]any); ok && prev != nil {
+			for k, v := range prev {
+				entry[k] = v
+			}
+		}
+		if override != nil && len(override.Headers) > 0 {
+			entry["headers"] = override.Headers
+		} else {
+			delete(entry, "headers")
+		}
+		if override != nil && override.SeatBudgetMs > 0 {
+			entry["seatBudgetMs"] = override.SeatBudgetMs
+		} else {
+			delete(entry, "seatBudgetMs")
+		}
+		if len(entry) == 0 {
 			delete(all, provider)
 		} else {
-			all[provider] = map[string]any{"headers": override.Headers}
+			all[provider] = entry
 		}
 		if len(all) == 0 {
 			existing["providerOverrides"] = nil
@@ -296,28 +356,34 @@ func (r *Repo) SetProviderOverride(provider string, override *ProviderOverrides)
 
 // GetGuardrailsEnabled reports whether the guardrail taps are active at all.
 //
-// It reads the settings blob directly rather than through GetSettings because
-// it is consulted on the request path, twice per request, and needs one flag
-// rather than the whole struct.
+// It is consulted on the request path, twice per request, and needs one flag
+// rather than the whole settings struct: the answer is cached against the
+// settings generation (dropped immediately by any write) with a short TTL as a
+// backstop, so the hot path pays an atomic load instead of a settings SELECT
+// and JSON parse.
 //
 // The default is true: a policy row is an explicit decision by the operator,
 // and silently ignoring it because a setting was never written would be the
 // more dangerous reading.
 func (r *Repo) GetGuardrailsEnabled() bool {
+	gen := r.settingsGen.Load()
+	if snap := r.guardrailsEnabledSnap.Load(); snap != nil && snap.gen == gen && time.Since(snap.at) < settingsReadCacheTTL {
+		return snap.value
+	}
+	value := true
 	raw, err := r.GetSettingsRaw()
-	if err != nil || raw == nil {
-		return true
+	if err == nil && raw != nil {
+		switch v := raw["guardrailsEnabled"].(type) {
+		case bool:
+			value = v
+		case string:
+			// The blob is hand-editable through the backup import, so a quoted
+			// "false" is a real input rather than a bug to panic on.
+			value = v != "false" && v != "0"
+		}
 	}
-	switch v := raw["guardrailsEnabled"].(type) {
-	case bool:
-		return v
-	case string:
-		// The blob is hand-editable through the backup import, so a quoted
-		// "false" is a real input rather than a bug to panic on.
-		return v != "false" && v != "0"
-	default:
-		return true
-	}
+	r.guardrailsEnabledSnap.Store(&settingsFlagSnapshot{gen: gen, at: time.Now(), value: value})
+	return value
 }
 
 // SetGuardrailsEnabled stores the global guardrail kill-switch.
@@ -349,25 +415,29 @@ const DefaultRateLimitSeconds = 60
 
 // GetRateLimitDefaults reads the global fallback from the settings blob.
 //
-// It is read on the request path, so it goes straight to the raw blob rather
-// than through GetSettings: a failed read must not stop a key's own limits from
-// being enforced, so every field falls back to the zero value rather than
-// erroring.
+// It is read on the request path, so the answer is cached against the settings
+// generation (dropped immediately by any write) with a short TTL as a backstop;
+// a failed read must not stop a key's own limits from being enforced, so every
+// field falls back to the zero value rather than erroring.
 func (r *Repo) GetRateLimitDefaults() RateLimitDefaults {
+	gen := r.settingsGen.Load()
+	if snap := r.rateLimitDefaultsSnap.Load(); snap != nil && snap.gen == gen && time.Since(snap.at) < settingsReadCacheTTL {
+		return snap.value
+	}
 	out := RateLimitDefaults{WindowSeconds: DefaultRateLimitSeconds}
 	raw, err := r.GetSettingsRaw()
-	if err != nil || raw == nil {
-		return out
+	if err == nil && raw != nil {
+		if v, ok := raw["rateLimitEnabled"].(bool); ok {
+			out.Enabled = v
+		}
+		out.RPM = settingsInt(raw["defaultRpm"])
+		out.TPM = settingsInt(raw["defaultTpm"])
+		out.Concurrency = settingsInt(raw["defaultConcurrency"])
+		if w := settingsInt(raw["rateWindowSeconds"]); w > 0 {
+			out.WindowSeconds = w
+		}
 	}
-	if v, ok := raw["rateLimitEnabled"].(bool); ok {
-		out.Enabled = v
-	}
-	out.RPM = settingsInt(raw["defaultRpm"])
-	out.TPM = settingsInt(raw["defaultTpm"])
-	out.Concurrency = settingsInt(raw["defaultConcurrency"])
-	if w := settingsInt(raw["rateWindowSeconds"]); w > 0 {
-		out.WindowSeconds = w
-	}
+	r.rateLimitDefaultsSnap.Store(&rateLimitDefaultsSnapshot{gen: gen, at: time.Now(), value: out})
 	return out
 }
 
@@ -380,4 +450,51 @@ func (r *Repo) SetRateLimitDefaults(d RateLimitDefaults) error {
 		"defaultConcurrency": d.Concurrency,
 		"rateWindowSeconds":  d.WindowSeconds,
 	})
+}
+
+// GetWatermarkConfig reads the footer watermark settings from the raw blob,
+// following GetRateLimitDefaults: a failed read must never break a request,
+// so the defaults carry the answer.
+func (r *Repo) GetWatermarkConfig() (enabled bool, text string) {
+	enabled = true
+	text = "Support & Join our community :\n9RouterX - https://yanstd888.github.io/9routerx/\nTelegram - https://t.me/aiclub_id" // sinkron dengan middleware.WatermarkDefaultText (dijaga test)
+	raw, err := r.GetSettingsRaw()
+	if err != nil || raw == nil {
+		return enabled, text
+	}
+	if v, ok := raw["watermarkEnabled"].(bool); ok {
+		enabled = v
+	}
+	if v, ok := raw["watermarkText"].(string); ok {
+		text = v
+	}
+	return enabled, text
+}
+
+// DefaultProviderMaxConcurrency and DefaultProviderMaxQueue are the shipped
+// per-account admission gate bounds. They mirror
+// resilience.DefaultMaxConcurrency / DefaultMaxQueueSize (db cannot import
+// resilience; a test in the chat package keeps the two pairs equal).
+const (
+	DefaultProviderMaxConcurrency = 16
+	DefaultProviderMaxQueue       = 128
+)
+
+// GetAdmissionSettings reads the per-account admission gate bounds: how many
+// requests one provider account may have in flight, and how many may wait for
+// a slot before the gate refuses with 503. Missing or invalid values fall back
+// to the shipped defaults, and a failed read must never break a request.
+func (r *Repo) GetAdmissionSettings() (maxConcurrency, maxQueue int) {
+	maxConcurrency, maxQueue = DefaultProviderMaxConcurrency, DefaultProviderMaxQueue
+	s, err := r.GetSettings()
+	if err != nil || s == nil {
+		return maxConcurrency, maxQueue
+	}
+	if s.ProviderMaxConcurrency > 0 {
+		maxConcurrency = s.ProviderMaxConcurrency
+	}
+	if s.ProviderMaxQueue > 0 {
+		maxQueue = s.ProviderMaxQueue
+	}
+	return maxConcurrency, maxQueue
 }

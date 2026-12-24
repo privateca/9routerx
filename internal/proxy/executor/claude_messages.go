@@ -29,7 +29,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 			startTime = time.Now()
 		}
 		hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
-		defer hw.Close()
+		defer func() { _ = hw.Close() }()
 		flusher := proxy.WriteSSEHeaders(hw)
 		writeFrame := func(payload []byte) {
 			if req.TTFT != nil && *req.TTFT == 0 {
@@ -38,7 +38,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 			frame := append([]byte("data: "), payload...)
 			frame = append(frame, '\n', '\n')
 			if req.ResponseBuf != nil {
-				req.ResponseBuf.Write(frame)
+				_, _ = req.ResponseBuf.Write(frame)
 			}
 			_, _ = hw.Write(frame)
 			if flusher != nil {
@@ -64,7 +64,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 	// Client requested OpenAI format (/v1/chat/completions) but upstream is Claude Messages SSE.
 	// Translate each Claude SSE event into standard OpenAI chunk SSE (choices[0].delta).
 	hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 
 	// A /v1/responses client is one hop further out: the Claude events become
@@ -134,7 +134,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 			*req.TTFT = time.Since(startTime).Milliseconds()
 		}
 		if req.ResponseBuf != nil {
-			req.ResponseBuf.Write(out)
+			_, _ = req.ResponseBuf.Write(out)
 		}
 		if _, werr := hw.Write(out); werr != nil {
 			// Client went away mid-stream: stop feeding it and report the

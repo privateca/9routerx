@@ -4,6 +4,7 @@ package codexquota
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -143,8 +144,8 @@ func assertResetError(t *testing.T, err error, status int, code string) {
 	if err == nil {
 		t.Fatalf("expected a %s error, got nil", code)
 	}
-	typed, ok := err.(*ResetCreditError)
-	if !ok {
+	var typed *ResetCreditError
+	if !errors.As(err, &typed) {
 		t.Fatalf("error = %T(%v), want *ResetCreditError", err, err)
 	}
 	if typed.Status != status || typed.Code != code {

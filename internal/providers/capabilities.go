@@ -1652,17 +1652,6 @@ func mergeCapabilities(base, overlay Capabilities) Capabilities {
 	if overlay.Search {
 		base.Search = true
 	}
-	if !overlay.Tools {
-		// if specifically disabled (Tools is true by default usually, but we check if we need to turn it off)
-		// Wait, the merge logic in JS is { ...DEFAULT, ...caps }.
-		// So if overlay sets tools: false, it should be false.
-		// In Go, bool zero value is false. So we can't tell if overlay didn't set it, or set it to false.
-		// However, in our hardcoded maps above, I explicitly included Tools: true for all that have it,
-		// and we can assume any overlay boolean that is `false` is meant to be false if it differs from default.
-		// Actually, to make it simple, let's just use the overlay if it has truthy values, except Tools which we default to true.
-		// Let's just do a naive merge.
-	}
-	// For Go, since we define complete Capabilities structs in the maps with Tools: true where needed:
 	res := Capabilities{
 		Vision:      base.Vision || overlay.Vision,
 		PDF:         base.PDF || overlay.PDF,

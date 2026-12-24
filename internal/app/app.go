@@ -59,7 +59,7 @@ func Run(fxApp *fx.App) error {
 	// A second signal force-quits immediately (e.g. a stream stuck mid-drain).
 	go func() {
 		<-signals
-		fmt.Fprintln(os.Stdout, "\n  Force quitting...")
+		_, _ = fmt.Fprintln(os.Stdout, "\n  Force quitting...")
 		os.Exit(1)
 	}()
 

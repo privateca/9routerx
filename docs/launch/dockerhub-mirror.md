@@ -4,7 +4,7 @@ GHCR stays the canonical registry. A Docker Hub mirror is useful only if users a
 
 ## One-time setup
 
-1. Create `yanstd888/9routerx` on Docker Hub.
+1. Create `yanstd88/9routerx` on Docker Hub.
 2. Add repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
 
 ## Mirror workflow
@@ -40,7 +40,7 @@ jobs:
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           VERSION="${TAG#v}"
-          docker buildx imagetools create             -t "docker.io/yanstd888/9routerx:${VERSION}"             -t "docker.io/yanstd888/9routerx:latest"             "ghcr.io/yanstd888/9routerx:${VERSION}"
+          docker buildx imagetools create             -t "docker.io/yanstd88/9routerx:${VERSION}"             -t "docker.io/yanstd88/9routerx:latest"             "ghcr.io/yanstd888/9routerx:${VERSION}"
 ```
 
 If the release tag and the GHCR tag differ, adjust `VERSION` to match the published image tag.

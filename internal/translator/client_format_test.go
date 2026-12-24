@@ -16,9 +16,11 @@ func TestClientFormatFlags(t *testing.T) {
 		if IsResponsesClient(nil) {
 			t.Error("nil context must not report a Responses client")
 		}
+		//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 		if NeedsResponsesBridge(nil) {
 			t.Error("nil context must not request a response translation")
 		}
+		//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 		if got := ClientFormatFrom(nil); got != ClientFormatChat {
 			t.Errorf("ClientFormatFrom(nil) = %q, want %q", got, ClientFormatChat)
 		}

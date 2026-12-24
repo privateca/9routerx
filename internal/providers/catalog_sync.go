@@ -303,7 +303,7 @@ func SyncModelCatalog(ctx context.Context, client *http.Client, filePath string)
 		syncStateMu.Unlock()
 		return fmt.Errorf("catalog request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotModified {
 		log.Info("catalog_sync", "catalog not modified (304)")

@@ -362,7 +362,7 @@ func TestErrors_StringAndUnwrap(t *testing.T) {
 
 	inner := errors.New("connection refused")
 	pre := &ProxyRefusedError{URL: "https://example.com", Err: inner}
-	if pre.Unwrap() != inner {
+	if !errors.Is(pre.Unwrap(), inner) {
 		t.Errorf("ProxyRefusedError.Unwrap() = %v, want %v", pre.Unwrap(), inner)
 	}
 	if !strings.Contains(pre.Error(), "https://example.com") {

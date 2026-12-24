@@ -136,7 +136,7 @@ func (r *Repo) setConnectionSealedIfUnchanged(id, field, wantWrapped, wantCipher
 	if !known {
 		return fmt.Errorf("set connection sealed %s: unknown slot %q", id, field)
 	}
-	res, err := r.db.Exec(
+	res, err := r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections SET `+cols[0]+` = ?, `+cols[1]+` = ?, updatedAt = ?
 		  WHERE id = ? AND `+cols[0]+` = ? AND `+cols[1]+` = ?`,
 		newWrapped, wantCiphertext, nowUTC(), id, wantWrapped, wantCiphertext)

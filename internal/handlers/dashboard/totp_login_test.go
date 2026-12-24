@@ -24,6 +24,7 @@ func totpLoginRequest(t *testing.T, h *DashboardHandler, path, password, code st
 	}
 	body += `}`
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Host = "127.0.0.1:20128"
 	rec := httptest.NewRecorder()
 	if path == "/api/auth/login/totp" {
 		h.HandleAuthLoginTOTP(rec, req)

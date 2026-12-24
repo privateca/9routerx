@@ -80,12 +80,12 @@ func TestValidateProviderNode_RequiresBaseURLAndKey(t *testing.T) {
 		t.Errorf("missing fields: unexpected error %q", got)
 	}
 
-	rec, out = postValidateNode(t, `{"baseUrl":"https://api.openai.com/v1"}`, true)
+	_, out = postValidateNode(t, `{"baseUrl":"https://api.openai.com/v1"}`, true)
 	if got := nodeOut(t, out, "error"); got != "Base URL and API key required" {
 		t.Errorf("missing key: unexpected error %q", got)
 	}
 
-	rec, out = postValidateNode(t, `{"apiKey":"sk-test"}`, true)
+	_, out = postValidateNode(t, `{"apiKey":"sk-test"}`, true)
 	if got := nodeOut(t, out, "error"); got != "Base URL and API key required" {
 		t.Errorf("missing baseUrl: unexpected error %q", got)
 	}

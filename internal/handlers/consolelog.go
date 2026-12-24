@@ -45,7 +45,7 @@ func HandleDebugTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(body)
+	_, _ = w.Write(body)
 }
 
 // HandleConsoleLogsDelete clears the buffered console logs.
@@ -71,7 +71,7 @@ func HandleConsoleLogsLevelPut(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
 		Level string `json:"level"`

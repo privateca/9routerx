@@ -32,9 +32,18 @@ type SemaphoreOptions struct {
 }
 
 const (
-	defaultMaxConcurrency = 3
-	defaultTimeout        = 30 * time.Second
-	defaultMaxQueueSize   = 20
+	// DefaultMaxConcurrency is the shipped per-account in-flight cap: how many
+	// requests one provider account may have in flight before the next one
+	// queues. It is a default only — the operator's providerMaxConcurrency
+	// setting overrides it — and it is deliberately above the old fixed 3,
+	// which throttled healthy accounts to roughly three upstream calls at a
+	// time (a burst at c50 lost most of its requests to the queue).
+	DefaultMaxConcurrency = 16
+	// DefaultMaxQueueSize is the shipped bound on requests waiting for an
+	// account slot. Bigger than the old 20 so a burst queues instead of being
+	// refused with 503 while the account is healthy.
+	DefaultMaxQueueSize = 128
+	defaultTimeout      = 30 * time.Second
 )
 
 // SemaphoreKey builds the gate key. proxyHash separates accounts that share a
@@ -136,7 +145,7 @@ func Acquire(ctx context.Context, key string, opts SemaphoreOptions) (func(), er
 		opts.Timeout = defaultTimeout
 	}
 	if opts.MaxQueueSize <= 0 {
-		opts.MaxQueueSize = defaultMaxQueueSize
+		opts.MaxQueueSize = DefaultMaxQueueSize
 	}
 	g := gateFor(key, opts.MaxConcurrency)
 	g.mu.Lock()
@@ -200,7 +209,7 @@ func AcquireWeighted(ctx context.Context, key string, opts SemaphoreOptions, sha
 		return makeRelease(key, g), nil
 	}
 	if opts.MaxQueueSize <= 0 {
-		opts.MaxQueueSize = defaultMaxQueueSize
+		opts.MaxQueueSize = DefaultMaxQueueSize
 	}
 	if len(g.queue) >= opts.MaxQueueSize {
 		g.mu.Unlock()
@@ -307,7 +316,7 @@ func Block(key string, duration time.Duration) {
 	if duration <= 0 {
 		return
 	}
-	g := gateFor(key, defaultMaxConcurrency)
+	g := gateFor(key, DefaultMaxConcurrency)
 	until := time.Now().Add(duration)
 	g.mu.Lock()
 	if g.blockedUntil.Before(until) {

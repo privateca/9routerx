@@ -249,6 +249,7 @@ func TestAntigravityQuota_StrikeReassert(t *testing.T) {
 	}
 
 	// Refresh should re-assert the block even though upstream says 90%
+	//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 	_, err := RefreshAntigravityQuota(nil, srv.Client(), connID, "token", "proj")
 	if err != nil {
 		t.Fatalf("refresh: %v", err)

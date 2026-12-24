@@ -57,15 +57,6 @@ func IsValidKeyEndpointFamily(name string) bool {
 	return keyEndpointFamilies[KeyEndpointFamily(name)]
 }
 
-// KeyEndpointFamilies lists every known family, for dashboards that render
-// the choices.
-func KeyEndpointFamilies() []KeyEndpointFamily {
-	return []KeyEndpointFamily{
-		KeyEndpointChat, KeyEndpointModels, KeyEndpointEmbeddings,
-		KeyEndpointMedia, KeyEndpointWeb, KeyEndpointFiles, KeyEndpointBatches,
-	}
-}
-
 // EndpointFamilyForPath maps an engine request path onto the family its
 // permissions are written against. The second return is false for paths that
 // belong to no family — infra endpoints (headroom, usage streams, OAuth) and
@@ -182,9 +173,7 @@ func ParseIPWhitelist(raw string) ([]netip.Prefix, error) {
 		}
 		entries = items
 	} else {
-		for _, item := range strings.Split(trimmed, ",") {
-			entries = append(entries, item)
-		}
+		entries = append(entries, strings.Split(trimmed, ",")...)
 	}
 	prefixes := make([]netip.Prefix, 0, len(entries))
 	for _, item := range entries {

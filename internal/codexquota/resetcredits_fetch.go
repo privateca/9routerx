@@ -71,7 +71,7 @@ func doResetCreditRequest(
 		}
 		return 0, nil, fmt.Errorf("codexquota: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResetCreditBodyBytes))
 	if err != nil {

@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -36,8 +37,8 @@ func directStartCommand(c *cli.Context) bool {
 	return c.Command != nil && c.Command.Name == "start"
 }
 func resolveFirstConflict(c *cli.Context, conflict daemon.PortConflict, in *bufio.Reader, out io.Writer) (bool, error) {
-	fmt.Fprintln(out, conflict.String())
-	fmt.Fprintf(out, "Choose:\n [1] Take over: stop the old gateway and migrate (service take-over)\n [2] Use another port instead (recommended default: %d) — run side by side\n [3] Abort\nChoice [3]: ", daemon.AlternativePort(conflict.Port))
+	_, _ = fmt.Fprintln(out, conflict.String())
+	_, _ = fmt.Fprintf(out, "Choose:\n [1] Take over: stop the old gateway and migrate (service take-over)\n [2] Use another port instead (recommended default: %d) — run side by side\n [3] Abort\nChoice [3]: ", daemon.AlternativePort(conflict.Port))
 	answer, err := in.ReadString('\n')
 	if err != nil {
 		return true, fmt.Errorf("port conflict: choice cancelled: %w", err)
@@ -53,7 +54,7 @@ func resolveFirstConflict(c *cli.Context, conflict daemon.PortConflict, in *bufi
 		if err := os.Setenv("PORT", strconv.Itoa(port)); err != nil {
 			return true, err
 		}
-		fmt.Fprintf(out, "Set PORT=%d (env) or `9routerx service install` to make it permanent.\nFor this specific port: 9routerx --port=%d service install\n", port, port)
+		_, _ = fmt.Fprintf(out, "Set PORT=%d (env) or `9routerx service install` to make it permanent.\nFor this specific port: 9routerx --port=%d service install\n", port, port)
 		// Call the underlying start only once; do not re-enter the first-run menu.
 		return true, startDetachedOn(c, daemonURL())
 	default:
@@ -66,9 +67,9 @@ func freeAlternative(target string, start int) (int, error) {
 		return 0, err
 	}
 	for port := start; port <= 65535 && port < start+100; port++ {
-		ln, err := net.Listen("tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
+		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
 		if err == nil {
-			ln.Close()
+			_ = ln.Close()
 			return port, nil
 		}
 	}

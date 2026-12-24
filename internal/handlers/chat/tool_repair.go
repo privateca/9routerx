@@ -53,7 +53,8 @@ func repairToolCallIDsInMap(body map[string]any) {
 			continue
 		}
 		role, _ := msgMap["role"].(string)
-		if role == "assistant" {
+		switch role {
+		case "assistant":
 			if tcs, ok := msgMap["tool_calls"].([]any); ok && len(tcs) > 0 {
 				for k, tcRaw := range tcs {
 					if tcMap, ok := tcRaw.(map[string]any); ok {
@@ -67,7 +68,7 @@ func repairToolCallIDsInMap(body map[string]any) {
 				}
 				toolSeq++
 			}
-		} else if role == "tool" {
+		case "tool":
 			id, _ := msgMap["tool_call_id"].(string)
 			if id != "" {
 				dropPending(id)

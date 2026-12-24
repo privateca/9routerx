@@ -2,6 +2,7 @@
 package oauth
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
@@ -38,7 +39,6 @@ var authcodeProviders = map[string]*authcodeConfig{
 		providers:    []string{"gemini-cli"},
 		clientID:     "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j" + ".apps.googleusercontent.com",
 		clientEnv:    "GEMINI_CLI_OAUTH_CLIENT_ID",
-		secret:       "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",
 		secretEnv:    "GEMINI_CLI_OAUTH_CLIENT_SECRET",
 		authorizeURL: "https://accounts.google.com/o/oauth2/v2/auth",
 		tokenURL:     "https://oauth2.googleapis.com/token",
@@ -55,7 +55,6 @@ var authcodeProviders = map[string]*authcodeConfig{
 		providers:    []string{"iflow"},
 		clientID:     "10009311001",
 		clientEnv:    "IFLOW_OAUTH_CLIENT_ID",
-		secret:       "4Z3YjXycVsQvyGF1etiNlIBB4RsqSDtW",
 		secretEnv:    "IFLOW_OAUTH_CLIENT_SECRET",
 		authorizeURL: "https://iflow.cn/oauth",
 		tokenURL:     "https://iflow.cn/oauth/token",
@@ -81,10 +80,12 @@ func (c *authcodeConfig) creds() (id, secret string) {
 			id = v
 		}
 	}
+	// F1: the client secret comes from the environment only. The literals these
+	// providers used to ship were installed-app public credentials, but a silent
+	// fallback hid a missing env and kept a secret in the binary; the env var is
+	// now the single source.
 	if c.secretEnv != "" {
-		if v := os.Getenv(c.secretEnv); v != "" {
-			secret = v
-		}
+		secret = os.Getenv(c.secretEnv)
 	}
 	return id, secret
 }
@@ -181,7 +182,7 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("token exchange failed: %v", err))
 		return
 	}
-	defer tokenResp.Body.Close()
+	defer func() { _ = tokenResp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, 1<<20))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to read token response")
@@ -283,7 +284,7 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
 		if err == nil && existing != "" {
 			if tokens.RefreshToken == "" {
 				var old map[string]any
@@ -294,12 +295,12 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 				}
 				dataBytes, _ = json.Marshal(dataMap)
 			}
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 				connName, string(dataBytes), now, connID,
 			)
 		} else {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
 				connID, body.Provider, connName, string(dataBytes), now, now,
 			)

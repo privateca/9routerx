@@ -12,6 +12,7 @@ import (
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/dbtest"
 	"9routerx/proxy/internal/keikey"
+	"9routerx/proxy/internal/models"
 )
 
 func setupTestDB(t *testing.T) (*sql.DB, func()) {
@@ -356,6 +357,149 @@ func TestApiKeyExpired(t *testing.T) {
 				t.Errorf("apiKeyExpired(%v) = %v, want %v", tt.expiresAt, got, tt.want)
 			}
 		})
+	}
+}
+
+// A cache hit already proves the plaintext produced this row (lookup is
+// sha256(plaintext) and the entry only lands after a full verify), so the
+// middleware must not re-run the memory-hard verifier on the hit path.
+func TestRequireApiKeySkipsVerifyOnCacheHit(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	cache := keikey.DefaultAuthCache()
+	cache.Clear()
+	defer cache.Clear()
+
+	origVerify := verifyApiKeyFn
+	verifyCalls := 0
+	verifyApiKeyFn = func(plaintext string, apiKey *models.APIKey) bool {
+		verifyCalls++
+		return origVerify(plaintext, apiKey)
+	}
+	defer func() { verifyApiKeyFn = origVerify }()
+
+	handler := RequireApiKey(db.NewRepo(database))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	serve := func() int {
+		req := httptest.NewRequest("GET", "http://example.com/v1/chat/completions", nil)
+		req.Header.Set("Authorization", "Bearer valid-token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := serve(); code != http.StatusOK {
+		t.Fatalf("first request = %d, want 200", code)
+	}
+	if verifyCalls != 1 {
+		t.Fatalf("verify calls after cache miss = %d, want 1", verifyCalls)
+	}
+	if code := serve(); code != http.StatusOK {
+		t.Fatalf("second request = %d, want 200", code)
+	}
+	if verifyCalls != 1 {
+		t.Fatalf("verify calls after cache hit = %d, want 1 (a cache hit must skip verify)", verifyCalls)
+	}
+}
+
+// Revoking a key must take effect on the next request: the dashboard mutates
+// the row and calls InvalidateByID, which drops the cached entry.
+func TestRequireApiKeyRejectsRevokedKeyAfterInvalidate(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	cache := keikey.DefaultAuthCache()
+	cache.Clear()
+	defer cache.Clear()
+
+	handler := RequireApiKey(db.NewRepo(database))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	serve := func() int {
+		req := httptest.NewRequest("GET", "http://example.com/v1/chat/completions", nil)
+		req.Header.Set("Authorization", "Bearer valid-token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := serve(); code != http.StatusOK {
+		t.Fatalf("active key = %d, want 200", code)
+	}
+	if _, ok := cache.Get(keikey.LookupHash("valid-token")); !ok {
+		t.Fatal("valid key was not cached before revocation")
+	}
+	if _, err := database.Exec(`UPDATE apiKeys SET isActive = 0 WHERE id = '1'`); err != nil {
+		t.Fatalf("deactivate key: %v", err)
+	}
+	cache.InvalidateByID("1")
+	if code := serve(); code != http.StatusUnauthorized {
+		t.Fatalf("revoked key = %d, want 401", code)
+	}
+}
+
+// Expiry is re-checked on every request, cache hit included: a cached row
+// whose ExpiresAt has passed must be rejected without waiting for the TTL.
+func TestRequireApiKeyRechecksExpiryOnCachedRow(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	cache := keikey.DefaultAuthCache()
+	cache.Clear()
+	defer cache.Clear()
+
+	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	cache.Set(keikey.LookupHash("valid-token"), &models.APIKey{
+		ID: "1", Key: "valid-token", IsActive: 1, ExpiresAt: &past,
+	})
+
+	handler := RequireApiKey(db.NewRepo(database))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest("GET", "http://example.com/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer valid-token")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expired cached row = %d, want 401", rec.Code)
+	}
+}
+
+// Each authenticated request counts toward the key's usage, but the increment
+// is batched: the middleware must not pay a SQLite UPDATE per request, and the
+// counter lands once a flush runs.
+func TestRequireApiKeyBatchesUsageCounter(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	cache := keikey.DefaultAuthCache()
+	cache.Clear()
+	defer cache.Clear()
+
+	repo := db.NewRepo(database)
+	handler := RequireApiKey(repo)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest("GET", "http://example.com/v1/chat/completions", nil)
+		req.Header.Set("Authorization", "Bearer valid-token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d = %d, want 200", i, rec.Code)
+		}
+	}
+	if err := repo.FlushApiKeyUsage(); err != nil {
+		t.Fatalf("FlushApiKeyUsage: %v", err)
+	}
+	var used int
+	if err := database.QueryRow(`SELECT usedCount FROM apiKeys WHERE id = '1'`).Scan(&used); err != nil {
+		t.Fatalf("read usedCount: %v", err)
+	}
+	if used != 3 {
+		t.Fatalf("usedCount = %d, want 3", used)
 	}
 }
 

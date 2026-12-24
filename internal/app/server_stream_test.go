@@ -2,6 +2,7 @@
 package app_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -113,7 +114,7 @@ func TestServer_SlowStreamingRequestSurvivesTheLimits(t *testing.T) {
 		n, rerr := conn.Read(buf)
 		body = append(body, buf[:n]...)
 		if rerr != nil {
-			if rerr == io.EOF {
+			if errors.Is(rerr, io.EOF) {
 				break
 			}
 			t.Fatalf("stream broke after %d bytes (%q): %v", len(body), body, rerr)

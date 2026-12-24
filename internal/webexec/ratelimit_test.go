@@ -62,7 +62,9 @@ func TestRateLimiterAllow(t *testing.T) {
 
 func TestRateLimiterWindowSlides(t *testing.T) {
 	limiter := NewRateLimiter(2, time.Minute)
-	if !limiter.Allow("acc-1", base) || !limiter.Allow("acc-1", base) {
+	first := limiter.Allow("acc-1", base)
+	second := limiter.Allow("acc-1", base)
+	if !first || !second {
 		t.Fatalf("first two requests must be allowed")
 	}
 	if limiter.Allow("acc-1", base) {

@@ -136,7 +136,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	}
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, constants.UpstreamErrLimit))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("upstream returned %d and body read failed: %w", resp.StatusCode, readErr)
 		}
@@ -145,20 +145,23 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		debugDump := os.Getenv("9RX_DEBUG_DUMP") == "1"
 		if resp.StatusCode == http.StatusBadRequest {
 			if debugDump {
-				_ = os.WriteFile("/tmp/9router-gemini-400.json", sendBody, 0600)
+				// GS-06: a fixed /tmp path follows a symlink planted by another
+				// local user; CreateTemp creates a fresh 0600 file with a random
+				// name instead.
+				dumpPath, _ := writeDebugDump("9router-gemini-400-*.json", sendBody)
 				preview := sendBody
 				if len(preview) > 8000 {
 					preview = preview[:8000]
 				}
-				log.Warn("gemini", "dumped 400 request to /tmp/9router-gemini-400.json", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(500, len(errBody))]), "preview", string(preview))
+				log.Warn("gemini", "dumped 400 request", "path", dumpPath, "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(500, len(errBody))]), "preview", string(preview))
 			} else {
 				log.Warn("gemini", "gemini 400 rejected", "model", modelName, "error", string(errBody[:min(500, len(errBody))]))
 			}
 		}
 		if bytes.Contains(errBody, []byte("thought signature")) || bytes.Contains(errBody, []byte("Thought signature")) {
 			if debugDump {
-				_ = os.WriteFile("/tmp/9router-ag-debug.json", sendBody, 0600)
-				log.Warn("gemini", "dumped thought-signature request to /tmp/9router-ag-debug.json", "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(200, len(errBody))]))
+				dumpPath, _ := writeDebugDump("9router-ag-debug-*.json", sendBody)
+				log.Warn("gemini", "dumped thought-signature request", "path", dumpPath, "model", modelName, "bytes", len(sendBody), "error", string(errBody[:min(200, len(errBody))]))
 				preview := sendBody
 				if len(preview) > 4000 {
 					preview = preview[:4000]
@@ -185,7 +188,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 							return resp2, nil
 						}
 						errBody2, _ := io.ReadAll(io.LimitReader(resp2.Body, constants.UpstreamErrLimit))
-						resp2.Body.Close()
+						_ = resp2.Body.Close()
 						log.Warn("gemini", "retry with default thoughtSignature also failed", "status", resp2.StatusCode, "body", string(errBody2[:min(500, len(errBody2))]))
 						// Fall through to try stripping as last resort
 						if bytes.Contains(errBody2, []byte("thought signature")) || bytes.Contains(errBody2, []byte("Thought signature")) {
@@ -202,7 +205,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 											return resp3, nil
 										}
 										errBody3, _ := io.ReadAll(io.LimitReader(resp3.Body, constants.UpstreamErrLimit))
-										resp3.Body.Close()
+										_ = resp3.Body.Close()
 										log.Warn("gemini", "retry without thoughtSignature also failed", "status", resp3.StatusCode, "body", string(errBody3[:min(500, len(errBody3))]))
 										return nil, &UpstreamError{StatusCode: resp3.StatusCode, Body: errBody3, Header: resp3.Header}
 									}
@@ -252,4 +255,30 @@ func isTransientGeminiTransportError(err error) bool {
 		}
 	}
 	return false
+}
+
+// writeDebugDump writes a debug body to a fresh 0600 temp file with a random
+// name (GS-06). A fixed path under /tmp can be pre-planted as a symlink by
+// another local user, and os.WriteFile would follow it.
+func writeDebugDump(pattern string, body []byte) (string, error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if _, err := f.Write(body); err != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }

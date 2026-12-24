@@ -288,7 +288,7 @@ func StreamChatToResponses(ctx context.Context, w http.ResponseWriter, upstream 
 		startTime = time.Now()
 	}
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 
 	bridge := NewResponsesBridge(
@@ -317,7 +317,7 @@ func responsesWriter(o sseStreamOpts, hw *proxy.HeartbeatWriter, flusher http.Fl
 			*o.TTFT = time.Since(startTime).Milliseconds()
 		}
 		if o.Buf != nil {
-			o.Buf.Write(frame)
+			_, _ = o.Buf.Write(frame)
 		}
 		if _, err := hw.Write(frame); err != nil {
 			return err
@@ -362,12 +362,12 @@ func passthroughResponses(w http.ResponseWriter, req *Request, upstream io.Reade
 		body = translator.RestoreToolNames(body, req.ToolNameMap)
 	}
 	if req.ResponseBuf != nil {
-		req.ResponseBuf.Write(body)
+		_, _ = req.ResponseBuf.Write(body)
 	}
 	translator.SetUsage(req.Ctx, translator.ParseResponsesUsage(body))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(body)
+	_, _ = w.Write(body)
 	return nil
 }
 
@@ -387,6 +387,6 @@ func jsonResponseAsResponses(ctx context.Context, w http.ResponseWriter, body []
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(body)
+	_, _ = w.Write(body)
 	return nil
 }

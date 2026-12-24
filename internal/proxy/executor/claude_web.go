@@ -4,6 +4,7 @@ package executor
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,12 +117,13 @@ func ForwardClaudeWeb(w http.ResponseWriter, req *Request) error {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "claude-web: upstream request failed: "+err.Error())
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		err := claudeWebStatusFailure(resp.StatusCode, string(bodyBytes))
-		if se, ok := err.(*proxy.UpstreamError); ok {
+		var se *proxy.UpstreamError
+		if errors.As(err, &se) {
 			handlerutil.WriteJSONError(w, se.StatusCode, fmt.Sprintf("claude-web: upstream error %d: %s", se.StatusCode, string(se.Body)))
 		} else {
 			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
@@ -200,7 +202,7 @@ func renderClaudeWebMessages(messages []translator.OpenAIMessage) string {
 // parser is deliberately defensive: any known text carrier is accepted, and
 // usage is always estimated locally.
 func claudeWebStreamResponse(w http.ResponseWriter, upstream io.Reader, model string, isStream bool, req *Request, prompt string) error {
-	scanner := bufio.NewScanner(upstream)
+	scanner := bufio.NewScanner(cappedStream(upstream))
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	flusher, isFlusher := w.(http.Flusher)

@@ -20,7 +20,7 @@ var errNoSuchApiKey = errors.New("no such api key")
 // FindApiKeyByLookup plus an argon2id verification.
 func (r *Repo) ValidateApiKey(key string) (bool, error) {
 	var active int
-	err := r.db.QueryRow("SELECT isActive FROM apiKeys WHERE key = ? LIMIT 1", key).Scan(&active)
+	err := r.db.QueryRowContext(context.Background(), "SELECT isActive FROM apiKeys WHERE key = ? LIMIT 1", key).Scan(&active)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -76,31 +76,9 @@ func (r *Repo) perKeyColumnsPresent() bool {
 	if r == nil || r.db == nil {
 		return false
 	}
-	r.perKeyColsOnce.Do(func() {
-		rows, err := r.db.QueryContext(context.Background(), `PRAGMA table_info(apiKeys)`)
-		if err != nil {
-			return
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var cid int
-			var name, ctype string
-			var notNull, pk int
-			var dflt sql.NullString
-			if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
-				return
-			}
-			if name == "dailyCostLimit" {
-				r.perKeyCols = true
-				return
-			}
-		}
-		// A mid-iteration failure would otherwise leave the probe answering
-		// "no per-key columns" for a database that has them, which silently
-		// degrades every key read to the narrower query.
-		_ = rows.Err()
+	return r.perKeyColsProbe.present(func() (bool, error) {
+		return columnPresent(r.db, "apiKeys", "dailyCostLimit")
 	})
-	return r.perKeyCols
 }
 
 // usageTeamColumnPresent reports whether usageHistory carries the tenant
@@ -111,31 +89,9 @@ func (r *Repo) usageTeamColumnPresent() bool {
 	if r == nil || r.db == nil {
 		return false
 	}
-	r.usageTeamColOnce.Do(func() {
-		rows, err := r.db.QueryContext(context.Background(), `PRAGMA table_info(usageHistory)`)
-		if err != nil {
-			return
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var cid int
-			var name, ctype string
-			var notNull, pk int
-			var dflt sql.NullString
-			if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
-				return
-			}
-			if name == "billingTeamId" {
-				r.usageTeamCol = true
-				return
-			}
-		}
-		// A mid-iteration failure would otherwise leave the probe answering
-		// "no team column" for a ledger that has it, silently dropping every
-		// team attribution for the life of the process.
-		_ = rows.Err()
+	return r.usageTeamColProbe.present(func() (bool, error) {
+		return columnPresent(r.db, "usageHistory", "billingTeamId")
 	})
-	return r.usageTeamCol
 }
 
 // budgetColumnsPresent reports whether the apiKeys table carries the F-2 budget
@@ -146,31 +102,9 @@ func (r *Repo) budgetColumnsPresent() bool {
 	if r == nil || r.db == nil {
 		return false
 	}
-	r.budgetColsOnce.Do(func() {
-		rows, err := r.db.QueryContext(context.Background(), `PRAGMA table_info(apiKeys)`)
-		if err != nil {
-			return
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var cid int
-			var name, ctype string
-			var notNull, pk int
-			var dflt sql.NullString
-			if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
-				return
-			}
-			if name == "limitMicros" {
-				r.budgetCols = true
-				return
-			}
-		}
-		// A mid-iteration failure would otherwise leave the probe answering
-		// "no budget columns" for a database that has them, which silently
-		// degrades every key read to the legacy query.
-		_ = rows.Err()
+	return r.budgetColsProbe.present(func() (bool, error) {
+		return columnPresent(r.db, "apiKeys", "limitMicros")
 	})
-	return r.budgetCols
 }
 
 // apiKeySchema resolves the level the apiKeys table in hand supports: the
@@ -419,7 +353,7 @@ func LedgerMask(k *models.APIKey) string {
 // authenticate through GetApiKeyByKey until this runs. After it runs the secret
 // exists only as an argon2id verifier and a masked display value.
 func (r *Repo) HashApiKeyRow(id, keyHash, lookupHash, keyDisplay string) error {
-	res, err := r.db.Exec(
+	res, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET key = ?, keyHash = ?, lookupHash = ?, keyDisplay = ? WHERE id = ?`,
 		hashedKeySentinel(lookupHash), keyHash, lookupHash, keyDisplay, id,
 	)
@@ -448,7 +382,7 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 // the previous secret stop authenticating the moment the cache entry is
 // invalidated.
 func (r *Repo) RotateApiKeySecret(id, keyHash, lookupHash, keyDisplay string) error {
-	res, err := r.db.Exec(
+	res, err := r.db.ExecContext(context.Background(),
 		`UPDATE apiKeys SET key = ?, keyHash = ?, lookupHash = ?, keyDisplay = ? WHERE id = ?`,
 		hashedKeySentinel(lookupHash), keyHash, lookupHash, keyDisplay, id,
 	)
@@ -464,7 +398,7 @@ func (r *Repo) RotateApiKeySecret(id, keyHash, lookupHash, keyDisplay string) er
 // SetApiKeyDisplay records the masked form of a row's secret without touching
 // the secret itself.
 func (r *Repo) SetApiKeyDisplay(id, keyDisplay string) error {
-	res, err := r.db.Exec(`UPDATE apiKeys SET keyDisplay = ? WHERE id = ?`, keyDisplay, id)
+	res, err := r.db.ExecContext(context.Background(), `UPDATE apiKeys SET keyDisplay = ? WHERE id = ?`, keyDisplay, id)
 	if err != nil {
 		return fmt.Errorf("set api key display %s: %w", id, err)
 	}

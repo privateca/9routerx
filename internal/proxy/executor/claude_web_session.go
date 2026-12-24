@@ -99,7 +99,7 @@ func claudeWebCreateConversation(ctx context.Context, cookie, orgID string) (str
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		return "", claudeWebStatusFailure(resp.StatusCode, string(body))

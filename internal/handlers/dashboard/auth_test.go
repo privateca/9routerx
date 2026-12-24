@@ -38,6 +38,7 @@ func postLogin(t *testing.T, h *DashboardHandler, password string) *httptest.Res
 	t.Helper()
 	body := `{"password":` + mustJSON(t, password) + `}`
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
+	req.Host = "127.0.0.1:20128"
 	rec := httptest.NewRecorder()
 	h.HandleAuthLogin(rec, req)
 	return rec

@@ -455,7 +455,7 @@ func doRequestOnce(ctx context.Context, client *http.Client, method, url string,
 		}
 	case isProxyFailure(err, resp):
 		if resp != nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		// A strict connection refuses on the context; a strict pool refuses
 		// through the cached client it handed out, so every caller of the
@@ -478,7 +478,7 @@ func doRequestOnce(ctx context.Context, client *http.Client, method, url string,
 	UnwrapIdentityGzip(req, resp)
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		// Keep the status even when the body could not be read in full. The
 		// status is the part callers act on: retryable-error classification,
 		// account failover and the free-tier refusal check all branch on it. A

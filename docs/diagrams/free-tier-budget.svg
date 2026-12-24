@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 360" width="1600" height="360" role="img" aria-labelledby="ft-title ft-desc">
   <title id="ft-title">9RouterX Free Catalog Budget</title>
-  <desc id="ft-desc">Stacked bar chart of <!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models, showing top-8 providers (bazaarlink 32, bluesminds 22, opencode 17, opencode-zen 16, kilo-gateway 12, fireworks 10, antigravity 9, cloudflare-ai 9) and 29 others (118), audited from source at build time.</desc>
+  <desc id="ft-desc">Stacked bar chart of <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models, showing top-8 providers (bazaarlink 32, bluesminds 22, opencode 17, opencode-zen 16, kilo-gateway 12, fireworks 10, antigravity 9, cloudflare-ai 9) and 29 others (118), audited from source at build time.</desc>
   <defs>
     <pattern id="grid-ft" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgb(236,238,242)" stroke-opacity="0.035" stroke-width="1" />
@@ -36,7 +36,7 @@
     
     <text x="40" y="54" fill="#eceef2" font-size="24" font-weight="700" class="font-sans">Free catalog budget</text>
     <text x="1432" y="54" text-anchor="end" fill="#eceef2" font-size="18" font-weight="700" class="font-mono">
-      <tspan fill="#3b82f6"><!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --></tspan> total  |  <tspan fill="#5fc58a"><!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --></tspan> keyless  |  <tspan fill="#f97316"><!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --></tspan> providers
+      <tspan fill="#3b82f6"><!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --></tspan> total  |  <tspan fill="#5fc58a"><!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --></tspan> keyless  |  <tspan fill="#f97316"><!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --></tspan> providers
     </text>
 
     

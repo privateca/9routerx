@@ -276,11 +276,11 @@ func readCursorStateDB() (token, machineID, refreshToken, dpopKey string, err er
 			"cursorAuth/dpopKey", "storage.serviceMachineId", "storage.machineId", "telemetry.machineId",
 		} {
 			var v string
-			if qerr := db.QueryRow("SELECT value FROM itemTable WHERE key = ?", k).Scan(&v); qerr == nil && v != "" {
+			if qerr := db.QueryRowContext(context.Background(), "SELECT value FROM itemTable WHERE key = ?", k).Scan(&v); qerr == nil && v != "" {
 				got[k] = v
 			}
 		}
-		db.Close()
+		_ = db.Close()
 		token = firstNonEmpty(got["cursorAuth/accessToken"], got["cursorAuth/token"])
 		refreshToken = got["cursorAuth/refreshToken"]
 		dpopKey = got["cursorAuth/dpopKey"]
@@ -340,19 +340,19 @@ func (h *OAuthHandler) HandleKimchiExchange(w http.ResponseWriter, r *http.Reque
 		status := 0
 		if vresp != nil {
 			status = vresp.StatusCode
-			vresp.Body.Close()
+			_ = vresp.Body.Close()
 		}
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("Kimchi token validation failed: %v status=%d", err, status))
 		return
 	} else {
-		vresp.Body.Close()
+		_ = vresp.Body.Close()
 	}
 	var userID, username, email, display string
 	if ureq, _ := http.NewRequestWithContext(ctx, http.MethodGet, kimchiUserInfo, nil); ureq != nil {
 		ureq.Header.Set("Accept", "application/json")
 		ureq.Header.Set("Authorization", "Bearer "+token)
 		if uresp, err := (&http.Client{Timeout: 10 * time.Second}).Do(ureq); err == nil {
-			defer uresp.Body.Close()
+			defer func() { _ = uresp.Body.Close() }()
 			if raw, rerr := io.ReadAll(io.LimitReader(uresp.Body, 1<<20)); rerr == nil && uresp.StatusCode == http.StatusOK {
 				var u map[string]any
 				if json.Unmarshal(raw, &u) == nil {
@@ -435,7 +435,7 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("GitLab request failed: %v", err))
 		return
 	}
-	defer uresp.Body.Close()
+	defer func() { _ = uresp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(uresp.Body, 1<<20))
 	if uresp.StatusCode != http.StatusOK {
 		handlerutil.WriteJSONError(w, http.StatusUnauthorized, fmt.Sprintf("GitLab token verification failed: %s", firstLine(string(raw), 200)))
@@ -505,7 +505,7 @@ func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("request failed: %v", err))
 		return
 	}
-	defer getResp.Body.Close()
+	defer func() { _ = getResp.Body.Close() }()
 	getRaw, _ := io.ReadAll(io.LimitReader(getResp.Body, 1<<20))
 	if getResp.StatusCode != http.StatusOK {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("failed to fetch API key info: %s", firstLine(string(getRaw), 200)))
@@ -540,7 +540,7 @@ func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("request failed: %v", err))
 		return
 	}
-	defer postResp.Body.Close()
+	defer func() { _ = postResp.Body.Close() }()
 	postRaw, _ := io.ReadAll(io.LimitReader(postResp.Body, 1<<20))
 	if postResp.StatusCode != http.StatusOK {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("failed to refresh API key: %s", firstLine(string(postRaw), 200)))
@@ -588,12 +588,12 @@ func (h *OAuthHandler) saveSpecialConnection(w http.ResponseWriter, provider, co
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existing string
-		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
 		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?", name, string(dataBytes), now, connID)
 		} else {
-			_, err = h.Repo.RawDB().Exec(
+			_, err = h.Repo.RawDB().ExecContext(context.Background(),
 				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
 				connID, provider, name, string(dataBytes), now, now)
 		}

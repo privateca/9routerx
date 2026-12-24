@@ -54,7 +54,7 @@ func (h *DashboardHandler) HandleArenaRun(w http.ResponseWriter, r *http.Request
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 	var req struct {
 		Prompt    string   `json:"prompt"`
 		Members   []string `json:"members"`
@@ -88,6 +88,7 @@ func (h *DashboardHandler) HandleArenaRun(w http.ResponseWriter, r *http.Request
 	for worker := 0; worker < arenaMaxWorkers; worker++ {
 		wg.Add(1)
 		go func() {
+			defer handlerutil.RecoverWorker("arena")
 			defer wg.Done()
 			for idx := range jobs {
 				res := h.arenaRunOne(runCtx, req.Members[idx], req.Prompt, maxTokens)
@@ -177,7 +178,7 @@ func (h *DashboardHandler) arenaRunOne(ctx context.Context, member, prompt strin
 		res.Error = err.Error()
 		return res
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		snippet := strings.TrimSpace(string(respBody))

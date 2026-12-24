@@ -354,7 +354,7 @@ func geminiWebWriteStreamedToolCalls(w http.ResponseWriter, req *Request, model 
 		if i == 0 && preamble != "" {
 			delta["content"] = preamble
 			if req.ResponseBuf != nil {
-				req.ResponseBuf.Write([]byte(preamble))
+				_, _ = req.ResponseBuf.Write([]byte(preamble))
 			}
 		}
 		if err := emitter.writeChunk(delta, nil, nil); err != nil {

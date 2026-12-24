@@ -51,7 +51,7 @@ func doDirectOrClient(ctx context.Context, client *http.Client, req *http.Reques
 		// 403 (e.g. key rejected) must surface, not be retried against the
 		// same target where a sandbox mock could mask it as success.
 		if resp != nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		reqClone := req.Clone(ctx)
 		return directHTTPClient.Do(reqClone)
@@ -78,7 +78,7 @@ func getBingToken(ctx context.Context, client *http.Client) (string, string, str
 	if err != nil {
 		return "", "", "", fmt.Errorf("fetch bing translator: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {
@@ -155,7 +155,7 @@ func SynthesizeEdgeTTS(ctx context.Context, client *http.Client, text, voice str
 	if err != nil {
 		return nil, fmt.Errorf("bing speech request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		errText, _ := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
@@ -196,7 +196,7 @@ func getGoogleTTSToken(ctx context.Context, client *http.Client) (string, string
 	if err != nil {
 		return "", "", fmt.Errorf("fetch google translate: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {
@@ -271,7 +271,7 @@ func SynthesizeGoogleTTS(ctx context.Context, client *http.Client, text, voice s
 	if err != nil {
 		return nil, fmt.Errorf("google TTS request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 	if err != nil {
@@ -307,7 +307,7 @@ func SynthesizeGoogleTTS(ctx context.Context, client *http.Client, text, voice s
 	}
 	b64Audio, ok := audioArray[0].(string)
 	if !ok || len(b64Audio) < 100 {
-		return nil, fmt.Errorf("Google TTS returned invalid or empty audio")
+		return nil, fmt.Errorf("google TTS returned invalid or empty audio")
 	}
 
 	audioBytes, err := base64.StdEncoding.DecodeString(b64Audio)

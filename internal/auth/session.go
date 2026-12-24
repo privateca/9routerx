@@ -269,10 +269,46 @@ func decodeClaims(token, secret string) *SessionClaims {
 // secureCookie mirrors upstream shouldUseSecureCookie: secure when forced by
 // env, or when the request reached us over HTTPS via a reverse proxy.
 func secureCookie(r *http.Request) bool {
-	if strings.EqualFold(r.Header.Get("x-forwarded-proto"), "https") {
+	// L-02: a direct TLS connection marks the cookie Secure on its own.
+	if r.TLS != nil {
 		return true
 	}
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("AUTH_COOKIE_SECURE")), "true")
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("AUTH_COOKIE_SECURE")), "true") {
+		return true
+	}
+	// A client-supplied header only counts when it came from a trusted proxy
+	// (a loopback reverse proxy / tunnel, or TRUSTED_PROXIES / TRUST_PROXY=true):
+	// otherwise anyone hitting the HTTP port directly could flip the flag and
+	// lock the operator out of their own login.
+	if !strings.EqualFold(r.Header.Get("x-forwarded-proto"), "https") {
+		return false
+	}
+	return peerIsTrustedProxy(r)
+}
+
+// peerIsTrustedProxy reports whether the socket peer is loopback or inside the
+// TRUSTED_PROXIES / TRUST_PROXY trusted set (the same sets ResolveClientIP
+// uses for X-Forwarded-For).
+func peerIsTrustedProxy(r *http.Request) bool {
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return true
+	}
+	var trusted []netip.Prefix
+	if raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")); raw != "" {
+		trusted = ParseCIDRList(raw)
+	} else if strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true") {
+		trusted = DefaultTrustedProxies()
+	}
+	return IsIPInPrefixes(addr, trusted)
 }
 
 // SetCookie writes the session cookie (httpOnly, SameSite=Lax, 24h max-age).
@@ -288,13 +324,16 @@ func SetCookie(w http.ResponseWriter, r *http.Request, token string) {
 	})
 }
 
-// ClearCookie expires the session cookie (logout).
-func ClearCookie(w http.ResponseWriter) {
+// ClearCookie expires the session cookie (logout). It carries the same Secure
+// attribute as SetCookie for the same request, so browsers that scope a Secure
+// cookie separately actually drop the one that was set (L-02).
+func ClearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secureCookie(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})

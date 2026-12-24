@@ -18,7 +18,7 @@ func executablePath(pid int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open process %d: %w", pid, err)
 	}
-	defer windows.CloseHandle(handle)
+	defer func() { _ = windows.CloseHandle(handle) }()
 
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))

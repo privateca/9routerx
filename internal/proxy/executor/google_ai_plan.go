@@ -960,7 +960,7 @@ type gaipSSEReader struct {
 }
 
 func newGaipSSEReader(src io.Reader) *gaipSSEReader {
-	scanner := bufio.NewScanner(src)
+	scanner := bufio.NewScanner(cappedStream(src))
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	return &gaipSSEReader{src: src, scanner: scanner}
 }

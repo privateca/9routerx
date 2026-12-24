@@ -123,7 +123,6 @@ func truncateMiddleBody(body []byte) []byte {
 // pass (body unchanged), truncate (body replaced), or skip (provider
 // refused with the reason). A zero window always passes.
 func contextGuardDecision(mode, provider, model string, allConns int, body []byte) (newBody []byte, action, reason string) {
-	newBody = body
 	if mode == "off" || allConns <= 0 {
 		return body, "pass", ""
 	}

@@ -213,7 +213,7 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 	if req.Provider == "deepseek" {
 		req.Body = DowngradeJsonSchemaToJSONObject(req.Body)
 	}
-	resp, err := proxy.ForwardOpenAI(req.Ctx, req.Client, req.Config, req.APIKey, req.Body, req.IsStream)
+	resp, err := proxy.ForwardOpenAI(req.Ctx, req.Client, req.Config, req.APIKey, req.Body, req.IsStream) //nolint:bodyclose // closed through bodyCloser below: the stall reader may replace it
 	if err != nil {
 		return fmt.Errorf("ForwardOpenAI upstream: %w", err)
 	}
@@ -221,7 +221,7 @@ func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 	var bodyCloser io.Closer = resp.Body
 	defer func() {
 		if bodyCloser != nil {
-			bodyCloser.Close()
+			_ = bodyCloser.Close()
 		}
 	}()
 
@@ -347,7 +347,7 @@ func sseStream(o sseStreamOpts) error {
 	}
 
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
-	defer hw.Close()
+	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
 
 	if !translate {
@@ -386,7 +386,7 @@ func sseStream(o sseStreamOpts) error {
 						*ttft = time.Since(startTime).Milliseconds()
 					}
 					if buf != nil {
-						buf.Write(ev.Payload)
+						_, _ = buf.Write(ev.Payload)
 					}
 					var line []byte
 					if ev.Type != "" {
@@ -430,7 +430,7 @@ func sseStream(o sseStreamOpts) error {
 				*ttft = time.Since(startTime).Milliseconds()
 			}
 			if buf != nil {
-				buf.Write(chunk)
+				_, _ = buf.Write(chunk)
 			}
 			captureUsageFromSSEChunk(ctx, chunk)
 		}, patchers...)
@@ -461,9 +461,9 @@ func sseStream(o sseStreamOpts) error {
 			*ttft = time.Since(startTime).Milliseconds()
 		}
 		if buf != nil {
-			buf.Write(translated)
+			_, _ = buf.Write(translated)
 		}
-		hw.Write(translated)
+		_, _ = hw.Write(translated)
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -480,7 +480,7 @@ func sseStream(o sseStreamOpts) error {
 	}
 	// Same shutdown terminator as the chat path: end with [DONE] on abort.
 	if shutdown.Fired() && !finished {
-		hw.Write([]byte("data: [DONE]\n\n"))
+		_, _ = hw.Write([]byte("data: [DONE]\n\n"))
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -563,7 +563,7 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 	body = filtered
 
 	if buf != nil {
-		buf.Write(body)
+		_, _ = buf.Write(body)
 	}
 
 	// A /v1/responses client on a Chat Completions upstream needs the answer in
@@ -595,7 +595,7 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write(translated)
+		_, _ = w.Write(translated)
 		return nil
 	}
 
@@ -609,7 +609,7 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(body)
+	_, _ = w.Write(body)
 	return nil
 }
 

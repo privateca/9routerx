@@ -372,10 +372,8 @@ func FilterArguments(args map[string]any, schema map[string]any) FilterResult {
 
 	properties, _ := schema["properties"].(map[string]any)
 	allowed := make(map[string]bool)
-	if properties != nil {
-		for k := range properties {
-			allowed[k] = true
-		}
+	for k := range properties {
+		allowed[k] = true
 	}
 
 	var required []string

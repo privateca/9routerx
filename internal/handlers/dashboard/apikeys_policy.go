@@ -44,14 +44,14 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req struct {
-		RateLimitRPM         *int    `json:"rateLimitRpm"`
-		RateLimitTPM         *int    `json:"rateLimitTpm"`
-		RateLimitConcurrency *int    `json:"rateLimitConcurrency"`
-		TokenQuota           *int    `json:"tokenQuota"`
-		QueueTimeoutMs       *int    `json:"queueTimeoutMs"`
+		RateLimitRPM         *int `json:"rateLimitRpm"`
+		RateLimitTPM         *int `json:"rateLimitTpm"`
+		RateLimitConcurrency *int `json:"rateLimitConcurrency"`
+		TokenQuota           *int `json:"tokenQuota"`
+		QueueTimeoutMs       *int `json:"queueTimeoutMs"`
 		// F-2 per-period budget. Pointers so an omitted field leaves the
 		// stored value alone; an explicit 0 / "" is a deliberate "disable this
 		// axis", which is what the dashboard sends when the operator blanks
@@ -61,8 +61,8 @@ func (h *DashboardHandler) HandleUpdateApiKey(w http.ResponseWriter, r *http.Req
 		BudgetPeriod *string `json:"budgetPeriod"`
 		AlertPct     *int    `json:"alertPct"`
 		HardCutoff   *bool   `json:"hardCutoff"`
-		ExpiresAt            *string `json:"expiresAt"`
-		Metadata             *string `json:"metadata"`
+		ExpiresAt    *string `json:"expiresAt"`
+		Metadata     *string `json:"metadata"`
 		// F-3: the reusable policy template this key inherits from. Pointer so
 		// an omitted field leaves the assignment alone; an empty string is a
 		// deliberate "detach from the plan".

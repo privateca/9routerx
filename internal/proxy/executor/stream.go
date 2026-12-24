@@ -376,7 +376,7 @@ func ProcessCodexEvent(data string, state *CodexStreamState, responseID string, 
 					idx, ok = state.ItemIDToIdx[itemID]
 				}
 				if !ok && callID != "" && state.ToolCallIdx != nil {
-					idx, ok = state.ToolCallIdx[callID]
+					idx = state.ToolCallIdx[callID]
 				}
 				fullArgs, _ := item["arguments"].(string)
 				if fullArgs != "" {
@@ -486,7 +486,6 @@ func codexUsageMap(resp map[string]any) map[string]any {
 	return chunkUsage
 }
 
-
 func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
 	responseID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
 	created := time.Now().Unix()
@@ -501,7 +500,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 
 	if req.IsStream {
 		hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
-		defer hw.Close()
+		defer func() { _ = hw.Close() }()
 
 		if !req.TranslateResp {
 			// Streaming to OpenAI-compatible client
@@ -532,7 +531,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 						*req.TTFT = time.Since(req.StartTime).Milliseconds()
 					}
 					if req.ResponseBuf != nil {
-						req.ResponseBuf.Write([]byte(chunk))
+						_, _ = req.ResponseBuf.Write([]byte(chunk))
 					}
 					if _, werr := hw.Write([]byte(chunk)); werr != nil {
 						return
@@ -604,7 +603,7 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 					*req.TTFT = time.Since(req.StartTime).Milliseconds()
 				}
 				if req.ResponseBuf != nil {
-					req.ResponseBuf.Write(translated)
+					_, _ = req.ResponseBuf.Write(translated)
 				}
 				if _, werr := hw.Write(translated); werr != nil {
 					return
@@ -638,12 +637,12 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 		if !state.Completed {
 			finishChunk := []byte(fmt.Sprintf("data: %s\n\n", fmt.Sprintf(`{"id":"%s","object":"chat.completion.chunk","created":%d,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, responseID, created)))
 			if translated, terr := translator.TranslateOpenAIToClaudeStreamSession(sessionKey, finishChunk); terr == nil && translated != nil {
-				hw.Write(translated)
+				_, _ = hw.Write(translated)
 			}
 		}
 		doneChunk := []byte("data: [DONE]\n\n")
 		if translated, terr := translator.TranslateOpenAIToClaudeStreamSession(sessionKey, doneChunk); terr == nil && translated != nil {
-			hw.Write(translated)
+			_, _ = hw.Write(translated)
 		}
 		if flusher != nil {
 			flusher.Flush()
@@ -784,7 +783,7 @@ func writeSSEFinish(w http.ResponseWriter, flusher http.Flusher, req *Request, s
 			}},
 		}
 		if b, err := json.Marshal(chunk); err == nil {
-			if _, werr := w.Write([]byte(fmt.Sprintf("data: %s\n\n", string(b)))); werr != nil {
+			if _, werr := fmt.Fprintf(w, "data: %s\n\n", string(b)); werr != nil {
 				return werr
 			}
 		}
@@ -841,7 +840,7 @@ func writeSSE(w io.Writer, data any) error {
 	if err != nil {
 		return fmt.Errorf("writeSSE marshal: %w", err)
 	}
-	if _, err := w.Write([]byte(fmt.Sprintf("data: %s\n\n", string(b)))); err != nil {
+	if _, err := fmt.Fprintf(w, "data: %s\n\n", string(b)); err != nil {
 		return err
 	}
 	return nil
@@ -1214,7 +1213,7 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 		Model:      model,
 	}
 
-	scanner := bufio.NewScanner(upstream)
+	scanner := bufio.NewScanner(cappedStream(upstream))
 	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 
 	var headersWritten bool
@@ -1282,7 +1281,7 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 
 		flusher, _ := w.(http.Flusher)
 		for _, chunk := range chunks {
-			if _, err := w.Write([]byte(fmt.Sprintf("data: %s\n\n", chunk))); err != nil {
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", chunk); err != nil {
 				return err
 			}
 			if flusher != nil {
@@ -1300,13 +1299,12 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 		w.WriteHeader(http.StatusOK)
-		headersWritten = true
 	}
 
 	flusher, _ := w.(http.Flusher)
 	if !state.Finished {
 		finishChunk := BuildCommandcodeChunk(state, map[string]any{}, "stop")
-		if _, err := w.Write([]byte(fmt.Sprintf("data: %s\n\n", finishChunk))); err != nil {
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", finishChunk); err != nil {
 			return err
 		}
 	}

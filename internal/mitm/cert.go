@@ -2,6 +2,7 @@
 package mitm
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -176,13 +177,13 @@ func installRootCA(certPath string) error {
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", certPath).Run()
+		return exec.CommandContext(context.Background(), "sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", certPath).Run()
 	case "linux":
 		dest := "/usr/local/share/ca-certificates/9router-mitm-root.crt"
-		if err := exec.Command("sudo", "cp", certPath, dest).Run(); err != nil {
+		if err := exec.CommandContext(context.Background(), "sudo", "cp", certPath, dest).Run(); err != nil {
 			return err
 		}
-		return exec.Command("sudo", "update-ca-certificates").Run()
+		return exec.CommandContext(context.Background(), "sudo", "update-ca-certificates").Run()
 	default:
 		currentUser, err := user.Current()
 		if err != nil {
@@ -251,7 +252,7 @@ func validCertDomain(domain string) bool {
 		return false
 	}
 	for _, c := range domain {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
 			return false
 		}
 	}

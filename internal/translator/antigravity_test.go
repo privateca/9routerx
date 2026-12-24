@@ -572,10 +572,11 @@ func TestWrapForAntigravity_NormalizesTriggerSystemPrompt(t *testing.T) {
 	}
 }
 
-// antigravityBackendModels is the set of ids the Antigravity backend actually
-// serves. A synonym or an upstreamModelId row pointing outside it is a 404 in
-// production, and both tables are hand-maintained, so the invariant is checked
-// rather than trusted.
+// antigravityBackendModels is the set of ids the Antigravity backend serves. A
+// synonym or an upstreamModelId row pointing outside it is a 404 in production,
+// and both tables are hand-maintained, so the invariant is checked rather than
+// trusted. The Gemini 4 rows mirror upstream's registry; the Gemini Helium rows
+// follow antigravity.google/docs/models.
 var antigravityBackendModels = map[string]bool{
 	"gemini-pro-agent":         true,
 	"gemini-3.1-pro-low":       true,
@@ -585,6 +586,21 @@ var antigravityBackendModels = map[string]bool{
 	"gemini-4-argon-high":      true,
 	"gemini-4-argon-medium":    true,
 	"gemini-4-argon-low":       true,
+	"gemini-4-hydrogen-high":   true,
+	"gemini-4-hydrogen-medium": true,
+	"gemini-4-hydrogen-low":    true,
+	"gemini-4-hydrogen-xhigh":  true,
+	"gemini-4-carbon-high":     true,
+	"gemini-4-carbon-medium":   true,
+	"gemini-4-carbon-low":      true,
+	"gemini-4-neon-high":       true,
+	"gemini-4-neon-medium":     true,
+	"gemini-4-neon-low":        true,
+	"gemini-4-neon-xhigh":      true,
+	"gemini-helium-high":       true,
+	"gemini-helium-medium":     true,
+	"gemini-helium-low":        true,
+	"gemini-helium-xhigh":      true,
 	"gemini-3.7-flash-tiered":  true,
 	"gemini-3.6-flash-tiered":  true,
 	"claude-sonnet-5-5-high":   true,
@@ -637,6 +653,16 @@ func TestAntigravityUpstreamModel(t *testing.T) {
 		{"gemini-4-argon-high", "gemini-4-argon-high"},
 		{"gemini-4-argon-medium", "gemini-4-argon-medium"},
 		{"gemini-4-argon-low", "gemini-4-argon-low"},
+		// Gemini 4 Hydrogen/Carbon/Neon and Gemini Helium: the bare catalog id is
+		// the high tier; every advertised thinking level is its own backend id.
+		{"gemini-4-hydrogen", "gemini-4-hydrogen-high"},
+		{"gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-xhigh"},
+		{"gemini-4-carbon", "gemini-4-carbon-high"},
+		{"gemini-4-neon", "gemini-4-neon-high"},
+		{"gemini-4-neon-xhigh", "gemini-4-neon-xhigh"},
+		{"gemini-helium", "gemini-helium-high"},
+		{"gemini-helium-xhigh", "gemini-helium-xhigh"},
+		{"gemini-4-helium", "gemini-helium-high"},
 		{"gemini-3.7-flash-high", "gemini-3.7-flash-tiered"},
 		{"gemini-3.6-flash-medium", "gemini-3.6-flash-tiered"},
 		{"gemini-3.1-pro-high", "gemini-pro-agent"},

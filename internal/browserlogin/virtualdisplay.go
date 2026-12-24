@@ -84,7 +84,7 @@ var (
 // startXvfbProcess spawns Xvfb and reads the display number it prints.
 func startXvfbProcess() (*virtualDisplay, error) {
 	if _, err := exec.LookPath("Xvfb"); err != nil {
-		return nil, errors.New("Xvfb not found — install it (apt-get install xvfb) to run a web-login on a displayless host")
+		return nil, errors.New("xvfb not found — install it (apt-get install xvfb) to run a web-login on a displayless host")
 	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -92,14 +92,14 @@ func startXvfbProcess() (*virtualDisplay, error) {
 	}
 	defer func() { _ = reader.Close() }()
 
-	cmd := exec.Command("Xvfb", xvfbArgs()...)
+	cmd := exec.CommandContext(context.Background(), "Xvfb", xvfbArgs()...)
 	cmd.ExtraFiles = []*os.File{writer} // the child's fd 3
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
 		_ = writer.Close()
-		return nil, fmt.Errorf("Xvfb exited — %w", err)
+		return nil, fmt.Errorf("xvfb exited — %w", err)
 	}
 	_ = writer.Close() // the parent only reads; EOF means Xvfb died
 
@@ -118,7 +118,7 @@ func startXvfbProcess() (*virtualDisplay, error) {
 				}
 			}
 			if rerr != nil {
-				errCh <- errors.New("Xvfb exited before reporting a display")
+				errCh <- errors.New("xvfb exited before reporting a display")
 				return
 			}
 		}
@@ -130,11 +130,11 @@ func startXvfbProcess() (*virtualDisplay, error) {
 	case err := <-errCh:
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
-		return nil, fmt.Errorf("Xvfb exited — %w", err)
+		return nil, fmt.Errorf("xvfb exited — %w", err)
 	case <-time.After(xvfbStartTimeout):
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
-		return nil, errors.New("Xvfb start timeout")
+		return nil, errors.New("xvfb start timeout")
 	}
 }
 

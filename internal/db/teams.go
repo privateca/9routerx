@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 
@@ -192,21 +193,21 @@ func (r *Repo) SetApiKeyBillingTeam(apiKeyID, teamID string) error {
 		return fmt.Errorf("teams: set for key: nil repo or empty key id")
 	}
 	now := nowUTC()
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return fmt.Errorf("teams: set for key %s: begin: %w", apiKeyID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	// Close the currently open interval, if any, then open the new one.
-	if _, err := tx.Exec(
+	if _, err := tx.ExecContext(context.Background(),
 		`UPDATE apiKeyBillingTeams SET validTo = ? WHERE apiKeyId = ? AND validTo = ''`,
 		now, apiKeyID,
 	); err != nil {
 		return fmt.Errorf("teams: set for key %s: close interval: %w", apiKeyID, err)
 	}
 	if teamID != "" {
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			`INSERT INTO apiKeyBillingTeams (id, apiKeyId, teamId, validFrom, validTo)
 			 VALUES (?, ?, ?, ?, '')`,
 			uuid.New().String(), apiKeyID, teamID, now,
@@ -214,7 +215,7 @@ func (r *Repo) SetApiKeyBillingTeam(apiKeyID, teamID string) error {
 			return fmt.Errorf("teams: set for key %s: open interval: %w", apiKeyID, err)
 		}
 	}
-	if _, err := tx.Exec(
+	if _, err := tx.ExecContext(context.Background(),
 		`UPDATE apiKeys SET billingTeamId = ? WHERE id = ?`, teamID, apiKeyID,
 	); err != nil {
 		return fmt.Errorf("teams: set for key %s: write column: %w", apiKeyID, err)

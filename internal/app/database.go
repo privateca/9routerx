@@ -47,7 +47,7 @@ func ProvideDatabase(lc fx.Lifecycle, cfg *config.Config) (*sql.DB, error) {
 	// connection bound to a removed temp file (global singleton); a dead
 	// connection is a test artifact, not a production schema failure.
 	if err := db.EnsureCoreSchema(conn); err != nil {
-		_, statErr := conn.Exec("SELECT 1")
+		_, statErr := conn.ExecContext(context.Background(), "SELECT 1")
 		if statErr == nil {
 			return nil, fmt.Errorf("database schema: %w", err)
 		}
@@ -71,7 +71,7 @@ func ProvideDatabase(lc fx.Lifecycle, cfg *config.Config) (*sql.DB, error) {
 	// a shared test binary may hand us a connection bound to a removed
 	// temp file (global singleton); leases then simply stay unavailable.
 	if err := db.EnsureUpstreamLeases(conn); err != nil {
-		_, statErr := conn.Exec("SELECT 1")
+		_, statErr := conn.ExecContext(context.Background(), "SELECT 1")
 		if statErr == nil {
 			return nil, fmt.Errorf("database leases: %w", err)
 		}

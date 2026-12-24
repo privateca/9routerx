@@ -305,7 +305,7 @@ func (s *geminiWebSession) refreshTokens(ctx context.Context) (geminiWebTokens, 
 	if err != nil {
 		return geminiWebTokens{}, fmt.Errorf("gemini-web: fetch %s: %w", s.endpoints.app, err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	// The page is ~800 KB of inline script; the tokens are read out of it rather
 	// than the whole body being buffered.
 	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
@@ -460,7 +460,7 @@ func (s *geminiWebSession) streamTurn(
 	if err != nil {
 		return fmt.Errorf("gemini-web: stream turn: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return &geminiWebUpstreamStatus{Status: response.StatusCode, Operation: "StreamGenerate"}
 	}

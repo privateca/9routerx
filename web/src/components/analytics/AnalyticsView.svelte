@@ -393,7 +393,7 @@
                   const isNewRequest =
                     newTop.timestamp !== prevTop.timestamp ||
                     newTop.model !== prevTop.model ||
-                    newTop.tokens !== prevTop.tokens
+                    (newTop as { tokens?: number }).tokens !== (prevTop as { tokens?: number }).tokens
                   if (isNewRequest && newTop.provider) {
                     lastProvider = newTop.provider
                     triggerPulse(newTop.provider)

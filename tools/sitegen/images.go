@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"strings"
 
@@ -19,7 +20,7 @@ func normalizeImages(markup string) string {
 		kind := z.Next()
 		raw := string(z.Raw())
 		if kind == htmltoken.ErrorToken {
-			if z.Err() != io.EOF {
+			if !errors.Is(z.Err(), io.EOF) {
 				return markup
 			}
 			out.WriteString(raw)

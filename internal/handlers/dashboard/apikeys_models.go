@@ -78,7 +78,7 @@ func (h *DashboardHandler) HandleSetApiKeyModels(w http.ResponseWriter, r *http.
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read request body")
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	allowed, err := parseModelAllowlist(body)
 	if err != nil {

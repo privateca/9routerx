@@ -114,7 +114,7 @@ func readTail(n int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	size, err := logSize()
 	if err != nil {
@@ -139,14 +139,14 @@ func moveHeadAside(headBytes int64) error {
 	if err != nil {
 		return fmt.Errorf("open %s for trim: %w", LogPath(), err)
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	dstPath := LogPath() + ".1"
 	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, constants.FilePermFile)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dstPath, err)
 	}
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 
 	if _, err := io.CopyN(dst, src, headBytes); err != nil {
 		return fmt.Errorf("copy trimmed log head to %s: %w", dstPath, err)

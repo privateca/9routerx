@@ -18,27 +18,33 @@ func TestFreeCatalogClaimsMatchSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := regexp.MustCompile(`\{"[^\"]+",\s*"[^\"]+",\s*(regime[A-Za-z]+)`).FindAllStringSubmatch(string(src), -1)
+	rowRE := regexp.MustCompile(`\{"([^\"]+)",\s*"[^\"]+",\s*(regime[A-Za-z]+)`)
+	rows := rowRE.FindAllStringSubmatch(string(src), -1)
 	if len(rows) == 0 {
 		t.Fatal("no free model rows parsed")
 	}
+	// Discontinued rows stay in freemodels.go for provenance but are filtered
+	// from access at build time, so they are not part of the published count.
+	active := 0
 	keyless := 0
 	providersSeen := map[string]bool{}
 	for _, row := range rows {
-		if row[1] == "regimeKeyless" {
+		if row[2] == "regimeDiscontinued" {
+			continue
+		}
+		active++
+		providersSeen[row[1]] = true
+		if row[2] == "regimeKeyless" {
 			keyless++
 		}
-	}
-	for _, row := range regexp.MustCompile(`\{"([^\"]+)",\s*"[^\"]+",\s*regime`).FindAllStringSubmatch(string(src), -1) {
-		providersSeen[row[1]] = true
 	}
 	counts := providers.FreeCatalogModelCounts()
 	var sourceTotal int
 	for _, count := range counts {
 		sourceTotal += count
 	}
-	if sourceTotal != len(rows) {
-		t.Fatalf("source count map = %d, rows = %d", sourceTotal, len(rows))
+	if sourceTotal != active {
+		t.Fatalf("source count map = %d, active rows = %d", sourceTotal, active)
 	}
 	wantModels, wantKeyless, wantProviders := strconv.Itoa(sourceTotal), strconv.Itoa(keyless), strconv.Itoa(len(providersSeen))
 	markerComments := regexp.MustCompile(`<!-- GEN:PROVIDERCOUNT(?:\s+[A-Za-z]+)? -->|<!-- /GEN -->`)

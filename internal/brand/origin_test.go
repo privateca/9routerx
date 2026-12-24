@@ -42,7 +42,8 @@ func TestMarkerHashMatchesEmbeddedList(t *testing.T) {
 	if want := hex.EncodeToString(sum[:]); MarkerHash() != want {
 		t.Fatalf("MarkerHash() != sha256 of embedded markerhash list")
 	}
-	if MarkerHash() != MarkerHash() {
+	first, second := MarkerHash(), MarkerHash()
+	if first != second {
 		t.Fatal("MarkerHash() is not stable")
 	}
 }

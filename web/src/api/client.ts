@@ -41,6 +41,8 @@ export interface ProviderConnection {
   displayName?: string | null
   assignedModel?: string | null
   providerSpecificData?: { assignedModel?: string | null; [key: string]: unknown }
+  /** Weighted scheduling weight (B8): 0 = excluded, absent = egalitarian. */
+  scheduleWeight?: number | null
 }
 
 export interface ComboModelTestResult {
@@ -493,9 +495,33 @@ export interface Settings {
   systemPromptEnabled?: boolean
   systemPromptPrefix?: string
   systemPromptSuffix?: string
-  outboundProxyEnabled?: boolean
-  outboundProxyUrl?: string
-  outboundNoProxy?: string
+  /** Response watermark footer appended to the API-key completion lanes. */
+  watermarkEnabled?: boolean
+  watermarkText?: string
+  /** Per-provider-account admission bounds (0 = built-in default). */
+  providerMaxConcurrency?: number
+  providerMaxQueue?: number
+  /** Quota wait (B2): hold an exhausted combo request for the earliest reset. */
+  quotaWaitEnabled?: boolean
+  quotaWaitMaxSeconds?: number
+  /** Context-window fallback (B7): reroute a combo to a candidate that fits. */
+  contextWindowFallbackEnabled?: boolean
+  /** Weighted credential scheduling (B8); per-connection weights live in data.scheduleWeight. */
+  weightedCredentialScheduling?: boolean
+  /** Reversible compaction (B10): park oversized output behind a ref marker. */
+  reversibleCompaction?: boolean
+  /** Per-attempt seat budget in ms (0 = off). */
+  seatAttemptBudgetMs?: number
+  /** Serve the lightweight statusline JSON at /api/statusline. */
+  statuslineEnabled?: boolean
+  /** Allow provider base URLs on private/loopback addresses. */
+  allowPrivateProviderURLs?: boolean
+  /** Uptime Kuma / Push-Monitor heartbeat. */
+  uptimeKumaEnabled?: boolean
+  uptimeKumaPushUrl?: string
+  uptimeKumaInterval?: number
+  /** Global hidden-model list, a JSON array string of patterns. */
+  hiddenModels?: string
   providerStrategies?: Record<string, ProviderStrategyConfig>
   /**
    * Sidebar layout: the entry ids the operator hid, and the arrangement they
@@ -609,6 +635,8 @@ export interface SecurityLogSummary {
 export interface ProviderOverridesResponse {
   provider: string
   headers: Record<string, string>
+  /** Per-provider seat budget override in ms (0 = use the global setting). */
+  seatBudgetMs?: number
   builtinHeaders: Record<string, string>
   blockedHeaders: string[]
 }
@@ -964,6 +992,8 @@ export interface ConnectionUsageResponse {
   plan?: string
   quotas?: Record<string, ConnectionQuotaInfo> | ConnectionQuotaInfo[]
   error?: string
+  /** Operator-facing message the usage endpoint may carry alongside an error. */
+  message?: string
 }
 
 // Usage dashboard (Details section): heatmap cells, lifetime cards, node health.
@@ -1079,7 +1109,10 @@ export interface FreebuffSessionSwitchResponse {
 }
 
 export interface FreebuffSessionStatusResponse {
-  status: 'active' | 'none' | 'unauthorized' | 'banned' | 'country_blocked'
+  // 'queued' is emitted by the freebuff session backend while a slot is being
+  // provisioned (internal/handlers/oauth/freebuff_session.go); the banner and
+  // the provider detail view branch on it.
+  status: 'active' | 'queued' | 'none' | 'unauthorized' | 'banned' | 'country_blocked'
   /** Account this report describes — set so the UI can name it. */
   connectionId?: string
   connectionName?: string
@@ -1907,6 +1940,66 @@ export const api = {
     }>('/api/models/meta'),
 
   // API Keys
+  // Combo generation actions: rebuild the free-tier combo, build per-family
+  // combos, and import the Cursor/Claude preset combos. These endpoints
+  // existed with no UI before.
+  autoFreeCombo: () =>
+    request<{ status: string; id: string; models: string[] }>('/api/combos/auto-free', { method: 'POST' }),
+  autoFamilyCombos: () =>
+    request<{ status: string; created: string[]; count: number }>('/api/combos/auto-family', { method: 'POST' }),
+  getComboPresets: (source: string) =>
+    request<{
+      source: string
+      items: { name: string; models: string[]; exists: boolean }[]
+      toCreate: number
+      toSkip: number
+    }>(`/api/combos/presets?source=${encodeURIComponent(source)}`),
+  createComboPresets: (source: string) =>
+    request<{
+      source: string
+      created: string[]
+      skipped: string[]
+      createdCount: number
+      skippedCount: number
+    }>('/api/combos/presets', { method: 'POST', body: JSON.stringify({ source }) }),
+  // Apply one plan to many API keys in a single transaction.
+  applyPlanToKeys: (planId: string, keyIds: string[]) =>
+    request<{ applied: number; planId: string }>(
+      `/api/plans/${encodeURIComponent(planId)}/apply-keys`,
+      { method: 'POST', body: JSON.stringify({ keyIds }) }
+    ),
+  // models.dev model-catalog sync: status + manual trigger.
+  getCatalogSyncStatus: () =>
+    request<{
+      running: boolean
+      lastSync: string
+      lastError: string
+      etag: string
+      modelCount: number
+      url: string
+      intervalMs: number
+    }>('/api/models/catalog-sync'),
+  triggerCatalogSync: () =>
+    request<{ success: boolean; result?: { syncedAt?: string; modelCount?: number } }>(
+      '/api/models/catalog-sync',
+      { method: 'POST' }
+    ),
+  // Pi CLI settings writer (writes the 9router provider block into models.json).
+  getPiSettings: () =>
+    request<{
+      installed: boolean
+      config: unknown
+      has9Router?: boolean
+      configPath?: string
+      message?: string
+    }>('/api/cli-tools/pi-settings'),
+  savePiSettings: (payload: { baseUrl: string; apiKey?: string; model?: string }) =>
+    request<{ success: boolean; message?: string; configPath?: string }>('/api/cli-tools/pi-settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resetPiSettings: () =>
+    request<{ success: boolean; message?: string }>('/api/cli-tools/pi-settings', { method: 'DELETE' }),
   getApiKeys: () => request<APIKey[]>('/api/keys'),
   createApiKey: (payload: { name?: string; machineId?: string; key?: string }) =>
     request<{ success: boolean; id: string; key: string; revealable: boolean }>('/api/keys', {
@@ -2404,10 +2497,13 @@ export const api = {
    */
   getProviderOverrides: (providerId: string) =>
     request<ProviderOverridesResponse>(`/api/providers/${encodeURIComponent(providerId)}/overrides`),
-  saveProviderOverrides: (providerId: string, headers: Record<string, string>) =>
-    request<{ provider: string; headers: Record<string, string> }>(
+  saveProviderOverrides: (
+    providerId: string,
+    payload: { headers?: Record<string, string>; seatBudgetMs?: number }
+  ) =>
+    request<{ provider: string; headers: Record<string, string>; seatBudgetMs?: number }>(
       `/api/providers/${encodeURIComponent(providerId)}/overrides`,
-      { method: 'PUT', body: JSON.stringify({ headers }) },
+      { method: 'PUT', body: JSON.stringify(payload) },
     ),
   // OAuth Flows
   initiateFreebuff: () => request<FreebuffInitiateResponse>('/api/oauth/freebuff/initiate', { method: 'POST' }),
@@ -2897,10 +2993,12 @@ export const api = {
       body: JSON.stringify({ extras }),
     }),
   // Proxy Pools
+  // No .catch(() => []) here: swallowing the failure made the page render the
+  // "No proxy pool entries yet" empty state for a load error, so an operator
+  // could believe their pools were gone. The view owns the error + retry.
   getProxyPools: (includeUsage = true) =>
     request<{ proxyPools: ProxyPool[] }>(`/api/proxy-pools${includeUsage ? '?includeUsage=true' : ''}`)
-      .then((res) => res.proxyPools || [])
-      .catch(() => []),
+      .then((res) => res.proxyPools || []),
   createProxyPool: (payload: Partial<ProxyPool>) =>
     request<ProxyPool>('/api/proxy-pools', {
       method: 'POST',
@@ -2916,7 +3014,14 @@ export const api = {
       method: 'DELETE',
     }),
   testProxyPool: (id: string) =>
-    request<{ success: boolean; status?: string; latency?: number; error?: string }>(
+    request<{
+      success: boolean
+      status?: string
+      latency?: number
+      error?: string
+      alive?: number
+      total?: number
+    }>(
       `/api/proxy-pools/${encodeURIComponent(id)}/test`,
       { method: 'POST' }
     ),

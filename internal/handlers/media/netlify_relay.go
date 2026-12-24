@@ -283,7 +283,7 @@ func netlifyDo(ctx context.Context, client *http.Client, method, url, token, con
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyLen))
 	if err != nil {
 		return resp.StatusCode, nil, err
@@ -298,7 +298,7 @@ func readNetlifyError(raw []byte, fallback string) string {
 		Message string `json:"message"`
 		Error   string `json:"error"`
 	}
-	json.Unmarshal(raw, &e)
+	_ = json.Unmarshal(raw, &e)
 	if e.Message != "" {
 		return e.Message
 	}
@@ -354,7 +354,7 @@ func createNetlifySite(ctx context.Context, client *http.Client, token, siteName
 		SSLURL string `json:"ssl_url"`
 		URL    string `json:"url"`
 	}
-	json.Unmarshal(raw, &site)
+	_ = json.Unmarshal(raw, &site)
 	siteID = site.ID
 	if siteID == "" {
 		siteID = site.SiteID
@@ -395,7 +395,7 @@ func createNetlifyDeploy(ctx context.Context, client *http.Client, token, siteID
 		Required          []string `json:"required"`
 		RequiredFunctions []string `json:"required_functions"`
 	}
-	json.Unmarshal(raw, &deploy)
+	_ = json.Unmarshal(raw, &deploy)
 	if deploy.ID == "" {
 		return nil, newNetlifyError(http.StatusBadGateway, "Netlify deploy created but no deploy ID returned")
 	}
@@ -434,7 +434,7 @@ func awaitNetlifyDeploy(ctx context.Context, client *http.Client, token, deployI
 		}
 		data := map[string]any{}
 		if status == http.StatusOK {
-			json.Unmarshal(raw, &data) // best-effort parse
+			_ = json.Unmarshal(raw, &data) // best-effort parse
 		}
 		done, err := check(data)
 		if err != nil {
@@ -444,7 +444,7 @@ func awaitNetlifyDeploy(ctx context.Context, client *http.Client, token, deployI
 			return nil
 		}
 	}
-	return errors.New("Netlify deploy timed out")
+	return errors.New("netlify deploy timed out")
 }
 
 func uploadNetlifyAsset(ctx context.Context, client *http.Client, method, url, token string, body []byte, fallback string) error {

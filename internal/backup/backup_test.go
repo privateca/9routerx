@@ -104,7 +104,7 @@ func TestRestoreDatabaseSQLiteAndJSON(t *testing.T) {
 	}
 
 	bm := NewManager(repo)
-	cfg := db.AutoBackupConfig{Enabled: true, Retention: 5, Destination: backupDir}
+	cfg := db.AutoBackupConfig{IntervalHours: 24, Enabled: true, Retention: 5, Destination: backupDir}
 	_ = repo.SetAutoBackupConfig(ctx, cfg)
 
 	// Export JSON

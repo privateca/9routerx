@@ -190,7 +190,7 @@ func decodeTargetRequest(w http.ResponseWriter, r *http.Request) (targetRequest,
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return targetRequest{}, false
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	var req targetRequest
 	if len(body) > 0 {

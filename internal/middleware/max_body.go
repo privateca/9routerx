@@ -145,7 +145,7 @@ func BodyLimitFromContext(ctx context.Context) (int64, bool) {
 // malformed", not "your file is too large" (#125).
 func WriteBodyReadError(w http.ResponseWriter, r *http.Request, err error) {
 	if r != nil && r.Body != nil {
-		defer r.Body.Close()
+		defer func() { _ = r.Body.Close() }()
 	}
 
 	var maxErr *http.MaxBytesError

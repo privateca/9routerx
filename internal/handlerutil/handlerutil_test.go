@@ -364,6 +364,7 @@ func TestGetString(t *testing.T) {
 
 func TestContextHelpers_SessionAndBeta(t *testing.T) {
 	// Session ID
+	//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 	ctx := WithSessionID(nil, "sess-1")
 	if GetSessionID(ctx) != "" {
 		t.Error("nil context should return empty")
@@ -381,6 +382,7 @@ func TestContextHelpers_SessionAndBeta(t *testing.T) {
 	if got := GetClientAnthropicBeta(ctxWithBeta); got != "prompt-caching-2024-07-31" {
 		t.Errorf("GetClientAnthropicBeta = %q", got)
 	}
+	//nolint:staticcheck // deliberately passing nil: the helper must tolerate a nil context
 	if got := GetClientAnthropicBeta(nil); got != "" {
 		t.Errorf("nil context GetClientAnthropicBeta = %q, want empty", got)
 	}

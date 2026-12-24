@@ -6,7 +6,7 @@ section: Under the Hood
 # Free Models
 9RouterX catalogs free models from providers that publish a free tier, and can
 also reach some without any upstream API key at all.
-**Short answer:** the catalog lists **<!-- GEN:PROVIDERCOUNT freeModels -->245<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers**,
+**Short answer:** the catalog lists **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers**,
 including **<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless** ones — "keyless" means no upstream API key you supply,
 not always no login.
 ## Keyless vs free

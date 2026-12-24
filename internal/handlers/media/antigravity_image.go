@@ -37,7 +37,7 @@ func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Req
 	_ = json.Unmarshal(body, &reqBody)
 	prompt := strings.TrimSpace(reqBody.Prompt)
 	if prompt == "" {
-		return fmt.Errorf("Missing required field: prompt")
+		return fmt.Errorf("missing required field: prompt")
 	}
 
 	model := modelInfo.Model
@@ -45,7 +45,7 @@ func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Req
 		model = "gemini-3.1-flash-image"
 	}
 	if reqBody.Size != "" && reqBody.Size != "auto" {
-		size := strings.Replace(reqBody.Size, ":", "x", -1)
+		size := strings.ReplaceAll(reqBody.Size, ":", "x")
 		if !strings.Contains(model, size) {
 			model = model + "-" + size
 		}
@@ -184,7 +184,7 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		return fmt.Errorf("antigravity request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, antigravityMaxResponseBytes+1))
 	if err != nil {

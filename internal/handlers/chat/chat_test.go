@@ -13,8 +13,8 @@ import (
 
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/dbtest"
-	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/translator"
 	"os"
 )

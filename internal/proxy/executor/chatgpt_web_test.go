@@ -2,6 +2,7 @@
 package executor
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -235,7 +236,8 @@ type roundTripFunc func(*http.Request) *http.Response
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r), nil }
 
 func asUpstreamError(err error, target **proxy.UpstreamError) bool {
-	if ue, ok := err.(*proxy.UpstreamError); ok {
+	var ue *proxy.UpstreamError
+	if errors.As(err, &ue) {
 		*target = ue
 		return true
 	}

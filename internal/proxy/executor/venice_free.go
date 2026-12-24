@@ -56,10 +56,6 @@ var veniceNewClient = func() (*http.Client, error) {
 
 var veniceFreeEnabled atomic.Bool
 
-// SetVeniceFreeEnabled controls the lane from stored settings or tests.
-// VENICE_FREE_ENABLED overrides both directions.
-func SetVeniceFreeEnabled(v bool) { veniceFreeEnabled.Store(v) }
-
 // VeniceFreeEnabled reports whether the keyless venice lane may run. Default
 // false (OFF): it is an unofficial keyless lane against a consumer endpoint.
 // VENICE_FREE_ENABLED=true forces it on, =false is the operator kill-switch.
@@ -400,7 +396,7 @@ func veniceContentDelta(line []byte) (string, bool) {
 // streamVeniceFreeResponse converts the line-JSON stream into OpenAI SSE, or
 // aggregates it into one completion for a non-streaming caller.
 func streamVeniceFreeResponse(w http.ResponseWriter, upstream io.Reader, model string, isStream bool) error {
-	scanner := bufio.NewScanner(upstream)
+	scanner := bufio.NewScanner(cappedStream(upstream))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	flusher, isFlusher := w.(http.Flusher)
 	if isStream {

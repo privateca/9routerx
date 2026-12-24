@@ -112,7 +112,7 @@ func ForwardMinimaxCode(w http.ResponseWriter, req *Request) error {
 		// refusal arrives here rather than as a response to inspect.
 		return normalizedQuotaError(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// Forward the upstream's retry and rate-limit headers before any branch
 	// below writes a status, exactly like every other executor.

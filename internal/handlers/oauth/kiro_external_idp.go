@@ -123,7 +123,7 @@ func normalizeKiroExternalIDPAuth(raw map[string]any) (*kiroExternalIDPToken, er
 		return nil, fmt.Errorf("CLIProxyAPI auth JSON is required")
 	}
 	if am := kiroIDPStr(raw, "auth_method", "authMethod"); am != "" && am != "external_idp" {
-		return nil, fmt.Errorf("Only external_idp Kiro auth is supported by this importer")
+		return nil, fmt.Errorf("only external_idp Kiro auth is supported by this importer")
 	}
 	accessToken := kiroIDPStr(raw, "access_token", "accessToken")
 	refreshToken := kiroIDPStr(raw, "refresh_token", "refreshToken")

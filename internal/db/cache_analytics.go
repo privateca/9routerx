@@ -214,7 +214,7 @@ FROM usageHistory
 	if err != nil {
 		return nil, fmt.Errorf("Repo.GetPromptCacheMetrics scan: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var row cacheScanRow
@@ -399,7 +399,7 @@ ORDER BY bucket ASC`
 	if err != nil {
 		return nil, fmt.Errorf("Repo.GetPromptCacheTrend: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	points := make([]CacheTrendPoint, 0)
 	for rows.Next() {

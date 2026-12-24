@@ -29,7 +29,7 @@ func windowsTimeZoneKeyName() string {
 	if err != nil {
 		return ""
 	}
-	defer key.Close()
+	defer func() { _ = key.Close() }()
 
 	name, _, err := key.GetStringValue("TimeZoneKeyName")
 	if err != nil {
