@@ -327,3 +327,51 @@ func TestPoolRotationKeyUsesWeakDBIdentity(t *testing.T) {
 		t.Fatal("deleting a key built from the same handle left the entry behind")
 	}
 }
+
+func TestUpdateProxyPoolClearsRelaySecretOnEgressChange(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	proxyPoolsTable(t, database)
+	repo := NewRepo(database)
+
+	pool, err := repo.InsertProxyPool(ProxyPoolData{
+		Name: "relay-a", ProxyURL: "https://a.example/relay", Type: "cloudflare",
+		RelaySecret: "secret-a", AllowedHosts: []string{"api.a.example"},
+	})
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	id := pool["id"].(string)
+
+	// Saving the same URL (the dashboard always sends it) keeps the secret.
+	if err := repo.UpdateProxyPool(id, map[string]any{"proxyUrl": "https://a.example/relay", "name": "renamed"}); err != nil {
+		t.Fatalf("same-url update: %v", err)
+	}
+	got, err := repo.GetProxyPool(id)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if got.RelaySecret != "secret-a" || len(got.AllowedHosts) != 1 {
+		t.Fatalf("same-url update dropped relay binding: secret=%q hosts=%v", got.RelaySecret, got.AllowedHosts)
+	}
+
+	// Moving the pool to another relay endpoint must not send the old secret.
+	if err := repo.UpdateProxyPool(id, map[string]any{"proxyUrl": "https://b.example/relay"}); err != nil {
+		t.Fatalf("change-url update: %v", err)
+	}
+	got, _ = repo.GetProxyPool(id)
+	if got.RelaySecret != "" || len(got.AllowedHosts) != 0 {
+		t.Fatalf("stale relay binding survived URL change: secret=%q hosts=%v", got.RelaySecret, got.AllowedHosts)
+	}
+
+	// An explicit replacement in the same update is allowed.
+	if err := repo.UpdateProxyPool(id, map[string]any{
+		"proxyUrl": "https://c.example/relay", "relaySecret": "secret-c", "allowedHosts": []string{"api.c.example"},
+	}); err != nil {
+		t.Fatalf("replacement update: %v", err)
+	}
+	got, _ = repo.GetProxyPool(id)
+	if got.RelaySecret != "secret-c" || len(got.AllowedHosts) != 1 {
+		t.Fatalf("replacement not applied: secret=%q hosts=%v", got.RelaySecret, got.AllowedHosts)
+	}
+}

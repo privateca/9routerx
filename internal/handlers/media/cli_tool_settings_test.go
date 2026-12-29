@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"9routerx/proxy/internal/clientconfig"
-	"9routerx/proxy/internal/db"
-	"9routerx/proxy/internal/dbtest"
-	chathandlers "9routerx/proxy/internal/handlers/chat"
+	"github.com/yanstd888/9routerx/internal/clientconfig"
+	"github.com/yanstd888/9routerx/internal/db"
+	"github.com/yanstd888/9routerx/internal/dbtest"
+	chathandlers "github.com/yanstd888/9routerx/internal/handlers/chat"
 )
 
 // The nine adapters were merged into internal/clientconfig but nothing served
@@ -266,5 +266,29 @@ func TestAttachModelLimitsResolvesThroughTheCatalog(t *testing.T) {
 		if got, ok := opts.ModelLimits[absent]; ok {
 			t.Errorf("unknown id %q resolved to %+v", absent, got)
 		}
+	}
+}
+
+func TestOptionsFromQueryReadsProviderAPIKeyHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/cli-tools/claude-settings?apiKey=query-key", nil)
+	req.Header.Set(providerAPIKeyHeader, "header-key")
+	if got := optionsFromQuery(req).APIKey; got != "header-key" {
+		t.Errorf("APIKey = %q, want header-key", got)
+	}
+}
+
+// A response built from a URL that carries the key must not be cached.
+func TestCLIToolGetNoStoreWhenKeySupplied(t *testing.T) {
+	h := NewCLIToolHandler(nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/cli-tools/claude-settings", nil)
+	req.URL.Path = "/api/cli-tools/claude-settings"
+	req.Header.Set(providerAPIKeyHeader, "header-key")
+	rec := httptest.NewRecorder()
+	h.HandleCLIToolGet(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }

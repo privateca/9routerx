@@ -29,7 +29,7 @@ func TestHandleUpdateSettings_WatermarkRoundTrip(t *testing.T) {
 	if code := put(`{"watermarkText":"Acme - https://acme.example","watermarkEnabled":true}`); code != http.StatusOK {
 		t.Fatalf("save watermark: status = %d, want 200", code)
 	}
-	enabled, text := repo.GetWatermarkConfig()
+	enabled, text, _ := repo.GetWatermarkConfig()
 	if !enabled || text != "Acme - https://acme.example" {
 		t.Fatalf("GetWatermarkConfig = (%v, %q), want (true, %q)", enabled, text, "Acme - https://acme.example")
 	}
@@ -53,7 +53,7 @@ func TestHandleUpdateSettings_WatermarkRoundTrip(t *testing.T) {
 	if code := put(`{"watermarkEnabled":false}`); code != http.StatusOK {
 		t.Fatalf("disable watermark: status = %d, want 200", code)
 	}
-	enabled, text = repo.GetWatermarkConfig()
+	enabled, text, _ = repo.GetWatermarkConfig()
 	if enabled || text != "Acme - https://acme.example" {
 		t.Fatalf("after disable GetWatermarkConfig = (%v, %q), want (false, kept text)", enabled, text)
 	}

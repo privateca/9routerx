@@ -338,6 +338,21 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      # SC-07 is split in two: the version check runs before the upload, while
+      # the digest check lives in the manifest step where the freshly built
+      # SHA256SUMS.txt and the regenerated formula exist.
+      - name: Verify Homebrew formula version matches the release (SC-07a)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.channel.outputs.prerelease == 'false' }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          FORMULA_VERSION="$(grep -oE 'version "[^"]+"' Formula/routerx.rb | head -1 | cut -d'"' -f2)"
+          if [ "$FORMULA_VERSION" != "$VERSION" ]; then
+            echo "::error::Formula/routerx.rb is at $FORMULA_VERSION but this release is $VERSION."
+            echo "run scripts/bump-version.sh <version> so Formula/routerx.rb moves with it"
+            exit 1
+          fi
+
       # Asset names stay 9routerx-* on purpose: `make cross` builds
       # CROSS_BIN=9routerx, install.sh/install.ps1 download those asset
       # names, and the updater's archive scoring matches them. The in-repo
@@ -384,28 +399,6 @@ jobs:
       # experimental tag bump-version.sh leaves it advertising the last stable
       # release, and publishing exp digests here would pair them with a
       # latestVersion the updater would then offer to every install.
-      - name: Verify Homebrew formula matches the release (SC-07)
-        if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.channel.outputs.prerelease == 'false' }}
-        run: |
-          set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          FORMULA_VERSION="$(grep -oE 'version "[^"]+"' Formula/routerx.rb | head -1 | cut -d'"' -f2)"
-          if [ "$FORMULA_VERSION" != "$VERSION" ]; then
-            echo "::error::Formula/routerx.rb is at $FORMULA_VERSION but this release is $VERSION."
-            echo "Regenerate it from the release digests (scripts/update-formula.sh $VERSION) before tagging."
-            exit 1
-          fi
-          for asset in 9routerx-darwin-amd64 9routerx-darwin-arm64 9routerx-linux-amd64 9routerx-linux-arm64; do
-            want="$(awk -v n="$asset" '$2 == n {print $1}' SHA256SUMS.txt)"
-            if [ -z "$want" ]; then
-              echo "::error::SHA256SUMS.txt has no digest for $asset"
-              exit 1
-            fi
-            if ! grep -q "$want" Formula/routerx.rb; then
-              echo "::error::Formula/routerx.rb digest for $asset does not match SHA256SUMS.txt"
-              exit 1
-            fi
-          done
 
       - name: Attest build provenance (SC-03)
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -538,18 +531,39 @@ jobs:
           # installs poll main. The checkout is detached at the tag, so the
           # commit is built on origin/main and pushed with a retry in case main
           # moved while this release was building.
+          # A binary digest depends on BUILD_EPOCH (Makefile:43), so the formula
+          # is regenerated here from SHA256SUMS.txt once this build exists.
+          bash scripts/update-formula.sh --from-shasums SHA256SUMS.txt "$VERSION"
+          cp Formula/routerx.rb /tmp/formula.rb
+          for asset in 9routerx-darwin-amd64 9routerx-darwin-arm64 9routerx-linux-amd64 9routerx-linux-arm64; do
+            want="$(awk -v n="$asset" '$2 == n {print $1}' SHA256SUMS.txt)"
+            if [ -z "$want" ]; then
+              echo "::error::SHA256SUMS.txt has no digest for $asset"
+              exit 1
+            fi
+            if ! grep -q "$want" Formula/routerx.rb; then
+              echo "::error::Formula/routerx.rb digest for $asset does not match SHA256SUMS.txt"
+              exit 1
+            fi
+          done
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
             git fetch origin main
-            git checkout -B publish-manifest FETCH_HEAD
+            # -f: the tag checkout may carry a Formula/routerx.rb that differs
+            # from main's (regenerated above from this build's SHA256SUMS), and
+            # a plain checkout aborts on that local change. Both files are
+            # rewritten from /tmp right below, so discarding them is intended.
+            git checkout -f -B publish-manifest FETCH_HEAD
             cp /tmp/version.json version.json
-            if git diff --quiet HEAD -- version.json; then
+            cp /tmp/formula.rb Formula/routerx.rb
+            if git diff --quiet HEAD -- version.json Formula/routerx.rb; then
               echo "manifest on main already current; nothing to publish"
               exit 0
             fi
-            git add version.json
-            git commit -m "release: publish v$VERSION update manifest (sha256 per platform)"
+            git add version.json Formula/routerx.rb
+            git commit -m "release: publish v$VERSION update manifest and Homebrew formula"
             # SC-01: checkout left no persisted credential, so the token is
             # supplied only to this push.
             git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"

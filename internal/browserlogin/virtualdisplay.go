@@ -69,13 +69,30 @@ func isDigits(s string) bool {
 type virtualDisplay struct {
 	cmd     *exec.Cmd
 	display string
+	// done is closed once the Xvfb process has exited and been reaped.
+	done chan struct{}
+}
+
+// running reports whether the Xvfb process started for this display is still
+// alive. A display built without a done channel (unit tests) is assumed alive.
+func (d *virtualDisplay) running() bool {
+	if d == nil {
+		return false
+	}
+	if d.done == nil {
+		return true
+	}
+	select {
+	case <-d.done:
+		return false
+	default:
+		return true
+	}
 }
 
 var (
-	virtualDisplayMu     sync.Mutex
-	virtualDisplaySingle sync.Once
-	virtualDisplayErr    error
-	virtualDisplayCur    *virtualDisplay
+	virtualDisplayMu  sync.Mutex
+	virtualDisplayCur *virtualDisplay
 	// virtualDisplayStarter is the seam tests stand in for; production runs
 	// startXvfbProcess.
 	virtualDisplayStarter = startXvfbProcess
@@ -126,7 +143,12 @@ func startXvfbProcess() (*virtualDisplay, error) {
 
 	select {
 	case display := <-displayCh:
-		return &virtualDisplay{cmd: cmd, display: display}, nil
+		done := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(done)
+		}()
+		return &virtualDisplay{cmd: cmd, display: display, done: done}, nil
 	case err := <-errCh:
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
@@ -151,33 +173,72 @@ func ensureVirtualDisplay(ctx context.Context) (display string, stop func(), err
 	}
 	virtualDisplayMu.Lock()
 	defer virtualDisplayMu.Unlock()
+	cur, err := acquireVirtualDisplayLocked()
+	if err != nil {
+		return "", nil, err
+	}
+	return cur.display, stopFuncForDisplay(cur), nil
+}
+
+// acquireVirtualDisplayLocked returns the running display, starting one when
+// none is running. A stopped display is restarted: there is deliberately no
+// permanent "already tried" latch, so a transient start failure stays
+// retryable. The caller must hold virtualDisplayMu.
+func acquireVirtualDisplayLocked() (*virtualDisplay, error) {
 	if virtualDisplayCur != nil {
-		return virtualDisplayCur.display, stopVirtualDisplay, nil
-	}
-	started := false
-	virtualDisplaySingle.Do(func() {
-		cur, err2 := virtualDisplayStarter()
-		if err2 != nil {
-			virtualDisplayErr = err2
-			return
+		if virtualDisplayCur.running() {
+			return virtualDisplayCur, nil
 		}
-		virtualDisplayCur = cur
-		started = true
-	})
-	if virtualDisplayCur == nil {
-		return "", nil, virtualDisplayErr
+		// Xvfb exited on its own: drop the stale handle and start a new one.
+		virtualDisplayCur = nil
 	}
-	_ = started
-	return virtualDisplayCur.display, stopVirtualDisplay, nil
+	cur, err := virtualDisplayStarter()
+	if err != nil {
+		return nil, err
+	}
+	virtualDisplayCur = cur
+	return cur, nil
+}
+
+// stopFuncForDisplay returns the cleanup callback for one acquired display.
+// It only stops the display it was handed, so a login whose display exited
+// cannot stop the replacement another login started in the meantime.
+func stopFuncForDisplay(cur *virtualDisplay) func() {
+	return func() {
+		stopVirtualDisplayFor(cur)
+	}
 }
 
 func stopVirtualDisplay() {
 	virtualDisplayMu.Lock()
 	defer virtualDisplayMu.Unlock()
-	if virtualDisplayCur != nil && virtualDisplayCur.cmd.Process != nil {
-		_ = virtualDisplayCur.cmd.Process.Kill()
-	}
+	stopVirtualDisplayLocked(virtualDisplayCur)
 	virtualDisplayCur = nil
+}
+
+func stopVirtualDisplayFor(cur *virtualDisplay) {
+	virtualDisplayMu.Lock()
+	defer virtualDisplayMu.Unlock()
+	if cur == nil || virtualDisplayCur != cur {
+		return
+	}
+	stopVirtualDisplayLocked(cur)
+	virtualDisplayCur = nil
+}
+
+func stopVirtualDisplayLocked(cur *virtualDisplay) {
+	if cur == nil {
+		return
+	}
+	if cur.cmd != nil && cur.cmd.Process != nil {
+		_ = cur.cmd.Process.Kill()
+	}
+	if cur.done != nil {
+		select {
+		case <-cur.done:
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // hasDisplayEnv reports whether the process environment names a usable

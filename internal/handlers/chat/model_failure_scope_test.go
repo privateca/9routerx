@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"9routerx/proxy/internal/db"
-	json "9routerx/proxy/internal/fastjson"
-	"9routerx/proxy/internal/proxy"
-	"9routerx/proxy/internal/translator"
+	"github.com/yanstd888/9routerx/internal/db"
+	json "github.com/yanstd888/9routerx/internal/fastjson"
+	"github.com/yanstd888/9routerx/internal/proxy"
+	"github.com/yanstd888/9routerx/internal/translator"
 )
 
 // A second call must reach the same upstream while the first model cools down.
@@ -112,6 +112,16 @@ func TestKeyFailureStillParksConnection(t *testing.T) {
 			if err != nil || conn == nil {
 				t.Fatalf("read connection: %v", err)
 			}
+			// A 429 is the Quota Exhausted verdict the providers page shows, so
+			// the key is disabled until the operator re-enables it. Auth and
+			// billing errors still only park it behind the cooldown.
+			quotaDisabled := tt.status == 429
+			if quotaDisabled && conn.IsActive != 0 {
+				t.Error("429 did not deactivate the key")
+			}
+			if !quotaDisabled && conn.IsActive != 1 {
+				t.Error("non-429 key error deactivated the key")
+			}
 			if until, ok := db.ConnectionCooldownUntil(conn.Data); !ok || !until.After(time.Now()) {
 				t.Fatal("missing account cooldown")
 			}
@@ -129,6 +139,11 @@ func TestKeyFailureStillParksConnection(t *testing.T) {
 			}
 			if err := h.Repo.ClearConnectionRateLimit("shared"); err != nil {
 				t.Fatal(err)
+			}
+			if quotaDisabled {
+				if err := h.Repo.SetConnectionStatus("shared", true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, _, err := h.getBestConnection("groq", "", nil, "model-b"); err != nil {
 				t.Errorf("clearing the key cooldown did not restore model-b: %v", err)

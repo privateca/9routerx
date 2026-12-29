@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"9routerx/proxy/internal/models"
+	"github.com/yanstd888/9routerx/internal/models"
 )
 
 func testUsageConn(provider, authType string) *models.ProviderConnection {
@@ -176,5 +176,18 @@ func TestUsageDo_SendsNonGoUserAgent(t *testing.T) {
 				t.Errorf("User-Agent = %q must not be the Go default", gotUA)
 			}
 		})
+	}
+}
+
+func TestRunUsageFetchSendsZeroValueOnPanic(t *testing.T) {
+	ch := make(chan int, 1)
+	runUsageFetch(ch, "usage-providers", func() int { panic("boom") })
+	select {
+	case got := <-ch:
+		if got != 0 {
+			t.Fatalf("got %d, want zero value after panic", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runUsageFetch did not send after a worker panic")
 	}
 }

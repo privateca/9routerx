@@ -8,13 +8,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
-	"9routerx/proxy/internal/db"
-	"9routerx/proxy/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/db"
+	"github.com/yanstd888/9routerx/internal/handlerutil"
 )
 
 // setupTestRouterForGLM creates a test router with the GLM reset cards routes mounted.
@@ -758,6 +759,144 @@ func TestHandleRedeemGLMResetCard_ExpiredCard(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "no longer available") && !strings.Contains(w.Body.String(), "expired") {
 		t.Errorf("expected error about expired or unavailable card, got: %s", w.Body.String())
 	}
+}
+
+// TestGLMResetCardsErrorsAreRedacted pins that storage and upstream failures
+// reach the client as generic messages, never as the wrapped error text.
+func TestGLMResetCardsErrorsAreRedacted(t *testing.T) {
+	const upstreamSecret = "upstream-secret-detail"
+
+	t.Run("list connection load error", func(t *testing.T) {
+		repo, cleanup := setupTestDB(t)
+		defer cleanup()
+		router := setupTestRouterForGLM(repo)
+		connID := "glm-load-error-list"
+		if err := repo.CreateProviderConnectionFull(connID, "glm", "api_key", "GLM", nil, `{"apiKey":"k"}`); err != nil {
+			t.Fatalf("create connection: %v", err)
+		}
+		if err := repo.RawDB().Close(); err != nil {
+			t.Fatalf("close db: %v", err)
+		}
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/usage/"+connID+"/glm-reset-cards", nil))
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500: %s", w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "database is closed") {
+			t.Errorf("body leaked the storage error: %q", w.Body.String())
+		}
+	})
+
+	t.Run("redeem connection load error", func(t *testing.T) {
+		repo, cleanup := setupTestDB(t)
+		defer cleanup()
+		router := setupTestRouterForGLM(repo)
+		connID := "glm-load-error-redeem"
+		if err := repo.CreateProviderConnectionFull(connID, "glm", "api_key", "GLM", nil, `{"apiKey":"k"}`); err != nil {
+			t.Fatalf("create connection: %v", err)
+		}
+		if err := repo.RawDB().Close(); err != nil {
+			t.Fatalf("close db: %v", err)
+		}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/usage/"+connID+"/glm-reset-cards", strings.NewReader(`{"recordId":"card-1","type":"FIVE_HOUR"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500: %s", w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "database is closed") {
+			t.Errorf("body leaked the storage error: %q", w.Body.String())
+		}
+	})
+
+	t.Run("list upstream failure", func(t *testing.T) {
+		repo, cleanup := setupTestDB(t)
+		defer cleanup()
+		router := setupTestRouterForGLM(repo)
+		connID := "glm-upstream-error-list"
+		if err := repo.CreateProviderConnectionFull(connID, "glm", "api_key", "GLM", nil, `{"apiKey":"k"}`); err != nil {
+			t.Fatalf("create connection: %v", err)
+		}
+		var listCalled atomic.Bool
+		mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			listCalled.Store(true)
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(upstreamSecret))
+		}))
+		defer mockServer.Close()
+		originalURL := glmResetListURL
+		glmResetListURL = mockServer.URL
+		defer func() { glmResetListURL = originalURL }()
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/usage/"+connID+"/glm-reset-cards", nil))
+		if w.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502: %s", w.Code, w.Body.String())
+		}
+		if !listCalled.Load() {
+			t.Fatal("upstream list endpoint was not reached")
+		}
+		if !strings.Contains(w.Body.String(), "GLM reset cards could not be loaded") {
+			t.Errorf("body = %q, want the generic load error", w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), upstreamSecret) || strings.Contains(w.Body.String(), "GLM reset cards API error") {
+			t.Errorf("body leaked the upstream error: %q", w.Body.String())
+		}
+	})
+
+	t.Run("redeem upstream failure", func(t *testing.T) {
+		repo, cleanup := setupTestDB(t)
+		defer cleanup()
+		router := setupTestRouterForGLM(repo)
+		connID := "glm-upstream-error-redeem"
+		if err := repo.CreateProviderConnectionFull(connID, "glm", "api_key", "GLM", nil, `{"apiKey":"k"}`); err != nil {
+			t.Fatalf("create connection: %v", err)
+		}
+		future := time.Now().Add(24 * time.Hour).Format(time.RFC3339)
+		var useCalled atomic.Bool
+		mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/list"):
+				_ = json.NewEncoder(w).Encode(wrapZaiResponse(map[string]any{
+					"fiveHourResets": []any{
+						map[string]any{"recordId": "card-1", "available": true, "expireTime": future},
+					},
+				}))
+			case strings.HasSuffix(r.URL.Path, "/use"):
+				useCalled.Store(true)
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(upstreamSecret))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer mockServer.Close()
+		originalListURL := glmResetListURL
+		originalUseURL := glmResetUseURL
+		glmResetListURL = mockServer.URL + "/list"
+		glmResetUseURL = mockServer.URL + "/use"
+		defer func() {
+			glmResetListURL = originalListURL
+			glmResetUseURL = originalUseURL
+		}()
+
+		req := httptest.NewRequest(http.MethodPost, "/api/usage/"+connID+"/glm-reset-cards", strings.NewReader(`{"recordId":"card-1","type":"FIVE_HOUR"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502: %s", w.Code, w.Body.String())
+		}
+		if !useCalled.Load() {
+			t.Fatal("upstream use endpoint was not reached")
+		}
+		if strings.Contains(w.Body.String(), upstreamSecret) {
+			t.Errorf("body leaked the upstream error: %q", w.Body.String())
+		}
+	})
 }
 
 // TestHandleRedeemGLMResetCard_UncertainFailures tests that wire non-success responses (401, 400, alreadyUsed)

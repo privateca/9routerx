@@ -11,9 +11,10 @@ import (
 
 	json "encoding/json/v2"
 
-	"9routerx/proxy/internal/clientconfig"
-	chathandlers "9routerx/proxy/internal/handlers/chat"
-	"9routerx/proxy/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/clientconfig"
+	"github.com/yanstd888/9routerx/internal/constants"
+	chathandlers "github.com/yanstd888/9routerx/internal/handlers/chat"
+	"github.com/yanstd888/9routerx/internal/handlerutil"
 )
 
 // Handler for the nine CLI-client config adapters.
@@ -116,6 +117,11 @@ func (h *CLIToolHandler) HandleCLIToolGet(w http.ResponseWriter, r *http.Request
 		return
 	}
 	opts := optionsFromQuery(r)
+	if opts.APIKey != "" {
+		// The key may still arrive in the query string (legacy callers), and
+		// a response cached under that URL would keep it on disk.
+		w.Header().Set(constants.HeaderCacheControl, "no-store")
+	}
 	h.attachModelLimits(r.Context(), &opts, opts.Model)
 	paths, err := adapter.Paths(opts)
 	if err != nil {
@@ -258,7 +264,7 @@ func optionsFromQuery(r *http.Request) clientconfig.Options {
 	return clientconfig.Options{
 		Home:    strings.TrimSpace(q.Get("home")),
 		BaseURL: strings.TrimSpace(q.Get("baseUrl")),
-		APIKey:  strings.TrimSpace(q.Get("apiKey")),
+		APIKey:  requestAPIKey(r),
 		Model:   strings.TrimSpace(q.Get("model")),
 	}
 }

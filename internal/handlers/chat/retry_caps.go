@@ -4,7 +4,7 @@ package chat
 import (
 	"sync/atomic"
 
-	"9routerx/proxy/internal/proxy"
+	"github.com/yanstd888/9routerx/internal/proxy"
 	"math"
 )
 
@@ -87,13 +87,6 @@ func fallbackAttemptBudget(body []byte, provider string) (budget int, exhausted 
 		effective = 0
 	}
 	return effective, false
-}
-
-// RecordBodyAttemptsForTest exposes the attempt accounting to package tests.
-func RecordBodyAttemptsForTest(body []byte, n int) {
-	for i := 0; i < n; i++ {
-		proxy.RecordBodyAttempts(body, "deepseek", 1)
-	}
 }
 
 // clampInt32 caps v to the int32 range before an atomic int32 store (L-09): a

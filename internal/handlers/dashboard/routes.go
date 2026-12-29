@@ -4,18 +4,18 @@ package dashboard
 import (
 	"net/http"
 
-	"9routerx/proxy/internal/db"
-	"9routerx/proxy/internal/freeresilience"
-	"9routerx/proxy/internal/handlers/chat"
-	"9routerx/proxy/internal/handlers/shared"
-	"9routerx/proxy/internal/middleware"
-	"9routerx/proxy/internal/modelhealth"
-	"9routerx/proxy/internal/observ"
-	"9routerx/proxy/internal/proxyprobe"
-	"9routerx/proxy/internal/resilience"
-	"9routerx/proxy/internal/semanticcache"
-	"9routerx/proxy/internal/webexec"
 	"github.com/go-chi/chi/v5"
+	"github.com/yanstd888/9routerx/internal/db"
+	"github.com/yanstd888/9routerx/internal/freeresilience"
+	"github.com/yanstd888/9routerx/internal/handlers/chat"
+	"github.com/yanstd888/9routerx/internal/handlers/shared"
+	"github.com/yanstd888/9routerx/internal/middleware"
+	"github.com/yanstd888/9routerx/internal/modelhealth"
+	"github.com/yanstd888/9routerx/internal/observ"
+	"github.com/yanstd888/9routerx/internal/proxyprobe"
+	"github.com/yanstd888/9routerx/internal/resilience"
+	"github.com/yanstd888/9routerx/internal/semanticcache"
+	"github.com/yanstd888/9routerx/internal/webexec"
 )
 
 // Default probe URLs for proxy pool health checks.
@@ -151,6 +151,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/combos", h.HandleCreateCombo)
 		r.Post("/combos/auto-free", h.HandleAutoFreeCombo)
 		r.Post("/combos/auto-family", h.HandleAutoFamilyCombos)
+		r.Post("/combos/auto-intelligence", h.HandleAutoIntelligenceCombo)
 		r.Get("/combos/presets", h.HandleGetComboPresets)
 		r.Post("/combos/presets", h.HandleCreateComboPresets)
 		r.Put("/combos/{id}", h.HandleUpdateCombo)
@@ -268,6 +269,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/jailbreak/presets/upload", h.HandleUploadJailbreakPreset)
 
 		// Models
+		r.Get("/models/available", h.HandleAvailableModels)
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
 		r.Post("/models/custom", h.HandleSaveCustomModel)

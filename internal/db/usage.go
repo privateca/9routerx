@@ -673,6 +673,17 @@ func (r *Repo) GetUsageHistoryWatermark() (string, error) {
 	return ts, nil
 }
 
+// GetUsageHistoryChangeToken returns a token that changes on every usageHistory
+// insert: the largest row id. Timestamps are second-precision, so two inserts in
+// the same second share a watermark but never share an id.
+func (r *Repo) GetUsageHistoryChangeToken() (int64, error) {
+	var id int64
+	if err := r.db.QueryRowContext(context.Background(), `SELECT COALESCE(MAX(id), 0) FROM usageHistory`).Scan(&id); err != nil {
+		return 0, fmt.Errorf("read usageHistory change token: %w", err)
+	}
+	return id, nil
+}
+
 // GetUsageHistoryOldestTimestamp returns the timestamp of the oldest
 // usageHistory row ("" when the ledger is empty) — the mirror of the
 // watermark read. The all-time chart derives its window span from this
@@ -713,7 +724,13 @@ func (r *Repo) GetUsageHistoryBetween(since, until string) ([]UsageHistoryRow, e
 
 // GetRecentUsageHistory returns the latest N usage history records.
 func (r *Repo) GetRecentUsageHistory(limit int) ([]UsageHistoryRow, error) {
-	rows, err := r.db.QueryContext(context.Background(), usageHistoryRecentQuery, limit)
+	return r.GetRecentUsageHistoryContext(context.Background(), limit)
+}
+
+// GetRecentUsageHistoryContext is GetRecentUsageHistory bound to the caller's
+// context: a cancelled request must not wait on the ring seed query.
+func (r *Repo) GetRecentUsageHistoryContext(ctx context.Context, limit int) ([]UsageHistoryRow, error) {
+	rows, err := r.db.QueryContext(ctx, usageHistoryRecentQuery, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query recent usageHistory: %w", err)
 	}

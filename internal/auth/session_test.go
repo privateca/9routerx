@@ -4,6 +4,8 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -51,6 +53,22 @@ func TestVerifyRejectsExpired(t *testing.T) {
 	}
 	if Verify(expired, secret) {
 		t.Error("a token older than the 24h TTL must fail")
+	}
+}
+
+func TestDecodeClaimsRejectsMissingExp(t *testing.T) {
+	const secret = "test-secret"
+	// exp=0 is what a token minted without an expiry looks like. Verify already
+	// refuses it; decodeClaims (SessionClaimSet) must not hand out its claims.
+	token, err := signClaims(secret, SessionClaims{Authenticated: true, Iat: time.Now().Unix()})
+	if err != nil {
+		t.Fatalf("signClaims failed: %v", err)
+	}
+	if Verify(token, secret) {
+		t.Fatal("Verify must reject a token with no expiry")
+	}
+	if claims := decodeClaims(token, secret); claims != nil {
+		t.Fatalf("decodeClaims returned claims for a token with no expiry: %+v", claims)
 	}
 }
 
@@ -103,6 +121,48 @@ func TestLoginLimiterLocksAfterFiveFails(t *testing.T) {
 	if locked, _ := LoginLocked(ip); locked {
 		t.Error("success must clear the bucket")
 	}
+}
+
+func TestCancelLoginAttemptUndoesReservation(t *testing.T) {
+	ResetLoginLimiter()
+	const ip = "limiter-cancel"
+	ReserveLoginAttempt(ip)
+	ReserveLoginAttempt(ip)
+	if _, _, cancel := ReserveLoginAttemptCancelable(ip); cancel == nil {
+		t.Fatal("cancelable reservation must return a cancel func")
+	} else {
+		cancel()
+	}
+	if left := LoginAttemptsLeft(ip); left != 3 {
+		t.Fatalf("attempts left after cancel = %d, want 3", left)
+	}
+	// The fifth reservation installs the lock; cancelling must roll that back
+	// too, so an infrastructure error on the threshold attempt does not lock
+	// the client out.
+	ReserveLoginAttempt(ip)
+	ReserveLoginAttempt(ip)
+	_, _, cancel := ReserveLoginAttemptCancelable(ip)
+	cancel()
+	if locked, _ := LoginLocked(ip); locked {
+		t.Fatal("cancel must remove a lock installed by the cancelled reservation")
+	}
+	if left := LoginAttemptsLeft(ip); left != 1 {
+		t.Fatalf("attempts left after threshold cancel = %d, want 1", left)
+	}
+	ResetLoginLimiter()
+}
+
+func TestCancelLoginAttemptUndoesReservationAfterAnotherRequest(t *testing.T) {
+	ResetLoginLimiter()
+	const ip = "limiter-cancel-race"
+	_, _, cancel := ReserveLoginAttemptCancelable(ip)
+	time.Sleep(time.Millisecond) // make the later reservation's lastFail distinct
+	ReserveLoginAttempt(ip)
+	cancel()
+	if left := LoginAttemptsLeft(ip); left != 4 {
+		t.Fatalf("attempts left after cancel = %d, want 4", left)
+	}
+	ResetLoginLimiter()
 }
 
 func TestLoginClientIPIgnoresSpoofedHeaders(t *testing.T) {
@@ -290,4 +350,24 @@ func TestTunnelLoginBlockedCanonicalHost(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A later config reload that yields no secret (for example a blanked
+// jwt-secret file) must not break sessions signed with the startup secret.
+func TestSecretKeepsLastValidValue(t *testing.T) {
+	lastKnownSecret.Store(nil)
+	t.Setenv("JWT_SECRET", "session-test-secret")
+	if got := Secret(); got != "session-test-secret" {
+		t.Fatalf("Secret() = %q, want the configured secret", got)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "jwt-secret"), []byte("  \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JWT_SECRET", "")
+	t.Setenv("DATA_DIR", dir)
+	if got := Secret(); got != "session-test-secret" {
+		t.Fatalf("Secret() = %q after the secret disappeared; want the last valid secret", got)
+	}
+	lastKnownSecret.Store(nil)
 }

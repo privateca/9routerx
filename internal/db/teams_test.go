@@ -197,6 +197,102 @@ func TestBillingAttributionHistory(t *testing.T) {
 	}
 }
 
+// TestBillingTeamIDsForKeys proves the batch read returns each key's current
+// team, omits unknown keys, and spans the 500-key chunk boundary identically
+// to a single query.
+func TestBillingTeamIDsForKeys(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	createTeamRow(t, repo, "alpha", "Alpha", 0, "")
+	createTeamRow(t, repo, "beta", "Beta", 0, "")
+
+	const n = 501 // one past the chunk size
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("key-%03d", i)
+		if _, err := repo.RawDB().Exec(
+			`INSERT INTO apiKeys (id, key, createdAt) VALUES (?, ?, '2026-11-01T00:00:00Z')`,
+			ids[i], "sk-"+ids[i],
+		); err != nil {
+			t.Fatalf("seed api key %s: %v", ids[i], err)
+		}
+	}
+	if err := repo.SetApiKeyBillingTeam(ids[0], "alpha"); err != nil {
+		t.Fatalf("assign alpha: %v", err)
+	}
+	if err := repo.SetApiKeyBillingTeam(ids[n-1], "beta"); err != nil {
+		t.Fatalf("assign beta: %v", err)
+	}
+
+	got := repo.BillingTeamIDsForKeys(append(ids, "no-such-key"))
+	if len(got) != n {
+		t.Fatalf("BillingTeamIDsForKeys size = %d, want %d (unknown key omitted)", len(got), n)
+	}
+	if got[ids[0]] != "alpha" || got[ids[n-1]] != "beta" {
+		t.Errorf("attribution = %s=%q, %s=%q; want alpha and beta", ids[0], got[ids[0]], ids[n-1], got[ids[n-1]])
+	}
+	if got[ids[1]] != "" {
+		t.Errorf("unassigned key %s = %q, want empty", ids[1], got[ids[1]])
+	}
+	if _, ok := got["no-such-key"]; ok {
+		t.Errorf("unknown key present in result")
+	}
+	if empty := repo.BillingTeamIDsForKeys(nil); len(empty) != 0 {
+		t.Errorf("nil input = %v, want empty map", empty)
+	}
+}
+
+// TestBatchIDLookupsSpanChunks pins that the chunked IN helpers keep rows from
+// the final, partial chunk: 501 ids split into 500 + 1.
+func TestBatchIDLookupsSpanChunks(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	const n = 501 // one past the chunk size
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("id-%03d", i)
+	}
+	createTeamRow(t, repo, ids[0], "first", 0, "")
+	createTeamRow(t, repo, ids[n-1], "last", 0, "")
+	for _, id := range []string{ids[0], ids[n-1]} {
+		if _, err := repo.RawDB().Exec(
+			`INSERT INTO apiKeys (id, key, createdAt) VALUES (?, ?, '2026-11-01T00:00:00Z')`,
+			id, "sk-"+id,
+		); err != nil {
+			t.Fatalf("seed api key %s: %v", id, err)
+		}
+		if _, err := repo.RawDB().Exec(
+			`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt)
+			 VALUES (?, 'openai', 'api-key', ?, 1, 1, '{}', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
+			id, id,
+		); err != nil {
+			t.Fatalf("seed connection %s: %v", id, err)
+		}
+	}
+
+	teams, err := repo.GetTeamsByIDs(ids)
+	if err != nil {
+		t.Fatalf("GetTeamsByIDs: %v", err)
+	}
+	if len(teams) != 2 || teams[ids[0]].Name != "first" || teams[ids[n-1]].Name != "last" {
+		t.Fatalf("teams = %v, want both boundary rows", teams)
+	}
+
+	keys, err := repo.APIKeyIDsExist(ids)
+	if err != nil {
+		t.Fatalf("APIKeyIDsExist: %v", err)
+	}
+	if len(keys) != 2 || !keys[ids[0]] || !keys[ids[n-1]] {
+		t.Fatalf("keys = %v, want both boundary ids", keys)
+	}
+
+	conns, err := repo.GetProviderConnectionsByIDs(ids)
+	if err != nil {
+		t.Fatalf("GetProviderConnectionsByIDs: %v", err)
+	}
+	if len(conns) != 2 || conns[ids[0]] == nil || conns[ids[n-1]] == nil {
+		t.Fatalf("conns = %v, want both boundary rows", conns)
+	}
+}
+
 // TestTeamUsageAttributionFollowsTheKey is the bitemporal contract end to
 // end: a key moves from team A to team B, and the report for the window
 // covering the team-A period still shows team A's usage, because the ledger

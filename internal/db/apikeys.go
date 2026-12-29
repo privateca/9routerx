@@ -6,10 +6,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
-	"9routerx/proxy/internal/handlerutil"
-	"9routerx/proxy/internal/models"
+	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/models"
 )
 
 // errNoSuchApiKey signals an update that matched no row.
@@ -371,6 +372,53 @@ func (r *Repo) HashApiKeyRow(id, keyHash, lookupHash, keyDisplay string) error {
 // values without ever touching the credential columns.
 func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	return r.queryApiKey("FROM apiKeys WHERE id = ? LIMIT 1", id)
+}
+
+// APIKeyIDsExist batch-checks which of the given IDs exist in apiKeys, in a
+// single query. Returns a set of existing IDs — missing IDs are simply absent.
+// Eliminates the per-ID SELECT calls that dominated import time for large
+// bundles.
+func (r *Repo) APIKeyIDsExist(ids []string) (map[string]bool, error) {
+	if len(ids) == 0 {
+		return map[string]bool{}, nil
+	}
+	out := make(map[string]bool, len(ids))
+	for _, chunk := range chunkIDs(ids) {
+		got, err := r.apiKeyIDsExistChunk(chunk)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, got)
+	}
+	return out, nil
+}
+
+// apiKeyIDsExistChunk runs one bounded IN query.
+func (r *Repo) apiKeyIDsExistChunk(ids []string) (map[string]bool, error) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	//#nosec G202 -- only fixed "?" placeholders are concatenated; ids are bound args
+	query := `SELECT id FROM apiKeys WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
+	rows, err := r.db.QueryContext(context.Background(), query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("db: api key ids exist: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[string]bool, len(ids))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("db: scan api key id: %w", err)
+		}
+		out[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: iterate api key ids: %w", err)
+	}
+	return out, nil
 }
 
 // RotateApiKeySecret replaces a row's secret with a fresh argon2id verifier and

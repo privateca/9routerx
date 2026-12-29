@@ -1,30 +1,30 @@
 class Routerx < Formula
   desc "Self-hosted LLM gateway and token saver in a single Go binary"
   homepage "https://github.com/privateca/9routerx"
-  version "1.12.0"
+  version "1.13.0"
   license "MIT"
 
   on_macos do
     on_intel do
-      url "https://github.com/privateca/9routerx/releases/download/v1.12.0/9routerx-darwin-amd64"
-      sha256 "31f9152e3faf2303b1227a1d136dbb966650876967250d97535237e06b6c71b4"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-darwin-amd64"
+      sha256 "2223c859c534e27b31f1ee4dc21b7b9ecca2cb158c01b67114557b694ba2dfbb"
     end
 
     on_arm do
-      url "https://github.com/privateca/9routerx/releases/download/v1.12.0/9routerx-darwin-arm64"
-      sha256 "db7a326a5f30652fc07bd4eecaf9f50722468ab033a3558da09d732bb1752233"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-darwin-arm64"
+      sha256 "01df4ee7a9e65c97a4ae0294c1be4dc72a69e1e4a807c5f7f6e904855f042615"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/privateca/9routerx/releases/download/v1.12.0/9routerx-linux-amd64"
-      sha256 "298f9af327bdab54ef03ba80d893592e2f1d16a6d707718d76954add2d36cd32"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-linux-amd64"
+      sha256 "20563db7a3aae9fe373e85415d2fc4f101a9939ad825973651c0e62257c2ba51"
     end
 
     on_arm do
-      url "https://github.com/privateca/9routerx/releases/download/v1.12.0/9routerx-linux-arm64"
-      sha256 "232a479c81e394546bb28c9408375d83e0a159b37d922ce2178c1f92a4fe3728"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-linux-arm64"
+      sha256 "c57dd0c8c1d68ddb5e204ae3dc55b4d8fe1dc416e07e01dac839ddf310cbf939"
     end
   end
 

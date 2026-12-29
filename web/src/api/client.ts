@@ -34,6 +34,10 @@ export interface ProviderConnection {
   updatedAt: string
   /** Masked hint of the stored credential; the raw secret is never listed. */
   apiKeyMasked?: string
+  /** RFC3339 UTC — connection is rate-limit-locked and skipped until then. */
+  rateLimitedUntil?: string
+  /** RFC3339 UTC — OAuth credential is locked and skipped until then. */
+  oauthLockedUntil?: string
   testStatus?: string | null
   lastError?: string | null
   lastErrorModel?: string | null
@@ -487,6 +491,8 @@ export interface Settings {
   /** Serve requests from the account that frees up first when all are cooling down. */
   forceFallback?: boolean
   enableObservability?: boolean
+  /** Store untruncated request messages and response content in new request details. */
+  disablePayloadTruncation?: boolean
   /** Proxy harvester daemon (default off: it dials public proxy feeds). */
   proxyHarvestEnabled?: boolean
   proxyHarvestTarget?: number
@@ -498,6 +504,8 @@ export interface Settings {
   /** Response watermark footer appended to the API-key completion lanes. */
   watermarkEnabled?: boolean
   watermarkText?: string
+  /** Strip a recognised upstream provider footer from the answer before the watermark footer is added. */
+  watermarkStripProviders?: boolean
   /** Per-provider-account admission bounds (0 = built-in default). */
   providerMaxConcurrency?: number
   providerMaxQueue?: number
@@ -815,6 +823,11 @@ export interface ProxyPool {
   latency?: number
   lastTestedAt?: string | null
   boundConnectionCount?: number
+  /** Who pins the pool: connections (name + provider) and provider strategies. */
+  usedBy?: {
+    connections?: Array<{ id: string; name?: string; provider?: string }>
+    providers?: string[]
+  }
   createdAt?: string
   updatedAt?: string
   [key: string]: unknown
@@ -1895,6 +1908,16 @@ export const api = {
     request<{ success: boolean }>(`/api/combos/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  /**
+   * (Re)build the strongest-first combo from the chat models this gateway can
+   * actually reach, ranked by the model intelligence table. Upserts one row
+   * (`auto-intelligence`) and saves it on the `intelligence` strategy.
+   */
+  buildAutoIntelligenceCombo: (limit?: number) =>
+    request<{ status: string; id: string; name: string; models: string[]; count: number }>(
+      `/api/combos/auto-intelligence${limit ? `?limit=${encodeURIComponent(String(limit))}` : ''}`,
+      { method: 'POST' }
+    ),
   /** Dry-run a rule list: what it would add, remove and own. Writes nothing. */
   previewComboRules: (id: string, matchRules: SmartRule[]) =>
     request<ComboRulesPreview>(`/api/combos/${encodeURIComponent(id)}/smart/preview`, {
@@ -2132,7 +2155,7 @@ export const api = {
   // F-5 credential vault
   getVaultStatus: () => request<VaultStatus>('/api/vault/status'),
   rotateVault: (masterKey: string) =>
-    request<{ status: string; rewrapped: number; failures: string[] }>('/api/vault/rotate', {
+    request<{ status: string; rewrapped: number; failures: string[]; keyActive?: boolean; previousRetired?: boolean }>('/api/vault/rotate', {
       method: 'POST',
       body: JSON.stringify({ masterKey }),
     }),
@@ -2310,6 +2333,15 @@ export const api = {
     }),
   /** Upstream GET /api/models/alias — full alias map (compatible pages merge custom + legacy rows). */
   getModelAliases: () => request<{ aliases: Record<string, string> }>('/api/models/alias'),
+  /**
+   * How many models the gateway can call right now (connection-scoped catalog).
+   *
+   * Dashboard-scoped: the engine route (GET /api/models?connected=1) demands an
+   * API key, and its 401 against a session cookie is treated as an expired
+   * session, bouncing the operator to login.
+   */
+  getAvailableModels: () =>
+    request<{ count: number; connections: number; mode: string }>('/api/models/available'),
   /** Upstream PUT /api/models/alias {model, alias}. */
   setModelAlias: (model: string, alias: string) =>
     request<{ success: boolean }>('/api/models/alias', {

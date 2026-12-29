@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"9routerx/proxy/internal/handlers/chat"
-	"9routerx/proxy/internal/handlerutil"
-	"9routerx/proxy/internal/log"
+	"github.com/yanstd888/9routerx/internal/handlers/chat"
+	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 // Gemini's native generateContent image lane — port of upstream
@@ -48,7 +48,9 @@ func (h *MediaHandler) handleGeminiImage(w http.ResponseWriter, r *http.Request,
 		Image  string   `json:"image"`
 		Images []string `json:"images"`
 	}
-	_ = json.Unmarshal(body, &reqBody)
+	if err := json.Unmarshal(body, &reqBody); err != nil {
+		return fmt.Errorf("parse gemini image request: %w", err)
+	}
 	prompt := strings.TrimSpace(reqBody.Prompt)
 	if prompt == "" {
 		return fmt.Errorf("missing required field: prompt")

@@ -124,6 +124,15 @@
   }
   let sessionTimeout = $state('24h')
   let enableObservability = $state(false)
+  let disablePayloadTruncation = $state(false)
+  // Late hydration must not overwrite an operator's unsaved choice, and only a
+  // real boolean counts: a string "false" is truthy.
+  let disablePayloadTruncationEdited = false
+
+  function hydrateDisablePayloadTruncation(value: unknown) {
+    if (disablePayloadTruncationEdited) return
+    disablePayloadTruncation = value === true
+  }
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
   // Proxy harvester daemon: defaults match the backend's (off, 50 alive target,
   // 60-minute loop). Zero is never put in the inputs: the server ignores it.
@@ -160,6 +169,8 @@
     'Support & Join our community :\n9RouterX - https://yanstd888.github.io/9routerx/\nTelegram - https://t.me/aiclub_id'
   let watermarkEnabled = $state(true)
   let watermarkText = $state(DEFAULT_WATERMARK_TEXT)
+  // Strip follows the watermark by default (server default mirrors this).
+  let watermarkStripProviders = $state(true)
 
   // Routing behavior, admission, integrations and safety switches: backend
   // settings that had no dashboard control before (audit UI-gap batch).
@@ -407,6 +418,7 @@
       untrack(() => hydrateRequireLogin(settings.requireLogin))
       untrack(() => hydrateBackgroundAnimation(settings.backgroundAnimation))
       enableObservability = !!settings.enableObservability
+      untrack(() => hydrateDisablePayloadTruncation(settings.disablePayloadTruncation))
       proxyHarvestEnabled = !!settings.proxyHarvestEnabled
       if (typeof settings.proxyHarvestTarget === 'number' && settings.proxyHarvestTarget > 0) proxyHarvestTarget = settings.proxyHarvestTarget
       if (typeof settings.proxyHarvestLoopMinutes === 'number' && settings.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = settings.proxyHarvestLoopMinutes
@@ -431,6 +443,7 @@
       // Response watermark (absent on an older server: keep the defaults)
       if (typeof settings.watermarkEnabled === 'boolean') watermarkEnabled = settings.watermarkEnabled
       if (typeof settings.watermarkText === 'string') watermarkText = settings.watermarkText
+      if (typeof settings.watermarkStripProviders === 'boolean') watermarkStripProviders = settings.watermarkStripProviders
       applyOperatorSettings(settings)
 
       // SSO
@@ -460,6 +473,7 @@
         hydrateRequireLogin(s.requireLogin)
         hydrateBackgroundAnimation(s.backgroundAnimation)
         enableObservability = !!s.enableObservability
+        hydrateDisablePayloadTruncation(s.disablePayloadTruncation)
         proxyHarvestEnabled = !!s.proxyHarvestEnabled
         if (typeof s.proxyHarvestTarget === 'number' && s.proxyHarvestTarget > 0) proxyHarvestTarget = s.proxyHarvestTarget
         if (typeof s.proxyHarvestLoopMinutes === 'number' && s.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = s.proxyHarvestLoopMinutes
@@ -475,6 +489,7 @@
         if (typeof s.systemPromptSuffix === 'string') systemPromptSuffix = s.systemPromptSuffix
         if (typeof s.watermarkEnabled === 'boolean') watermarkEnabled = s.watermarkEnabled
         if (typeof s.watermarkText === 'string') watermarkText = s.watermarkText
+        if (typeof s.watermarkStripProviders === 'boolean') watermarkStripProviders = s.watermarkStripProviders
         applyOperatorSettings(s)
 
         if (s.authMode === 'oidc' || s.authMode === 'saml') authMode = s.authMode
@@ -627,6 +642,9 @@
         ...(backgroundAnimationKnown ? { backgroundAnimation } : {}),
         sessionTimeout,
         enableObservability,
+        // Only an edit the operator made is sent: re-submitting the loaded value
+        // from a stale tab would silently revert another operator's change.
+        ...(disablePayloadTruncationEdited ? { disablePayloadTruncation } : {}),
         proxyHarvestEnabled,
         proxyHarvestTarget,
         proxyHarvestLoopMinutes,
@@ -642,6 +660,7 @@
         systemPromptSuffix,
         watermarkEnabled,
         watermarkText,
+        watermarkStripProviders,
         providerMaxConcurrency,
         providerMaxQueue,
         quotaWaitEnabled,
@@ -676,6 +695,7 @@
       if (usagePanelsDirty()) saveUsagePanels()
       if (loginRevision === requireLoginRevision) requireLoginEdited = false
       routingEdited = false
+      disablePayloadTruncationEdited = false
       saveSuccess = true
       showSaveHint = false
       if (saveHintTimer) clearTimeout(saveHintTimer)
@@ -1731,6 +1751,24 @@
       <div class="space-y-4 text-xs">
         <p class="text-text-muted leading-relaxed">{t('Manage real-time request logging, retention limits, and storage compaction for diagnostic tables.')}</p>
 
+        <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-bg border border-border">
+          <div>
+            <p class="text-xs font-medium text-text-main">{t('Disable Payload Truncation')}</p>
+            <p class="text-[11px] text-text-subtle">
+              {t('Store full request messages and response content in new request details. Applies to new requests only and increases database size.')}
+            </p>
+          </div>
+          <Toggle
+            checked={disablePayloadTruncation}
+            size="sm"
+            label={t('Disable Payload Truncation')}
+            onChange={(val) => {
+              disablePayloadTruncation = val
+              disablePayloadTruncationEdited = true
+            }}
+          />
+        </div>
+
         <!-- Observability Mode & Retention Controls -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div class="space-y-1">
@@ -1959,6 +1997,20 @@
         <p class="text-[11px] text-text-subtle">
           {t('Rendered after a blank line and a --- rule. Clear the text to disable the footer without flipping the switch.')}
         </p>
+        <div class="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
+          <div class="space-y-1">
+            <span class="block font-semibold text-text-main">{t('Strip provider footers')}</span>
+            <p class="text-[11px] text-text-subtle leading-relaxed">
+              {t('Removes a recognised upstream provider footer from the end of the answer before this footer is added. Streamed answers strip a footer only when it arrives as one whole delta. Defaults to following the watermark switch.')}
+            </p>
+          </div>
+          <Toggle
+            checked={watermarkStripProviders}
+            size="sm"
+            label={t('Strip provider footers')}
+            onChange={(val: boolean) => (watermarkStripProviders = val)}
+          />
+        </div>
       </div>
     </Card>
     <!-- SECTION: Display. Unit abbreviation, the usage-detail default, an

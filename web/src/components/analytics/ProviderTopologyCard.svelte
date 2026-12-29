@@ -422,7 +422,7 @@
         </div>
         <span
           class="text-base font-medium truncate max-w-[200px]"
-          style="color: {node.isActive ? node.color : 'var(--color-text)'}"
+          style="color: {node.isActive ? node.color : 'var(--color-text-main)'}"
           title={node.name}
         >
           {node.name}

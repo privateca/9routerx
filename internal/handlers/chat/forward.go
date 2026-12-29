@@ -11,20 +11,45 @@ import (
 	"strings"
 	"time"
 
-	"9routerx/proxy/internal/constants"
-	json "9routerx/proxy/internal/fastjson"
-	"9routerx/proxy/internal/guardrails"
-	"9routerx/proxy/internal/handlerutil"
-	"9routerx/proxy/internal/log"
-	"9routerx/proxy/internal/piivault"
-	"9routerx/proxy/internal/providers"
-	internalproxy "9routerx/proxy/internal/proxy"
-	"9routerx/proxy/internal/proxy/executor"
-	"9routerx/proxy/internal/resilience"
-	"9routerx/proxy/internal/semanticcache"
-	"9routerx/proxy/internal/shutdown"
-	"9routerx/proxy/internal/translator"
+	"github.com/yanstd888/9routerx/internal/constants"
+	json "github.com/yanstd888/9routerx/internal/fastjson"
+	"github.com/yanstd888/9routerx/internal/guardrails"
+	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
+	"github.com/yanstd888/9routerx/internal/piivault"
+	"github.com/yanstd888/9routerx/internal/providers"
+	internalproxy "github.com/yanstd888/9routerx/internal/proxy"
+	"github.com/yanstd888/9routerx/internal/proxy/executor"
+	"github.com/yanstd888/9routerx/internal/resilience"
+	"github.com/yanstd888/9routerx/internal/semanticcache"
+	"github.com/yanstd888/9routerx/internal/shutdown"
+	"github.com/yanstd888/9routerx/internal/translator"
 )
+
+// normalizeStrictToolSchemas strips regex lookarounds and malformed patterns
+// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
+func normalizeStrictToolSchemas(body []byte, provider string) ([]byte, string) {
+	var bodyMap map[string]any
+	if err := json.UnmarshalNumbered(body, &bodyMap); err != nil {
+		return body, ""
+	}
+	model, _ := bodyMap["model"].(string)
+	tools, ok := bodyMap["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		return body, model
+	}
+	normalized, removed := translator.NormalizeToolSchemasForProvider(provider, tools)
+	if removed == 0 {
+		return body, model
+	}
+	bodyMap["tools"] = normalized
+	log.Debug("tool_schema", "stripped invalid patterns", "provider", provider, "removed", removed)
+	newBody, err := json.Marshal(bodyMap)
+	if err != nil {
+		return body, model
+	}
+	return newBody, model
+}
 
 // forwardRequest sends the request to the upstream provider and streams/pipes the response.
 // upstreamClaude marks an upstream that answers in Claude Messages format (an
@@ -69,18 +94,7 @@ func (h *ChatHandler) forwardRequest(
 	}
 	// Strict pattern validation: strip regex lookarounds and malformed patterns
 	// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
-	var bodyMap map[string]any
-	if err := json.Unmarshal(body, &bodyMap); err == nil {
-		if tools, ok := bodyMap["tools"].([]any); ok && len(tools) > 0 {
-			if normalized, removed := translator.NormalizeToolSchemasForProvider(provider, tools); removed > 0 {
-				bodyMap["tools"] = normalized
-				log.Debug("tool_schema", "stripped invalid patterns", "provider", provider, "removed", removed)
-				if newBody, err := json.Marshal(bodyMap); err == nil {
-					body = newBody
-				}
-			}
-		}
-	}
+	body, decodedModel := normalizeStrictToolSchemas(body, provider)
 	// Nous Portal thinking dialect and attribution tags (upstream NOUS_ATTRIBUTION / PR #4770 / thinkingUnified)
 	body = providers.ApplyNousThinking(body, provider)
 	if apiKey != "" && providers.ShouldApplyNousAttribution(cfg.BaseURL) {
@@ -126,7 +140,7 @@ func (h *ChatHandler) forwardRequest(
 	}
 	// With an alias or combo the client name in ctx differs from the model
 	// the upstream can name in its error. Reuse the decoded outbound body.
-	model, _ := bodyMap["model"].(string)
+	model := decodedModel
 	if model == "" {
 		model = translator.RequestedModelFromContext(ctx)
 	}
@@ -394,12 +408,14 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		// opening a new tool-call index without an id aborts strict
 		// OpenAI-compatible clients mid-turn (upstream 95c9d03e).
 		toolFill := internalproxy.NewStreamToolCallIDFill()
+		sawTerminator := false
 		err := internalproxy.ScanStream(upstream, func(payload []byte) {
 			if patched, changed := toolFill.Fill(payload); changed {
 				payload = patched
 			}
 			toolLoopAcc.Feed(payload)
 			if string(bytes.TrimSpace(payload)) == "[DONE]" {
+				sawTerminator = true
 				// The signature is only known once the deltas have settled, so a
 				// break lands as an error frame ahead of the terminator.
 				if toolLoopCheck(handlerutil.GetSessionID(ctx), toolLoopAcc.Signature()) == "break" {
@@ -448,7 +464,9 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 				}
 			}
 		}
-		storeStreamCache(ctx, h, metrics)
+		// A stream that hit EOF without its terminator is a prefix, not an
+		// answer: caching it would replay a truncated reply.
+		storeStreamCache(ctx, h, metrics, sawTerminator)
 		return nil
 	}
 
@@ -530,7 +548,9 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	if usage := translator.GetStreamUsage(sessionKey); usage != nil {
 		translator.SetUsage(ctx, usage)
 	}
-	storeStreamCache(ctx, h, metrics)
+	// Only a stream that ended cleanly AND reached its terminator is a complete
+	// payload; err or a missing [DONE] means the capture is a prefix.
+	storeStreamCache(ctx, h, metrics, finished && err == nil)
 	return err
 }
 

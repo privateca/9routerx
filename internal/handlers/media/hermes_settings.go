@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"9routerx/proxy/internal/handlerutil"
 	json "encoding/json/v2"
+	"github.com/yanstd888/9routerx/internal/handlerutil"
 )
 
 // Hermes per-profile settings API. Port of upstream
@@ -115,6 +115,10 @@ func (h *HermesHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
 	var req hermesSettingsRequest
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	if err := validateHermesAPIKey(req.APIKey); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	selections := req.selections()
@@ -456,9 +460,19 @@ func writeHermesConfig(home hermesHome, yaml string) error {
 	return nil
 }
 
+func validateHermesAPIKey(apiKey string) error {
+	if strings.ContainsAny(apiKey, "\r\n") {
+		return errors.New("apiKey must not contain newline characters")
+	}
+	return nil
+}
+
 // writeHermesEnv upserts only OPENAI_API_KEY. A profile .env also carries bot
 // tokens and messaging-channel credentials that must stay untouched.
 func writeHermesEnv(home hermesHome, apiKey string) error {
+	if err := validateHermesAPIKey(apiKey); err != nil {
+		return err
+	}
 	if strings.TrimSpace(apiKey) == "" {
 		return nil
 	}

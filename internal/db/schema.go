@@ -955,7 +955,7 @@ func checkSchemaVersion(ctx context.Context, db *sql.DB) error {
 		return nil
 	}
 	if v > maxSchemaVersion {
-		return fmt.Errorf("core schema: database schemaVersion %d is newer than this binary supports (%d); refusing to open a database from a newer build", v, maxSchemaVersion)
+		return fmt.Errorf("core schema: database schemaVersion %d is newer than this binary supports (%d); refusing to open a database from a newer build — if this data directory is shared, DATA_DIR or DB_PATH likely points at another application's database; set DATA_DIR to a dedicated directory (or DB_PATH to the right data.sqlite) and retry", v, maxSchemaVersion)
 	}
 	return nil
 }
@@ -1058,7 +1058,10 @@ func snapshotBeforeMigration(ctx context.Context, db *sql.DB) error {
 	}
 	snap := filepath.Join(dir, snapshotFileName("pre-migrate"))
 	escaped := strings.ReplaceAll(snap, "'", "''")
-	if _, err := db.ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s'", escaped)); err != nil {
+	// The path is server-generated: the configured DB directory plus a
+	// timestamp+sequence snapshot name from snapshotFileName, with single
+	// quotes escaped above. No user input reaches this SQL string.
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s'", escaped)); err != nil { //#nosec G201 -- server-generated snapshot path, quotes escaped, no user input
 		return fmt.Errorf("core schema: pre-migration snapshot: %w", err)
 	}
 	return nil

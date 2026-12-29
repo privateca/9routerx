@@ -16,9 +16,10 @@ import (
 
 	json "encoding/json/v2"
 
-	"9routerx/proxy/internal/handlerutil"
-	"9routerx/proxy/internal/models"
-	"9routerx/proxy/internal/providers"
+	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/middleware"
+	"github.com/yanstd888/9routerx/internal/models"
+	"github.com/yanstd888/9routerx/internal/providers"
 )
 
 // ProviderNodeResponse is the JSON representation of a provider node with unpacked data fields.
@@ -123,9 +124,10 @@ func (h *DashboardHandler) HandleGetProviderNodes(w http.ResponseWriter, r *http
 // "openai-compatible-chat-<suffix>" instead of "openai-compatible-chat-<uuid>".
 // An empty suffix keeps the random id upstream generates.
 func (h *DashboardHandler) HandleCreateProviderNode(w http.ResponseWriter, r *http.Request) {
+	middleware.CapBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	defer func() { _ = r.Body.Close() }()
@@ -258,9 +260,10 @@ func (h *DashboardHandler) HandleUpdateProviderNode(w http.ResponseWriter, r *ht
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing node id")
 		return
 	}
+	middleware.CapBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	defer func() { _ = r.Body.Close() }()
@@ -410,28 +413,24 @@ func syncNodeConnections(h *DashboardHandler, nodeID, prefix, apiType, nodeType,
 		if conn == nil {
 			continue
 		}
-		dataMap := make(map[string]any)
-		if conn.Data != "" {
-			_ = json.Unmarshal([]byte(conn.Data), &dataMap)
-		}
-		psd, _ := dataMap["providerSpecificData"].(map[string]any)
-		if psd == nil {
-			psd = make(map[string]any)
-		}
-		psd["prefix"] = prefix
-		if nodeType == "openai-compatible" {
-			psd["apiType"] = apiType
-		} else {
-			delete(psd, "apiType")
-		}
-		psd["baseUrl"] = baseURL
-		psd["nodeName"] = nodeName
-		dataMap["providerSpecificData"] = psd
-		dataBytes, err := json.Marshal(dataMap)
-		if err != nil {
-			continue
-		}
-		_ = h.Repo.UpdateConnectionData(conn.ID, string(dataBytes))
+		// One transaction per row: a plain read of conn.Data, edit and rewrite
+		// dropped whatever another writer (a token refresh) stored in between.
+		_ = h.Repo.MutateConnectionData(conn.ID, func(dataMap map[string]any) error {
+			psd, _ := dataMap["providerSpecificData"].(map[string]any)
+			if psd == nil {
+				psd = make(map[string]any)
+			}
+			psd["prefix"] = prefix
+			if nodeType == "openai-compatible" {
+				psd["apiType"] = apiType
+			} else {
+				delete(psd, "apiType")
+			}
+			psd["baseUrl"] = baseURL
+			psd["nodeName"] = nodeName
+			dataMap["providerSpecificData"] = psd
+			return nil
+		})
 	}
 }
 

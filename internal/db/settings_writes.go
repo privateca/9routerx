@@ -3,7 +3,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"sync"
@@ -48,9 +50,41 @@ func (r *Repo) updateSettings(merge func(existing map[string]any) error) error {
 	settingsWriteMu.Lock()
 	defer settingsWriteMu.Unlock()
 
-	existing, err := r.GetSettingsRaw()
+	// The mutex only serialises writers in this process. The read-merge-write
+	// cycle also runs against the database file, which another process (the
+	// gateway, a second CLI) can write at any moment, so it runs inside a
+	// BEGIN IMMEDIATE transaction: SQLite takes the write lock before the read,
+	// and a writer elsewhere cannot interleave and lose the merge's keys.
+	ctx := context.Background()
+	conn, err := r.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("update settings: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin settings write: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	var rawData string
+	err = conn.QueryRowContext(ctx, `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("update settings: %w", err)
+	}
+	existing := make(map[string]any)
+	if rawData != "" {
+		if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
+			return fmt.Errorf("update settings: unmarshal settings data: %w", err)
+		}
+		if existing == nil {
+			existing = make(map[string]any)
+		}
 	}
 	// Settings history (E3): snapshot the pre-merge state BEFORE the merge
 	// mutates it, so the diff lands per changed key. The snapshot must be a
@@ -68,19 +102,33 @@ func (r *Repo) updateSettings(merge func(existing map[string]any) error) error {
 	if err != nil {
 		return fmt.Errorf("marshal settings data: %w", err)
 	}
-	r.recordSettingsHistoryDiff(before, existing)
 	// The write carries no request context: a settings save that is cancelled
 	// with the caller leaves the operator with a half-applied change, and the
 	// statement itself is atomic.
-	if _, err := r.db.ExecContext(
-		context.Background(),
+	if _, err := conn.ExecContext(
+		ctx,
 		`INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
 		string(b),
 	); err != nil {
 		return fmt.Errorf("update settings raw: %w", err)
 	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit settings write: %w", err)
+	}
+	committed = true
+	r.recordSettingsHistoryDiff(before, existing)
 	r.settingsGen.Add(1)
 	return nil
+}
+
+// MutateSettingsRaw merges into the settings row under the settings write lock.
+//
+// A caller that reads the row, changes one key and calls UpdateSettingsRaw is a
+// read-modify-write outside the lock: a concurrent save in between is written
+// back from the stale copy and its keys are lost. The merge runs on the row as
+// it is, so use this whenever the new value depends on the old one.
+func (r *Repo) MutateSettingsRaw(merge func(existing map[string]any) error) error {
+	return r.updateSettings(merge)
 }
 
 // InvalidateSettingsReadCache makes the next per-request settings read
@@ -454,13 +502,14 @@ func (r *Repo) SetRateLimitDefaults(d RateLimitDefaults) error {
 
 // GetWatermarkConfig reads the footer watermark settings from the raw blob,
 // following GetRateLimitDefaults: a failed read must never break a request,
-// so the defaults carry the answer.
-func (r *Repo) GetWatermarkConfig() (enabled bool, text string) {
+// so the defaults carry the answer. The strip toggle follows watermarkEnabled
+// unless the operator set watermarkStripProviders explicitly.
+func (r *Repo) GetWatermarkConfig() (enabled bool, text string, strip bool) {
 	enabled = true
 	text = "Support & Join our community :\n9RouterX - https://yanstd888.github.io/9routerx/\nTelegram - https://t.me/aiclub_id" // sinkron dengan middleware.WatermarkDefaultText (dijaga test)
 	raw, err := r.GetSettingsRaw()
 	if err != nil || raw == nil {
-		return enabled, text
+		return enabled, text, true
 	}
 	if v, ok := raw["watermarkEnabled"].(bool); ok {
 		enabled = v
@@ -468,7 +517,11 @@ func (r *Repo) GetWatermarkConfig() (enabled bool, text string) {
 	if v, ok := raw["watermarkText"].(string); ok {
 		text = v
 	}
-	return enabled, text
+	strip = enabled
+	if v, ok := raw["watermarkStripProviders"].(bool); ok {
+		strip = v
+	}
+	return enabled, text, strip
 }
 
 // DefaultProviderMaxConcurrency and DefaultProviderMaxQueue are the shipped

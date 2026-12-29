@@ -43,15 +43,21 @@ const (
 type config struct {
 	Enabled bool
 	Text    string
+	// StripProviders removes a recognised upstream provider footer from the
+	// end of content before the 9RouterX footer is injected.
+	StripProviders bool
 }
 
 // Source supplies the current settings; wired to the repo at startup.
 type Source func() config
 
-// WatermarkConfig is the exported snapshot for startup wiring.
+// WatermarkConfig is the exported snapshot for startup wiring. The fields
+// MUST match config exactly: SetWatermarkSource converts between them directly
+// (`config(c)`), so a field missing here is silently dropped.
 type WatermarkConfig struct {
-	Enabled bool
-	Text    string
+	Enabled        bool
+	Text           string
+	StripProviders bool
 }
 
 var (
@@ -143,7 +149,7 @@ func Watermark(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ww := &writer{ResponseWriter: w, footer: footerPrefix + cfg.Text, lineStart: true, lane: ln, sse: laneState{lastBlockIndex: -1}}
+		ww := &writer{ResponseWriter: w, footer: footerPrefix + cfg.Text, strip: cfg.StripProviders, lineStart: true, lane: ln, sse: laneState{lastBlockIndex: -1}}
 		next.ServeHTTP(ww, r)
 		ww.finish()
 	})
@@ -161,7 +167,11 @@ const (
 // sentinel intercepted, everything else is buffered until the handler returns.
 type writer struct {
 	http.ResponseWriter
-	footer     string
+	footer string
+	// strip removes one recognised upstream provider footer from the end of
+	// the content before the 9RouterX footer is injected (non-stream lane in
+	// this PR; the stream lane follows in the next one).
+	strip      bool
 	lane       lane
 	sse        laneState
 	mode       mode
@@ -237,7 +247,7 @@ func (w *writer) writeStream(p []byte) (int, error) {
 	if idx := w.findSentinel(); idx >= 0 {
 		prefix := w.held[:idx]
 		w.sawContent = w.sawContent || bytes.Contains(prefix, []byte(`"content"`))
-		if err := w.writeOut(prefix); err != nil {
+		if err := w.writeUpstream(prefix); err != nil {
 			return 0, err
 		}
 		if !w.footerDone && w.sawContent {
@@ -251,7 +261,7 @@ func (w *writer) writeStream(p []byte) (int, error) {
 		if err := w.writeOut([]byte(doneSentinel)); err != nil {
 			return 0, err
 		}
-		if err := w.writeOut(rest); err != nil {
+		if err := w.writeUpstream(rest); err != nil {
 			return 0, err
 		}
 		return len(p), nil
@@ -275,6 +285,127 @@ func (w *writer) writeOut(b []byte) error {
 	return nil
 }
 
+// writeUpstream forwards upstream stream bytes to the client, stripping a
+// recognised provider footer from each COMPLETE SSE data frame when strip is
+// on (chat lane). Bytes not part of a complete frame pass through untouched:
+// no new holdback is introduced — the existing sentinel holdback is the only
+// buffering, so flush pacing stays exactly as it was.
+func (w *writer) writeUpstream(b []byte) error {
+	if w.strip && w.lane == laneChat {
+		b = stripProviderFooterFrames(b)
+	}
+	return w.writeOut(b)
+}
+
+// stripProviderFooterFrames rewrites complete SSE frames ("data: {...}\n\n")
+// whose choices[0].delta.content ends with a recognised provider footer. A
+// frame without a match (a tool-call delta, a role-only delta), a frame that
+// is not JSON, and a trailing partial frame are returned byte-identical. Only
+// complete frames already present in b are examined.
+//
+// Fail-open, documented limitation (r2 backlog): a provider footer split
+// across two consecutive deltas is not recognised — each delta's content ends
+// mid-footer, the suffix matcher does not match, and both deltas pass through.
+// The common case (a provider gateway injecting its footer as one whole delta)
+// is handled.
+func stripProviderFooterFrames(b []byte) []byte {
+	const sep = "\n\n"
+	if !bytes.Contains(b, []byte(sep)) {
+		return b
+	}
+	var out []byte
+	changed := false
+	rest := b
+	for {
+		i := bytes.Index(rest, []byte(sep))
+		if i < 0 {
+			out = append(out, rest...)
+			break
+		}
+		frame := rest[:i]
+		if replaced, ok := stripProviderFooterFrame(frame); ok {
+			out = append(out, replaced...)
+			changed = true
+		} else {
+			out = append(out, frame...)
+		}
+		out = append(out, sep...)
+		rest = rest[i+len(sep):]
+	}
+	if !changed {
+		return b
+	}
+	return out
+}
+
+// stripProviderFooterFrame rewrites one "data: {...}" SSE frame when its
+// choices[0].delta.content ends with a recognised provider footer. It reports
+// ok=false (leave the frame byte-identical) for anything else: non-data
+// frames, non-JSON payloads, missing/non-string content, tool-call deltas.
+func stripProviderFooterFrame(frame []byte) ([]byte, bool) {
+	const prefix = "data: "
+	if !bytes.HasPrefix(frame, []byte(prefix)) {
+		return nil, false
+	}
+	payload := frame[len(prefix):]
+	var trailing []byte
+	if bytes.HasSuffix(payload, []byte("\r")) {
+		payload = payload[:len(payload)-1]
+		trailing = []byte("\r")
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(payload, &top) != nil {
+		return nil, false
+	}
+	rawChoices, ok := top["choices"]
+	if !ok {
+		return nil, false
+	}
+	var choices []map[string]json.RawMessage
+	if json.Unmarshal(rawChoices, &choices) != nil || len(choices) == 0 {
+		return nil, false
+	}
+	rawDelta, ok := choices[0]["delta"]
+	if !ok {
+		return nil, false
+	}
+	var delta map[string]json.RawMessage
+	if json.Unmarshal(rawDelta, &delta) != nil {
+		return nil, false
+	}
+	rawContent, ok := delta["content"]
+	if !ok {
+		return nil, false
+	}
+	var contentPtr *string
+	if json.Unmarshal(rawContent, &contentPtr) != nil || contentPtr == nil {
+		return nil, false
+	}
+	stripped, changed := stripProviderFooter(*contentPtr)
+	if !changed {
+		return nil, false
+	}
+	var err error
+	patched, err := marshalNoEscape(stripped)
+	if err != nil {
+		return nil, false
+	}
+	delta["content"] = patched
+	if choices[0]["delta"], err = marshalNoEscape(delta); err != nil {
+		return nil, false
+	}
+	if top["choices"], err = marshalNoEscape(choices); err != nil {
+		return nil, false
+	}
+	out, err := marshalNoEscape(top)
+	if err != nil {
+		return nil, false
+	}
+	frameOut := append([]byte(prefix), out...)
+	frameOut = append(frameOut, trailing...)
+	return frameOut, true
+}
+
 // emitHeld writes every held byte except a tail that is still a proper prefix
 // of the sentinel, so complete events are never delayed behind a flush.
 func (w *writer) emitHeld() error {
@@ -282,7 +413,7 @@ func (w *writer) emitHeld() error {
 	emit := w.held[:len(w.held)-keep]
 	if len(emit) > 0 {
 		w.sawContent = w.sawContent || bytes.Contains(emit, []byte(`"content"`))
-		if err := w.writeOut(emit); err != nil {
+		if err := w.writeUpstream(emit); err != nil {
 			return err
 		}
 	}
@@ -350,7 +481,11 @@ func (w *writer) finish() {
 		// A stream that ended without [DONE] still has to deliver the bytes
 		// the handler already wrote: drain the holdback verbatim.
 		if len(w.held) > 0 {
-			_, _ = w.ResponseWriter.Write(w.held)
+			drain := w.held
+			if w.strip && w.lane == laneChat {
+				drain = stripProviderFooterFrames(drain)
+			}
+			_, _ = w.ResponseWriter.Write(drain)
 			w.held = nil
 		}
 		return
@@ -368,11 +503,11 @@ func (w *writer) finish() {
 	var out []byte
 	switch w.lane {
 	case laneClaude:
-		out = injectClaudeFooter(body, w.footer)
+		out = injectClaudeFooter(body, w.footer, w.strip)
 	case laneResponses:
-		out = injectResponsesFooter(body, w.footer)
+		out = injectResponsesFooter(body, w.footer, w.strip)
 	default:
-		out = injectJSONFooter(body, w.footer)
+		out = injectJSONFooter(body, w.footer, w.strip)
 	}
 	_, _ = w.ResponseWriter.Write(out)
 }
@@ -380,7 +515,13 @@ func (w *writer) finish() {
 // injectJSONFooter appends footer to choices[0].message.content when that
 // content is a JSON string; anything else returns body unchanged. Splicing is
 // done per level with RawMessage so untouched fields keep their bytes.
-func injectJSONFooter(body []byte, footer string) []byte {
+//
+// When strip is set, a recognised upstream provider footer at the end of the
+// content is removed first (stripProviderFooter: allowlist, suffix-only), so
+// the response ends with the 9RouterX footer instead of stacking two
+// watermarks. Content without a recognised footer is byte-identical to the
+// unstripped output.
+func injectJSONFooter(body []byte, footer string, strip bool) []byte {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(body, &top) != nil {
 		return body
@@ -411,11 +552,30 @@ func injectJSONFooter(body []byte, footer string) []byte {
 	if json.Unmarshal(rawContent, &contentPtr) != nil || contentPtr == nil {
 		return body
 	}
-	content := *contentPtr
+	original := *contentPtr
+	content := original
+	strippedProviderFooter := false
+	if strip {
+		if stripped, ok := stripProviderFooter(content); ok {
+			content = stripped
+			strippedProviderFooter = true
+		}
+	}
 	if strings.HasSuffix(content, strings.TrimSpace(footer)) {
+		// The content already ends with our footer. Without a strip change the
+		// body stays byte-identical (old behaviour); when a provider footer was
+		// removed above, the stripped content still has to be written out — no
+		// second footer is appended.
+		if !strippedProviderFooter {
+			return body
+		}
+	} else {
+		content += footer
+	}
+	if content == original {
 		return body
 	}
-	patched, err := marshalNoEscape(content + footer)
+	patched, err := marshalNoEscape(content)
 	if err != nil {
 		return body
 	}

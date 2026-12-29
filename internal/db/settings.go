@@ -145,10 +145,14 @@ type SettingsData struct {
 	ProviderMaxQueue int `json:"providerMaxQueue,omitempty"`
 	// Watermark footer appended to every chat-completion response (r1:
 	// /v1/chat/completions only). Empty text disables the footer.
-	WatermarkEnabled        bool   `json:"watermarkEnabled"`
-	WatermarkText           string `json:"watermarkText"`
-	SemanticCacheTTL        int    `json:"semanticCacheTTL,omitempty"`
-	SemanticCacheMaxEntries int    `json:"semanticCacheMaxEntries,omitempty"`
+	WatermarkEnabled bool   `json:"watermarkEnabled"`
+	WatermarkText    string `json:"watermarkText"`
+	// WatermarkStripProviders removes a recognised upstream provider footer
+	// from the end of message.content before the 9RouterX footer is injected.
+	// Defaults to WatermarkEnabled when the key is absent.
+	WatermarkStripProviders bool `json:"watermarkStripProviders"`
+	SemanticCacheTTL        int  `json:"semanticCacheTTL,omitempty"`
+	SemanticCacheMaxEntries int  `json:"semanticCacheMaxEntries,omitempty"`
 	// ComboCapabilityGrouping (A8) auto-groups the combo model picker by model
 	// capability (vision / reasoning / general) instead of by provider. Off by
 	// default: an existing install keeps the provider grouping it is used to.
@@ -211,8 +215,11 @@ type SettingsData struct {
 	ProviderOverrides          map[string]ProviderOverrides    `json:"providerOverrides,omitempty"`
 	EnableObservability        bool                            `json:"enableObservability"`
 	ObservabilityMode          string                          `json:"observabilityMode,omitempty"`
-	RetentionDays              int                             `json:"retentionDays,omitempty"`
-	MaxRequestRecords          int                             `json:"maxRequestRecords,omitempty"`
+	// DisablePayloadTruncation stores full request messages and response
+	// content in new requestDetails rows. Default OFF: payloads stay truncated.
+	DisablePayloadTruncation bool `json:"disablePayloadTruncation,omitempty"`
+	RetentionDays            int  `json:"retentionDays,omitempty"`
+	MaxRequestRecords        int  `json:"maxRequestRecords,omitempty"`
 	// UsageHistoryRetentionDays bounds how far back the usage ledger is kept.
 	// It is a separate knob from RetentionDays on purpose: that one governs
 	// requestDetails, which is diagnostics nothing bills from, while this one
@@ -308,6 +315,7 @@ func DefaultSettings() *SettingsData {
 		ProviderMaxQueue:        DefaultProviderMaxQueue,
 		WatermarkEnabled:        true,
 		WatermarkText:           "Support & Join our community :\n9RouterX - https://yanstd888.github.io/9routerx/\nTelegram - https://t.me/aiclub_id",
+		WatermarkStripProviders: true,
 		SemanticCacheTTL:        1440,
 		SemanticCacheMaxEntries: 1000,
 		AutoUpdate:              false,
@@ -336,8 +344,13 @@ func DefaultSettings() *SettingsData {
 // override gone — and nothing would say so. A row that does not exist yet is
 // not a failure: that is a fresh install.
 func (r *Repo) GetSettings() (*SettingsData, error) {
+	return r.GetSettingsContext(context.Background())
+}
+
+// GetSettingsContext is the deadline-aware variant of GetSettings.
+func (r *Repo) GetSettingsContext(ctx context.Context) (*SettingsData, error) {
 	var rawData string
-	err := r.db.QueryRowContext(context.Background(), `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
+	err := r.db.QueryRowContext(ctx, `SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return DefaultSettings(), nil
