@@ -55,7 +55,8 @@ if [ -n "$FROM_SHASUMS" ]; then
       exit 1
     fi
   done
-  url() { printf 'https://github.com/yanstd888/9routerx/releases/download/v%s/%s' "$VERSION" "$(asset_name "$1")"; }
+  # Fork: the formula and its digests follow this repository's releases.
+  url() { printf 'https://github.com/privateca/9routerx/releases/download/v%s/%s' "$VERSION" "$(asset_name "$1")"; }
   sha() { digest_of "$(asset_name "$1")"; }
 else
   command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
@@ -69,7 +70,7 @@ fi
 cat > Formula/routerx.rb <<EOF
 class Routerx < Formula
   desc "Self-hosted LLM gateway and token saver in a single Go binary"
-  homepage "https://github.com/yanstd888/9routerx"
+  homepage "https://github.com/privateca/9routerx"
   version "$VERSION"
   license "MIT"
 

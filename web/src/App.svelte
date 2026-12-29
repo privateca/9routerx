@@ -191,7 +191,7 @@
       // pushed in wherever the settings land.
       const settingsObj = settingsRes as Settings
       setDisplayCurrency(settingsObj.displayCurrency ?? null)
-      setBackgroundAnimation(settingsObj.backgroundAnimation ?? true)
+      setBackgroundAnimation(settingsObj.backgroundAnimation ?? 'static')
     } finally {
       settingsLoaded = true
       isLoading = false

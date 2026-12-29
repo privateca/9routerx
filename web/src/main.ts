@@ -9,13 +9,21 @@ import App from './App.svelte'
 import './index.css'
 import { registerServiceWorker } from './lib/pwa'
 import { installChunkPreloadRecovery } from './lib/chunkLoad'
+import { currentBasePath, installBasePathFetch } from './lib/basePath'
+
+// Served under a sub-path (an embed proxy that injects `<base href>`): move
+// path-absolute fetches onto the prefix before App mounts and fires its first
+// settings request, and skip the service worker — its script and scope belong
+// to the root origin the embed is not served from.
+const basePath = currentBasePath()
+installBasePathFetch(basePath)
 
 // Before anything can request a lazy chunk: a tab left open across a deploy
 // holds chunk names the new binary no longer embeds, and Vite reports that as
 // `vite:preloadError`. Reloading once per tab turns that into a working page
 // instead of a half-rendered or spinner-only dashboard.
 installChunkPreloadRecovery()
-registerServiceWorker()
+if (!basePath) registerServiceWorker()
 const app = mount(App, {
   target: document.getElementById('app')!,
 })
