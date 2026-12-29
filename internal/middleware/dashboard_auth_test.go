@@ -553,6 +553,26 @@ func TestDashboardApiKeyFallbackEnforcesExpiry(t *testing.T) {
 	if code := serve("junk-expiry-token"); code != http.StatusOK {
 		t.Errorf("key with unparseable expiry stamp = %d, want 200", code)
 	}
+
+	// The embed proxy injects its engine key on every request, so an absent
+	// dashboard session on a non-allowlisted route must read as 401 (the
+	// SPA's login redirect) rather than as an engine-key refusal (403).
+	embedReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	embedReq.Header.Set("Authorization", "Bearer live-token")
+	embedReq.Header.Set(auth.EmbedHeader, "1")
+	rec := httptest.NewRecorder()
+	gate.ServeHTTP(rec, embedReq)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("engine key without session on an embed request = %d, want 401", rec.Code)
+	}
+	catalogReq := httptest.NewRequest(http.MethodGet, "/api/providers/catalog", nil)
+	catalogReq.Header.Set("Authorization", "Bearer live-token")
+	catalogReq.Header.Set(auth.EmbedHeader, "1")
+	rec = httptest.NewRecorder()
+	gate.ServeHTTP(rec, catalogReq)
+	if rec.Code != http.StatusOK {
+		t.Errorf("embed read allowlist with engine key = %d, want 200", rec.Code)
+	}
 }
 
 func TestRequireDashboardPage_Redirects(t *testing.T) {
@@ -571,6 +591,16 @@ func TestRequireDashboardPage_Redirects(t *testing.T) {
 	}
 	if loc := rec.Header().Get("Location"); loc != "/login" {
 		t.Errorf("expected Location /login, got %q", loc)
+	}
+
+	// An embed proxy sends its engine API key on page navigations; the shell
+	// must load inside the frame instead of redirecting to the proxy root.
+	rec = httptest.NewRecorder()
+	proxied := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	proxied.Header.Set("Authorization", "Bearer any-engine-key")
+	page.ServeHTTP(rec, proxied)
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 for a proxied dashboard page, got %d", rec.Code)
 	}
 
 	// With requireLogin off the page is served directly.

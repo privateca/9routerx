@@ -3,6 +3,7 @@
   import { t } from '../lib/i18n.svelte'
   import { onMount, tick } from 'svelte'
   import { api } from '../api/client'
+  import { withBasePath } from '../lib/basePath'
   import AsciiRoutingBg from './AsciiRoutingBg.svelte'
   import { routingBurst } from '../lib/routingBurst'
   import { scramble } from '../lib/scramble'
@@ -44,7 +45,7 @@
     if (onSuccess) {
       onSuccess()
     } else {
-      window.location.assign('/dashboard')
+      window.location.assign(withBasePath('/dashboard'))
     }
   }
 
@@ -74,7 +75,7 @@
           if (onSuccess) {
             onSuccess()
           } else {
-            window.location.assign('/dashboard')
+            window.location.assign(withBasePath('/dashboard'))
           }
           return
         }
@@ -249,7 +250,7 @@
   <!-- Thin top header -->
   <header class="relative z-10 flex items-center justify-between px-4 sm:px-6 h-14 shrink-0">
     <div class="flex items-center gap-2.5 min-w-0">
-      <img src="/android-chrome-192x192.png" alt="" class="size-6 object-contain" />
+      <img src={withBasePath('/android-chrome-192x192.png')} alt="" class="size-6 object-contain" />
       <span class="font-headline font-bold tracking-tight text-[15px]">{t('9RouterX')}</span>
       {#if version}
         <span class="hidden sm:inline font-code text-[11px] text-[var(--9x-ink)]/40">v{version}</span>
@@ -275,7 +276,7 @@
           <div class="gl-panel" class:gl-shake={errorMessage}>
             <!-- Lockup -->
             <div class="flex items-center gap-2.5 mb-5">
-              <img src="/android-chrome-192x192.png" alt="9RouterX" class="size-7 object-contain" />
+              <img src={withBasePath('/android-chrome-192x192.png')} alt="9RouterX" class="size-7 object-contain" />
               <span class="font-code text-[10px] tracking-[0.18em] text-[var(--9x-ink)]/40">{t('9R Next Go Generation')}</span>
             </div>
 

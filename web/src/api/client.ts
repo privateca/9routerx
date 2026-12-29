@@ -1,4 +1,13 @@
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
+import {
+  SESSION_HEADER,
+  clearSessionToken,
+  currentBasePath,
+  storeSessionToken,
+  stripBasePath,
+  withBasePath,
+} from '../lib/basePath'
+
 export interface DatabaseStats {
   databaseSizeBytes: number
   reclaimableBytes: number
@@ -1193,6 +1202,7 @@ async function postLogin(
     body: JSON.stringify(body),
   })
   if (res.ok) {
+    captureSessionToken(res)
     const data = await res.json()
     // The server sets the httpOnly auth_token cookie; this flag only drives
     // the client-side gate (isAuthenticated) since JS cannot read it.
@@ -1540,6 +1550,16 @@ export function onUnauthorized(listener: UnauthorizedListener): () => void {
 
 let unauthorizedTimer: number | null = null
 
+// Under an embed sub-path mount the proxy strips cookies, so the engine
+// echoes each session it issues in SESSION_HEADER and the client keeps it in
+// localStorage for installBasePathFetch to replay. At the origin root the
+// engine never sends the header and this is a no-op.
+function captureSessionToken(res: Response): void {
+  if (!currentBasePath()) return
+  const token = res.headers.get(SESSION_HEADER)
+  if (token) storeSessionToken(token)
+}
+
 export function handleUnauthorized(path?: string) {
   // Do not redirect for public auth endpoints, for the storage stats probe, or
   // if already on the login page. The stats probe is read-only and always
@@ -1558,11 +1578,12 @@ export function handleUnauthorized(path?: string) {
     return
   }
 
-  if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+  if (typeof window !== 'undefined' && stripBasePath(window.location.pathname) === '/login') {
     return
   }
 
   // Clear stale local auth session tokens and invalid stored keys
+  clearSessionToken()
   if (typeof sessionStorage !== 'undefined') {
     sessionStorage.removeItem('9routerx_auth')
   }
@@ -1583,8 +1604,8 @@ export function handleUnauthorized(path?: string) {
           console.error('Error in onUnauthorized listener:', e)
         }
       }
-    } else if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-      window.history.replaceState({ tab: 'login' }, '', '/login')
+    } else if (typeof window !== 'undefined' && stripBasePath(window.location.pathname) !== '/login') {
+      window.history.replaceState({ tab: 'login' }, '', withBasePath('/login'))
     }
   }, 50)
 }
@@ -1612,6 +1633,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (options.body instanceof FormData) delete headers['Content-Type']
   Object.assign(headers, (options.headers as Record<string, string>) || {})
   const res = await fetch(path, { ...options, headers })
+  if (res.ok) captureSessionToken(res)
   if (res.status === 401) {
     handleUnauthorized(path)
   }
@@ -3127,6 +3149,7 @@ export const api = {
       const res = await fetch('/api/settings/require-login')
       if (res.ok) {
         const data = await res.json()
+        if (data.requireLogin && data.authenticated === false) clearSessionToken()
         return {
           requireLogin: !!data.requireLogin,
           tunnelDashboardAccess: !!data.tunnelDashboardAccess,
@@ -3210,6 +3233,7 @@ export const api = {
       // Server-side revocation is best-effort: if it cannot be reached the
       // local session must still be cleared and the user signed out.
     }
+    clearSessionToken()
     sessionStorage.removeItem('9routerx_auth')
     localStorage.removeItem('9routerx_auth')
   },

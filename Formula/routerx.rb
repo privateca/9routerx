@@ -1,7 +1,7 @@
 class Routerx < Formula
   desc "Self-hosted LLM gateway and token saver in a single Go binary"
   homepage "https://github.com/privateca/9routerx"
-  version "1.13.0"
+  version "1.13.1"
   license "MIT"
 
   on_macos do

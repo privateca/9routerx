@@ -98,6 +98,68 @@ func TestSessionValidReadsCookie(t *testing.T) {
 	}
 }
 
+func TestSessionValidReadsSessionHeader(t *testing.T) {
+	t.Setenv("JWT_SECRET", "session-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	token, err := Sign(Secret(), time.Now())
+	if err != nil {
+		t.Fatalf("Sign failed: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	req.Header.Set(SessionHeader, token)
+	if !SessionValid(req) {
+		t.Error("a valid session header must authenticate a request")
+	}
+
+	tampered := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	tampered.Header.Set(SessionHeader, token+"tamper")
+	if SessionValid(tampered) {
+		t.Error("a tampered session header must not authenticate")
+	}
+}
+
+func TestSessionClaimSetReadsSessionHeader(t *testing.T) {
+	t.Setenv("JWT_SECRET", "session-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+	token, err := Sign(Secret(), time.Now())
+	if err != nil {
+		t.Fatalf("Sign failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	req.Header.Set(SessionHeader, token)
+	if claims := SessionClaimSet(req); claims == nil || !claims.Authenticated {
+		t.Fatalf("SessionClaimSet must decode a header session, got %+v", claims)
+	}
+}
+
+func TestSetCookieEchoesSessionHeaderOnlyForEmbedRequests(t *testing.T) {
+	t.Setenv("JWT_SECRET", "session-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+	token, err := Sign(Secret(), time.Now())
+	if err != nil {
+		t.Fatalf("Sign failed: %v", err)
+	}
+
+	root := httptest.NewRecorder()
+	SetCookie(root, httptest.NewRequest(http.MethodPost, "/api/auth/login", nil), token)
+	if got := root.Header().Get(SessionHeader); got != "" {
+		t.Errorf("root response must not expose the session token, got %q", got)
+	}
+	if len(root.Result().Cookies()) != 1 {
+		t.Error("SetCookie must still send the auth_token cookie")
+	}
+
+	embedReq := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+	embedReq.Header.Set(EmbedHeader, "1")
+	embed := httptest.NewRecorder()
+	SetCookie(embed, embedReq, token)
+	if got := embed.Header().Get(SessionHeader); got != token {
+		t.Errorf("embed response header = %q, want the issued token", got)
+	}
+}
+
 func TestLoginLimiterLocksAfterFiveFails(t *testing.T) {
 	ResetLoginLimiter()
 	const ip = "limiter-test"

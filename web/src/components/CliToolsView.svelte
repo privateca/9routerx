@@ -1,6 +1,7 @@
 <!-- 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { withBasePath } from '../lib/basePath'
   import {
     Check,
     Copy,
@@ -689,7 +690,7 @@
               <div class="size-10 rounded-xl flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1">
                 {#if tool.image}
                   <img
-                    src={tool.image}
+                    src={withBasePath(tool.image)}
                     alt=""
                     class="size-8 object-contain rounded-lg"
                     onerror={(e) => {
@@ -766,7 +767,7 @@
           <div class="size-12 rounded-xl flex items-center justify-center shrink-0 overflow-hidden bg-surface-2 border border-border/50 p-1.5">
             {#if selectedTool.image}
               <img
-                src={selectedTool.image}
+                src={withBasePath(selectedTool.image)}
                 alt=""
                 class="size-9 object-contain rounded-lg"
                 onerror={(e) => {

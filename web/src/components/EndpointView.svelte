@@ -2,6 +2,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { notifications } from '../lib/notifications'
+  import { withBasePath } from '../lib/basePath'
   import {
     AlertCircle,
     AlertTriangle,
@@ -1244,7 +1245,7 @@
         <AlertTriangle class="w-4 h-4 shrink-0 text-amber-500" />
         <p class="flex-1 leading-relaxed">{unsafeReason}</p>
         <a
-          href="/dashboard/profile"
+          href={withBasePath('/dashboard/profile')}
           onclick={(e) => {
             if (navigate) {
               e.preventDefault()
@@ -1278,7 +1279,7 @@
                 : 'Dashboard uses the default password — change it in Profile settings.'}
             </p>
             <a
-              href="/dashboard/profile"
+              href={withBasePath('/dashboard/profile')}
               onclick={(e) => {
                 if (navigate) {
                   e.preventDefault()

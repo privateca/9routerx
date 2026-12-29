@@ -30,6 +30,15 @@ import (
 const (
 	// CookieName is the dashboard session cookie name (upstream parity).
 	CookieName = "auth_token"
+	// SessionHeader carries the dashboard session token back on responses that
+	// issue one, and accepts it on requests when the auth_token cookie cannot
+	// be used. Hosts that proxy the dashboard under a sub-path (omniroute's
+	// embed) strip Cookie and Set-Cookie, so the SPA mirrors this header.
+	SessionHeader = "x-9r-session"
+	// EmbedHeader marks a dashboard fetch issued from an embedded sub-path
+	// mount. Only those requests get the session token echoed in
+	// SessionHeader, so the origin-root dashboard keeps cookie-only auth.
+	EmbedHeader = "x-9r-embed"
 	// TokenTTL is the session lifetime (upstream SESSION_MAX_AGE_SEC = 24h).
 	TokenTTL = 24 * time.Hour
 	// CLITokenHeader lets local CLI clients bypass the login gate, mirroring
@@ -226,22 +235,24 @@ func Verify(token, secret string) bool {
 
 // SessionValid reports whether the request carries a valid session cookie.
 func SessionValid(r *http.Request) bool {
-	c, err := r.Cookie(CookieName)
-	if err != nil || c.Value == "" {
-		return false
+	secret := Secret()
+	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" && Verify(c.Value, secret) {
+		return true
 	}
-	return Verify(c.Value, Secret())
+	return Verify(r.Header.Get(SessionHeader), secret)
 }
 
 // SessionClaimSet decodes the verified session payload, or nil when the
 // request carries no valid auth_token cookie. The fields are the upstream SSO
 // session payload (oidc/saml identity on SSO logins).
 func SessionClaimSet(r *http.Request) *SessionClaims {
-	c, err := r.Cookie(CookieName)
-	if err != nil || c.Value == "" {
-		return nil
+	secret := Secret()
+	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
+		if claims := decodeClaims(c.Value, secret); claims != nil {
+			return claims
+		}
 	}
-	return decodeClaims(c.Value, Secret())
+	return decodeClaims(r.Header.Get(SessionHeader), secret)
 }
 
 // decodeClaims verifies the signature/expiry and returns the payload.
@@ -358,6 +369,9 @@ func SetCookie(w http.ResponseWriter, r *http.Request, token string) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(TokenTTL.Seconds()),
 	})
+	if r.Header.Get(EmbedHeader) == "1" {
+		w.Header().Set(SessionHeader, token)
+	}
 }
 
 // ClearCookie expires the session cookie (logout). It carries the same Secure

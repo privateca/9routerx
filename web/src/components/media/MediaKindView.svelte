@@ -1,6 +1,7 @@
 <!-- 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id -->
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
+  import { withBasePath } from '../../lib/basePath'
   import { onMount } from 'svelte'
   import { notifications } from '../../lib/notifications'
   import { api, type APIKey, type Combo, type ProviderConnection, type ProviderNode, type Settings } from '../../api/client'
@@ -174,7 +175,7 @@
         <h2 class="text-xs font-semibold text-text-muted uppercase tracking-wider">{t('Combos')}</h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {#each kindCombos as combo (combo.id)}
-            <a href={`/dashboard/media-providers/combo/${combo.id}`}>
+            <a href={withBasePath(`/dashboard/media-providers/combo/${combo.id}`)}>
               <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
                 <div class="flex items-center gap-3">
                   <div class="size-8 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">

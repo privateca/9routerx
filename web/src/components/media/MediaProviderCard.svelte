@@ -1,6 +1,7 @@
 <!-- 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id -->
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
+  import { withBasePath } from '../../lib/basePath'
   import type { ProviderConnection } from '../../api/client'
   import type { ProviderCatalogItem } from '../../lib/providers'
   import Badge from '../../lib/ui/Badge.svelte'
@@ -71,7 +72,7 @@
 </script>
 
 <a
-  href={`/dashboard/media-providers/${kind}/${provider.id}`}
+  href={withBasePath(`/dashboard/media-providers/${kind}/${provider.id}`)}
   onclick={handleClick}
   class="group block text-left focus:outline-none"
 >

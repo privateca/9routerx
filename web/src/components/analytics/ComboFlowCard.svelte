@@ -2,6 +2,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
   import { matchMemberRow, parseMember, sameProvider } from './comboMatch'
+  import { withBasePath } from '../../lib/basePath'
   import type { ActiveRequestItem, RecentRequestItem } from './types'
 
   interface Props {
@@ -164,7 +165,7 @@
     <!-- the route: gateway into the combo, one hop -->
     <div class="cf-route">
       <div class="cf-chip" data-role="router" data-state={routeState}>
-        <img src="/android-chrome-192x192.png" alt="" loading="lazy" decoding="async" />
+        <img src={withBasePath('/android-chrome-192x192.png')} alt="" loading="lazy" decoding="async" />
         <span>{t('9RouterX')}</span>
       </div>
       <span class="cf-route-arrow" data-state={routeState} aria-hidden="true">

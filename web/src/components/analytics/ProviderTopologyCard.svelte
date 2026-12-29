@@ -3,6 +3,7 @@
   import { t } from '../../lib/i18n.svelte'
   import { onMount } from 'svelte'
   import type { ActiveRequestItem } from './types'
+  import { withBasePath } from '../../lib/basePath'
   import ProviderArtwork from '../providers/ProviderArtwork.svelte'
 
   interface ProviderNodeItem {
@@ -389,7 +390,7 @@
       style="left: 0px; top: 0px; transform: translate(-50%, -50%);"
     >
       <img
-        src="/android-chrome-192x192.png"
+        src={withBasePath('/android-chrome-192x192.png')}
         alt="9RouterX"
         class="w-6 h-6 mr-2 object-contain {activeCount > 0 ? 'topology-router-icon' : ''}"
         loading="lazy"

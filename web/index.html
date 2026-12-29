@@ -3,6 +3,9 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <!-- Assets resolve against this base; a sub-path proxy rewriting it moves
+         the whole bundle under its prefix without touching the build. -->
+    <base href="/" />
     <link rel="icon" href="/favicon.ico" type="image/x-icon" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />

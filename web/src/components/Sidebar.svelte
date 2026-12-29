@@ -4,6 +4,7 @@
   import { api, type SystemVersionInfo } from '../api/client'
   import { copyToClipboard } from '../lib/clipboard'
   import { TAB_ROUTES, type ActiveTab } from '../lib/router'
+  import { withBasePath } from '../lib/basePath'
   import { isNavLinkActive, NAV_GROUPS, orderedNavGroups } from '../lib/nav'
   import { navBadgeFor } from '../lib/navBadges'
   import {
@@ -49,7 +50,7 @@
   // Branding is locked to 9RouterX: the former white-label customization card
   // was removed, so the sidebar renders fixed brand values.
   const displayBrandName = '9RouterX'
-  const displayBrandLogo = '/android-chrome-192x192.png'
+  const displayBrandLogo = withBasePath('/android-chrome-192x192.png')
   const INSTALL_CMD = '9routerx update'
   let copied = $state(false)
 
@@ -227,7 +228,7 @@
   <!-- Brand header: 9RouterX with the official logo asset -->
   <div class="{iconRail ? 'px-2 py-4' : 'px-6 py-4'} flex flex-col gap-2 shrink-0">
     <a
-      href={TAB_ROUTES.endpoint}
+      href={withBasePath(TAB_ROUTES.endpoint)}
       onclick={(e) => handleNav('endpoint', e)}
       class="flex items-center {iconRail ? 'justify-center' : 'gap-3'} glyph-rail-tip cursor-pointer group"
       data-tip={displayBrandName}
@@ -296,7 +297,7 @@
           {@const pinActive = isNavLinkActive(entry.id, activeTab)}
           {@const pinBadge = badgeFor(entry.id)}
           <a
-            href={TAB_ROUTES[entry.id]}
+            href={withBasePath(TAB_ROUTES[entry.id])}
             onclick={(e) => handleNav(entry.id, e)}
             title={iconRail ? undefined : entry.label}
             data-tip={entry.label}
@@ -403,7 +404,7 @@
                 {#each entry.children as child (child.id)}
                   {@const childActive = isNavLinkActive(child.id, activeTab)}
                   <a
-                    href={TAB_ROUTES[child.id]}
+                    href={withBasePath(TAB_ROUTES[child.id])}
                     onclick={(e) => handleNav(child.id, e)}
                     class="flex items-center gap-2 px-3 py-1.5 rounded-lg transition-all group cursor-pointer {childActive
                       ? 'glyph-nav-active'
@@ -425,7 +426,7 @@
             {@const active = isNavLinkActive(entry.id, activeTab)}
             {@const badge = badgeFor(entry.id)}
             <a
-              href={TAB_ROUTES[entry.id]}
+              href={withBasePath(TAB_ROUTES[entry.id])}
               onclick={(e) => handleNav(entry.id, e)}
               aria-label={entry.label}
               title={iconRail ? undefined : entry.label}

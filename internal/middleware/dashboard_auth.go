@@ -129,6 +129,15 @@ func dashboardEngineCredential(w http.ResponseWriter, r *http.Request, repo *db.
 		return true
 	}
 	if !allowRead {
+		// The embed proxy always injects its engine key, so a missing or
+		// expired dashboard session would otherwise surface as 403 and the
+		// SPA's 401-only session redirect would never fire. The embed fetch
+		// wrapper marks its requests; answer those as an ordinary
+		// unauthenticated dashboard call.
+		if r.Header.Get(auth.EmbedHeader) == "1" {
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "Unauthorized: dashboard session required")
+			return true
+		}
 		// A named code rather than the status-derived one: 403 means quota
 		// exhaustion elsewhere in this gateway, and telling an operator their
 		// key "ran out of quota" when the real answer is "this route is not
@@ -313,7 +322,13 @@ func RequireDashboardPage(repo *db.Repo) func(http.Handler) http.Handler {
 				http.Redirect(w, r, "/login", http.StatusFound)
 				return
 			}
-			if !auth.RequireLogin(repo) || auth.SessionValid(r) {
+			// An embed proxy (omniroute's 9router service frame) forwards page
+			// navigations with its stored engine key in Authorization. Serve the
+			// SPA shell so the client-side gate can show the login view inside the
+			// frame; a 302 to /login would escape the proxy's sub-path prefix.
+			// The shell is static and the API still requires a session or the CLI
+			// token, so this does not widen access to any data.
+			if !auth.RequireLogin(repo) || auth.SessionValid(r) || ExtractApiKey(r) != "" {
 				next.ServeHTTP(w, r)
 				return
 			}

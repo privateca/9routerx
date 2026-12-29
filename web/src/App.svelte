@@ -35,6 +35,7 @@
   import CommandPalette from './components/CommandPalette.svelte'
   import AsciiRoutingBg from './components/AsciiRoutingBg.svelte'
   import { parseMediaProvider, parseProviderId, pathToTab, providerPath, mediaProviderPath, TAB_ROUTES, type ActiveTab, type MediaProviderRoute } from './lib/router'
+  import { stripBasePath, withBasePath } from './lib/basePath'
   import { PROVIDER_CATALOG, loadProviderCatalog } from './lib/providers'
   import { getIconPath } from './components/connections/types'
   import { isNavHidden, NAV_ORDER, normalizeHiddenNav, normalizeNavOrder } from './lib/nav'
@@ -44,8 +45,12 @@
   import { setBackgroundAnimation } from './lib/backgroundAnim.svelte'
   import { applyAnimationLevel } from './lib/displayPrefs'
 
+  function currentAppPath(): string {
+    return typeof window !== 'undefined' ? stripBasePath(window.location.pathname) : '/'
+  }
+
   let activeTab = $state<ActiveTab>(
-    typeof window !== 'undefined' ? pathToTab(window.location.pathname) : 'endpoint'
+    typeof window !== 'undefined' ? pathToTab(currentAppPath()) : 'endpoint'
   )
   let connections = $state<ProviderConnection[]>([])
   let providerNodes = $state<ProviderNode[]>([])
@@ -108,15 +113,15 @@
   // would have to be mounted first.
   let isPaletteOpen = $state(false)
   let selectedProviderId = $state<string | null>(
-    typeof window !== 'undefined' ? parseProviderId(window.location.pathname) : null
+    typeof window !== 'undefined' ? parseProviderId(currentAppPath()) : null
   )
   let selectedMedia = $state<MediaProviderRoute | null>(
-    typeof window !== 'undefined' ? parseMediaProvider(window.location.pathname) : null
+    typeof window !== 'undefined' ? parseMediaProvider(currentAppPath()) : null
   )
   // OAuth callback tab (provider redirect target): standalone page, no login
   // gate — it only hands the code over to the dashboard tab via storage.
   let isOAuthCallback = $state(
-    typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/callback'
+    typeof window !== 'undefined' && currentAppPath().replace(/\/+$/, '') === '/callback'
   )
 
   function navigate(tab: ActiveTab, replace = false, providerId?: string | null) {
@@ -125,24 +130,24 @@
     if (tab === 'connections') {
       selectedProviderId = providerId || null
       const path = providerId ? providerPath(providerId) : TAB_ROUTES.connections
-      if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      if (typeof window !== 'undefined' && currentAppPath() !== path) {
         const snapshot = { tab, providerId: providerId ?? null }
         if (replace) {
-          window.history.replaceState(snapshot, '', path)
+          window.history.replaceState(snapshot, '', withBasePath(path))
         } else {
-          window.history.pushState(snapshot, '', path)
+          window.history.pushState(snapshot, '', withBasePath(path))
         }
       }
       return
     }
     selectedProviderId = null
     const path = TAB_ROUTES[tab]
-    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+    if (typeof window !== 'undefined' && currentAppPath() !== path) {
       const snapshot = { tab }
       if (replace) {
-        window.history.replaceState(snapshot, '', path)
+        window.history.replaceState(snapshot, '', withBasePath(path))
       } else {
-        window.history.pushState(snapshot, '', path)
+        window.history.pushState(snapshot, '', withBasePath(path))
       }
     }
   }
@@ -152,12 +157,12 @@
     activeTab = pathToTab(path)
     selectedMedia = { kind, providerId }
     selectedProviderId = null
-    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+    if (typeof window !== 'undefined' && currentAppPath() !== path) {
       const snapshot = { tab: activeTab, mediaKind: kind, mediaProviderId: providerId }
       if (replace) {
-        window.history.replaceState(snapshot, '', path)
+        window.history.replaceState(snapshot, '', withBasePath(path))
       } else {
-        window.history.pushState(snapshot, '', path)
+        window.history.pushState(snapshot, '', withBasePath(path))
       }
     }
   }
@@ -272,15 +277,15 @@
       }
     })
 
-    const rawPath = window.location.pathname.replace(/\/+$/, '') || '/'
+    const rawPath = stripBasePath(window.location.pathname).replace(/\/+$/, '') || '/'
     if (isAuthenticatedState && (rawPath === '/' || rawPath === '/dashboard')) {
-      window.history.replaceState({ tab: activeTab }, '', TAB_ROUTES[activeTab])
+      window.history.replaceState({ tab: activeTab }, '', withBasePath(TAB_ROUTES[activeTab]))
     }
 
     function handlePopState() {
-      activeTab = pathToTab(window.location.pathname)
-      selectedProviderId = parseProviderId(window.location.pathname)
-      selectedMedia = parseMediaProvider(window.location.pathname)
+      activeTab = pathToTab(currentAppPath())
+      selectedProviderId = parseProviderId(currentAppPath())
+      selectedMedia = parseMediaProvider(currentAppPath())
     }
     window.addEventListener('popstate', handlePopState)
 
@@ -592,7 +597,7 @@
         // The palette hands back a route, not a tab: a model row points at the
         // endpoint page and a provider row at the providers page, so the route
         // is the only thing every row has in common.
-        window.history.pushState({}, '', route)
+        window.history.pushState({}, '', withBasePath(route))
         activeTab = pathToTab(route)
         selectedProviderId = parseProviderId(route)
         selectedMedia = parseMediaProvider(route)

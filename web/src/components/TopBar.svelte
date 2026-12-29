@@ -2,6 +2,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n.svelte'
   import { api } from '../api/client'
+  import { withBasePath } from '../lib/basePath'
   import ProviderIcon from './connections/ProviderIcon.svelte'
   import ChangelogModal from './ChangelogModal.svelte'
   import NotificationBell from './NotificationBell.svelte'
@@ -85,7 +86,7 @@
     if (onLogout) {
       onLogout()
     } else {
-      window.location.assign('/login')
+      window.location.assign(withBasePath('/login'))
     }
   }
 

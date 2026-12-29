@@ -1,6 +1,7 @@
 <!-- 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
+  import { withBasePath } from '../../lib/basePath'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { notifications } from '../../lib/notifications'
   import {
@@ -4055,7 +4056,7 @@
                             <div class="px-3 py-2 text-xs text-text-muted">
                               <p>{t('No proxy pools available.')}</p>
                               <a
-                                href="/dashboard/proxypools"
+                                href={withBasePath('/dashboard/proxypools')}
                                 class="mt-1.5 inline-flex items-center gap-1 font-medium text-primary hover:underline"
                               >
                                 <span class="material-symbols-outlined text-sm">add</span>{t('Create proxy pool')}</a>

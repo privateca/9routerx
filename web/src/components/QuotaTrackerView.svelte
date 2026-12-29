@@ -9,6 +9,7 @@
   // and per-connection refresh/toggle/delete actions.
   import { onMount } from 'svelte'
   import { notifications } from '../lib/notifications'
+  import { withBasePath } from '../lib/basePath'
   import {
     api,
     type CodexResetCredit,
@@ -1255,7 +1256,7 @@
            window.location.assign pattern LoginView uses, no new data flow. -->
       <button
         type="button"
-        onclick={() => window.location.assign('/dashboard/providers')}
+        onclick={() => window.location.assign(withBasePath('/dashboard/providers'))}
         class="mt-5 inline-flex items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 transition-colors cursor-pointer"
       >
         <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dns</span>{t('Connect a Provider')}</button>

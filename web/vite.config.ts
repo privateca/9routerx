@@ -16,6 +16,9 @@ const appVersion = (() => {
 })()
 
 export default defineConfig({
+  // Relative asset URLs resolve through the document's <base href>, which the
+  // embedded server leaves at "/" and a sub-path proxy rewrites to its prefix.
+  base: './',
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
   },

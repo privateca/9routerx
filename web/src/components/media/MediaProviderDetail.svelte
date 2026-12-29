@@ -1,6 +1,7 @@
 <!-- 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id -->
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
+  import { withBasePath } from '../../lib/basePath'
   import { onMount } from 'svelte'
   import { parseModelTestVerdict, type ModelTestVerdict } from '../connections/modelCheckAll'
   import { notifications } from '../../lib/notifications'
@@ -597,7 +598,7 @@
   <div>
     <a
       class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4 cursor-pointer"
-      href={parentPath}
+      href={withBasePath(parentPath)}
       onclick={(e) => { e.preventDefault(); onBack() }}
     >
       <span class="material-symbols-outlined text-lg">arrow_back</span>

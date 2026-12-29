@@ -3,6 +3,7 @@ import { api, getAuthHeaders, type ProviderConnection } from '../../api/client'
 import { parseCustomModelsResponse, parseDisabledModelsMap } from '../../lib/customModels'
 import { getModelCaps, getModelKind } from '../../lib/models'
 import { PROVIDER_CATALOG, PROVIDER_CATALOG_MAP, type ProviderCatalogItem } from '../../lib/providers'
+import { withBasePath } from '../../lib/basePath'
 
 export const MEDIA_KINDS: Record<string, true> = {
   image: true,
@@ -88,13 +89,13 @@ export const SVG_ONLY_PROVIDERS = new Set([
 ])
 
 export function getIconPath(id?: string | null, apiType?: string): string {
-  if (!id) return '/providers/oai-cc.png'
+  if (!id) return withBasePath('/providers/oai-cc.png')
   const clean = id.trim()
   if (clean.startsWith('openai-compatible')) {
-    return apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png'
+    return withBasePath(apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png')
   }
   if (clean.startsWith('anthropic-compatible') || clean.includes('anthropic')) {
-    return '/providers/anthropic-m.png'
+    return withBasePath('/providers/anthropic-m.png')
   }
   // A catalog id or a uiAlias both resolve to the id the artwork is filed
   // under; neither matching is the signal to use the generic OpenAI glyph.
@@ -102,11 +103,11 @@ export function getIconPath(id?: string | null, apiType?: string): string {
     ?? (PROVIDER_CATALOG_MAP.has(clean) ? clean : PROVIDER_CATALOG.find((p) => p.alias === clean)?.id)
   if (fileId) {
     if (SVG_ONLY_PROVIDERS.has(fileId)) {
-      return `/providers/${fileId}.svg`
+      return withBasePath(`/providers/${fileId}.svg`)
     }
-    return `/providers/${fileId}.png`
+    return withBasePath(`/providers/${fileId}.png`)
   }
-  return apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png'
+  return withBasePath(apiType === 'responses' ? '/providers/oai-r.png' : '/providers/oai-cc.png')
 }
 
 // Provider initials badge, used when a provider has no shipped PNG. The

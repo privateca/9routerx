@@ -1,6 +1,7 @@
 <!-- 9RouterX — all source code port and modification by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
   import { t } from '../lib/i18n.svelte'
+  import { withBasePath } from '../lib/basePath'
   import { onMount, onDestroy } from 'svelte'
   import Card from '../lib/ui/Card.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
@@ -1898,7 +1899,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
 
     {#if headroomRunning}
       <a
-        href="/api/headroom/proxy/dashboard"
+        href={withBasePath('/api/headroom/proxy/dashboard')}
         target="_blank"
         rel="noopener noreferrer"
         class="w-full rounded border border-border px-4 py-2 text-center text-sm hover:bg-surface-2 transition-colors text-text-main block font-medium"

@@ -1,6 +1,7 @@
 <!-- 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
+  import { withBasePath } from '../../lib/basePath'
   import { ChevronRight, Globe, Layers, Plus, Search, Trash2, X } from 'lucide-svelte'
   import { notifications } from '../../lib/notifications'
   import { api, type Combo, type ProviderConnection } from '../../api/client'
@@ -173,7 +174,7 @@
       {#each providers as p (p.id)}
         {@const stats = getStats(p.id, p.noAuth)}
         <a
-          href="/dashboard/media-providers/{kind}/{p.id}"
+          href={withBasePath(`/dashboard/media-providers/${kind}/${p.id}`)}
           onclick={(e) => {
             e.preventDefault()
             onSelectProvider(kind, p.id)
