@@ -6,25 +6,25 @@ class Routerx < Formula
 
   on_macos do
     on_intel do
-      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-darwin-amd64"
-      sha256 "b0949b3e55ed2a8d0d03051f9ae668595a2cd6134b3608d2a626230b50dab48f"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.1/9routerx-darwin-amd64"
+      sha256 "a92a440881a5970e1c0757ea5696d14392caedc34490a80add9e7648c61b2605"
     end
 
     on_arm do
-      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-darwin-arm64"
-      sha256 "4726a2e5d3da9ef216151075ec606cc42c6728ff9655ed97afb2ee1f63a9f3dd"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.1/9routerx-darwin-arm64"
+      sha256 "18754ec365765546f5b7b4b896d65f6a5f53538b07471c26e06c03f18f107b49"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-linux-amd64"
-      sha256 "d9da6e67e584c9339134132828b0356d2815b59da5abefe99459a0d5b086bd05"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.1/9routerx-linux-amd64"
+      sha256 "343b8ac51f22e4c48a0a9513038e064b13a2635e013ddcbf711997ed07dfdb54"
     end
 
     on_arm do
-      url "https://github.com/privateca/9routerx/releases/download/v1.13.0/9routerx-linux-arm64"
-      sha256 "d57b0c799f027ee210dda450f4668cd7d62d06101dbb4cd7c306bd272d1b56cb"
+      url "https://github.com/privateca/9routerx/releases/download/v1.13.1/9routerx-linux-arm64"
+      sha256 "f43c8b7d640d342ae0ed145a0bfdfc51fb050ff54b2dd263e86ccc7d7624553d"
     end
   end
 
